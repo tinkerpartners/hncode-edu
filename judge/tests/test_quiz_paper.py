@@ -1,8 +1,11 @@
 from decimal import Decimal
+from types import SimpleNamespace
 
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
 from django.test import SimpleTestCase, TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from openpyxl import load_workbook
@@ -14,11 +17,13 @@ from judge.models import (
     ContestParticipation,
     ContestProblem,
     Quiz,
+    QuizAttempt,
     QuizPaperDraft,
     QuizPaperSession,
     Profile,
 )
 from judge.tests.strict_helpers import make_language
+from judge.utils.contest_quizzes import quiz_listing
 from judge.utils.quiz_paper import (
     PaperError,
     make_layout,
@@ -338,3 +343,93 @@ class PaperContestTest(TestCase):
         )
         self.assertEqual(response.status_code, 400)
         self.assertIn("đang được dùng", response.json()["error"])
+
+    def test_retry_is_read_only_and_other_tab_edits_are_checked_per_question(self):
+        session = self.start()
+        first = {"revision": 0, "answers": {"A/A01": ["a"]}, "base": {"A/A01": None}}
+        self.assertEqual(
+            self.post_json("work", first, session.pk).json()["revision"], 1
+        )
+        with CaptureQueriesContext(connection) as captured:
+            retry = self.post_json("work", first, session.pk)
+        self.assertEqual(retry.json()["revision"], 1)
+        self.assertFalse(
+            any(
+                row["sql"].lstrip().startswith("UPDATE")
+                and "quizpapersession" in row["sql"]
+                for row in captured
+            )
+        )
+
+        disjoint = {"revision": 0, "answers": {"B/B01": "0,5"}, "base": {"B/B01": None}}
+        merge = self.post_json("work", disjoint, session.pk).json()
+        self.assertEqual(merge["answers"], {"A/A01": ["a"], "B/B01": "0,5"})
+        self.assertEqual(merge["revision"], 2)
+        for starting_revision in (0, 2):
+            conflict = self.post_json(
+                "work",
+                {
+                    "revision": starting_revision,
+                    "answers": {"A/A01": ["b"]},
+                    "base": {"A/A01": None},
+                },
+                session.pk,
+            )
+            self.assertEqual(conflict.status_code, 409)
+            self.assertEqual(conflict.json()["conflicts"], ["A/A01"])
+            self.assertEqual(conflict.json()["answers"]["A/A01"], ["a"])
+        stale_submit = self.post_json(
+            "work", {"revision": 1, "submit": True}, session.pk
+        )
+        self.assertEqual(stale_submit.status_code, 409)
+        session.refresh_from_db()
+        self.assertIsNone(session.finished_at)
+
+    def test_contest_entry_links_follow_the_participants_own_session(self):
+        session = self.start()
+        contest = reverse("contest_view", args=[self.contest.key])
+        page = self.client.get(contest)
+        self.assertContains(page, self.route("take", session.pk))
+        self.assertContains(page, "Tiếp tục làm")
+        self.assertContains(
+            self.client.get(reverse("contest_problems", args=[self.contest.key])),
+            "Tiếp tục làm",
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            self.post_json("work", {"revision": 0, "submit": True}, session.pk)
+        self.assertContains(self.client.get(contest), self.route("result", session.pk))
+        self.client.force_login(self.outside)
+        page = self.client.get(contest)
+        self.assertContains(page, "Tham gia Contest để làm bài")
+        self.assertNotContains(page, self.route("result", session.pk))
+        self.assertNotContains(page, self.route("take", session.pk))
+
+    def test_contest_listing_batches_legacy_attempts_and_keeps_scores(self):
+        participation = self.activate()
+        request = SimpleNamespace(
+            user=self.student,
+            profile=self.student.profile,
+            participation=participation,
+            in_contest=True,
+        )
+        quizzes = []
+        for i in range(4):
+            quiz = Quiz.objects.create(code=f"oldpaper{i}", title=f"Old {i}")
+            quizzes.append(quiz)
+            ContestProblem.objects.create(
+                contest=self.contest, quiz=quiz, points=30, order=i
+            )
+            for earned in (10, 15, 8):
+                QuizAttempt.objects.create(
+                    quiz=quiz,
+                    user=self.student.profile,
+                    contest_participation=participation,
+                    is_submitted=True,
+                    score=earned,
+                    max_score=20,
+                )
+        with self.assertNumQueries(2):
+            data = quiz_listing(request, self.contest)
+        self.assertEqual(len(data["contest_quizzes"]), 4)
+        self.assertEqual(data["quiz_user_data"][quizzes[-1].pk]["attempt_count"], 3)
+        self.assertEqual(data["quiz_user_data"][quizzes[-1].pk]["best_score"], 22.5)

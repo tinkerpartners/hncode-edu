@@ -625,7 +625,7 @@ def _session(request, quiz, pk, lock=False):
     # The locking query targets only the answer row to avoid contention on the shared version.
     query = QuizPaperSession.objects.all()
     if lock:
-        query = query.select_for_update()
+        query = query.select_related("attempt").select_for_update()
     else:
         query = query.select_related(
             "version", "attempt__contest_participation__contest"
@@ -684,10 +684,15 @@ def begin(request, code):
     return redirect("paper_take", code, session.pk)
 
 
+@lru_cache(maxsize=512)
+def _cached_markdown(value):
+    """Reuse sanitized fragments. Answer values are added after this step."""
+    return markdown(value)
+
+
 def _html(quiz, value):
-    return markdown(
-        ASSET.sub(lambda m: reverse("paper_asset", args=[quiz.code, m[1]]), value)
-    )
+    source = ASSET.sub(lambda m: reverse("paper_asset", args=[quiz.code, m[1]]), value)
+    return _cached_markdown(source) if len(source) <= 4096 else markdown(source)
 
 
 INLINE_BLANK = re.compile(r"\[\[([0-9]{1,2})\]\]")
@@ -744,6 +749,7 @@ def display(quiz, paper, layout, answers=None, session_results=None):
             {
                 "title": section["title"],
                 "instructions_html": render(section["instructions"]),
+                "count": sum(len(group["questions"]) for group in section["groups"]),
                 "blocks": [],
             }
         )
@@ -800,12 +806,16 @@ def display(quiz, paper, layout, answers=None, session_results=None):
 
 def _may_work(request, quest, session, live=True):
     participation = _participation(request, quest)
-    return (
-        participation
-        and participation.pk == session.attempt.contest_participation_id
-        and not participation.is_disqualified
-        and strict_quiz_gate(session.attempt, need_live_session=live)[0]
-    )
+    attempt = session.attempt
+    if (
+        not participation
+        or participation.pk != attempt.contest_participation_id
+        or participation.is_disqualified
+    ):
+        return False
+    if not participation.contest.is_strict:
+        return True
+    return strict_quiz_gate(attempt, need_live_session=live)[0]
 
 
 @login_required
@@ -851,43 +861,77 @@ def work(request, code, pk):
             changes = data.get("answers", {})
             if not isinstance(changes, dict):
                 raise PaperError("Dữ liệu câu trả lời không hợp lệ.")
-            index = {qid: q for qid, _, q in questions(session.version.data)}
+            submit = data.get("submit") is True
+            stale = data.get("revision") != session.revision
             normalized = {}
-            for qid, answer in changes.items():
-                if qid not in index:
-                    raise PaperError("Câu hỏi không thuộc phiên bản đề của bạn.")
-                cleaned = as_answer(index[qid], answer)
-                normalized[qid] = cleaned or None
-            if data.get("revision") != session.revision:
-                # Replaying a save after losing its response must be harmless.
-                if not all(
-                    session.answers.get(qid) == value
-                    for qid, value in normalized.items()
-                ):
-                    return json_error(
-                        "Lượt làm đã thay đổi. Hãy mở lại bài làm để đồng bộ đáp án.",
-                        409,
+            if changes:
+                index = {qid: q for qid, _, q in questions(session.version.data)}
+                for qid, answer in changes.items():
+                    if qid not in index:
+                        raise PaperError("Câu hỏi không thuộc phiên bản đề của bạn.")
+                    normalized[qid] = _clean_paper_answer(index[qid], answer)
+            changed = {
+                qid: value
+                for qid, value in normalized.items()
+                if session.answers.get(qid) != value
+            }
+            if stale or "base" in data:
+                bases = data.get("base", {})
+                if not isinstance(bases, dict):
+                    raise PaperError("Dữ liệu đồng bộ đáp án không hợp lệ.")
+                conflicts = [
+                    qid
+                    for qid in changed
+                    if (qid not in bases and stale)
+                    or (
+                        qid in bases
+                        and session.answers.get(qid)
+                        != _clean_paper_answer(index[qid], bases[qid])
                     )
-                changes = {}
-            for qid in changes:
-                cleaned = normalized[qid]
-                if cleaned:
-                    session.answers[qid] = cleaned
+                ]
+                if conflicts or (stale and submit):
+                    return private(
+                        JsonResponse(
+                            {
+                                "error": "Lượt làm có thay đổi từ một cửa sổ khác.",
+                                "revision": session.revision,
+                                "answers": session.answers,
+                                "conflicts": conflicts,
+                            },
+                            status=409,
+                        )
+                    )
+            for qid, value in changed.items():
+                if value is not None:
+                    session.answers[qid] = value
                 else:
                     session.answers.pop(qid, None)
-            if changes:
+            if changed:
                 session.revision += 1
-                session.save(update_fields=["answers", "revision", "updated_at"])
-            if data.get("submit") is True:
+            if submit:
                 finalize_locked(session, now)
                 return private(JsonResponse({"result": result_url}))
-            return private(
-                JsonResponse(
-                    {"revision": session.revision, "saved": len(session.answers)}
-                )
-            )
+            if changed:
+                session.save(update_fields=["answers", "revision", "updated_at"])
+            result = {
+                "revision": session.revision,
+                "saved": len(session.answers),
+                "accepted": normalized,
+            }
+            if stale:
+                result["answers"] = session.answers
+            return private(JsonResponse(result))
     except PaperError as err:
         return json_error(err)
+
+
+def _clean_paper_answer(question, value):
+    value = as_answer(question, value)
+    if question["kind"] == "MA" and value:
+        return sorted(value)
+    if question["kind"] == "FB" and not any(value or ()):
+        return None
+    return value or None
 
 
 def _visible(request, quiz, session):
@@ -1169,6 +1213,7 @@ def manual(request, code, pk):
             with transaction.atomic():
                 current = QuizPaperSession.objects.select_for_update().get(pk=pk)
                 grade_session(current, grades)
+                current.attempt.save(update_fields=["score"])
                 current.save(update_fields=["pending", "results"])
                 transaction.on_commit(
                     lambda: update_contest(session.attempt.contest_participation_id),

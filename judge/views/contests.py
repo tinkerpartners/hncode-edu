@@ -70,6 +70,7 @@ from judge.forms import (
     CONTEST_EDIT_FIELD_SECTIONS,
 )
 from judge.utils.contest import maybe_trigger_contest_rescore
+from judge.utils.contest_quizzes import quiz_listing
 from judge.models import (
     Contest,
     ContestMoss,
@@ -666,16 +667,8 @@ class ContestDetail(
         context["problems"] = context["contest_problems"]
         context["editable_organizations"] = self.get_editable_organizations()
 
-        # Get quizzes in this contest
-        contest_quizzes = (
-            ContestProblem.objects.filter(contest=self.object, quiz__isnull=False)
-            .select_related("quiz")
-            .order_by("order")
-        )
-        context["contest_quizzes"] = contest_quizzes
-        context["result_hidden_contest_quiz_ids"] = set(
-            cq.id for cq in contest_quizzes if cq.is_result_hidden
-        )
+        if self.object.can_see_problems(self.request.user):
+            context.update(quiz_listing(self.request, self.object))
 
         if self.object.is_in_course:
             course = CourseContest.get_course_of_contest(self.object)
@@ -691,31 +684,6 @@ class ContestDetail(
         context["current_contest"] = (
             self.request.participation.contest if is_in_viewed_contest else None
         )
-
-        # User's quiz attempt data for display
-        if self.profile and is_in_viewed_contest:
-            from judge.models.quiz import QuizAttempt
-
-            quiz_user_data = {}
-            for cq in context["contest_quizzes"]:
-                attempts = QuizAttempt.objects.filter(
-                    quiz=cq.quiz,
-                    user=self.profile,
-                    contest_participation=self.request.participation,
-                    is_submitted=True,
-                )
-                best = attempts.order_by("-score").first()
-                contest_score = None
-                if best and best.score is not None and best.max_score:
-                    contest_score = (
-                        float(best.score) / float(best.max_score) * cq.points
-                    )
-                quiz_user_data[cq.quiz.id] = {
-                    "best_score": contest_score,
-                    "best_attempt_id": best.id if best else None,
-                    "attempt_count": attempts.count(),
-                }
-            context["quiz_user_data"] = quiz_user_data
 
         context["has_hidden_subtasks"] = self.object.format.has_hidden_subtasks
         context["hide_contest_scoreboard"] = self.object.scoreboard_visibility in (
@@ -777,42 +745,8 @@ class ContestProblems(ContestMixin, SolvedProblemMixin, TitleMixin, DetailView):
         context["contest_problems"] = Problem.get_cached_instances(*contest_problem_ids)
         context["problems"] = context["contest_problems"]
 
-        # Quizzes
-        contest_quizzes = (
-            ContestProblem.objects.filter(contest=contest, quiz__isnull=False)
-            .select_related("quiz")
-            .order_by("order")
-        )
-        context["contest_quizzes"] = contest_quizzes
-        context["result_hidden_contest_quiz_ids"] = set(
-            cq.id for cq in contest_quizzes if cq.is_result_hidden
-        )
-
-        # User's quiz attempt data for display
+        context.update(quiz_listing(self.request, contest))
         is_in_contest = contest.is_in_contest(self.request.user)
-        if self.profile and is_in_contest and self.request.in_contest:
-            from judge.models.quiz import QuizAttempt
-
-            quiz_user_data = {}
-            for cq in contest_quizzes:
-                attempts = QuizAttempt.objects.filter(
-                    quiz=cq.quiz,
-                    user=self.profile,
-                    contest_participation=self.request.participation,
-                    is_submitted=True,
-                )
-                best = attempts.order_by("-score").first()
-                contest_score = None
-                if best and best.score is not None and best.max_score:
-                    contest_score = (
-                        float(best.score) / float(best.max_score) * cq.points
-                    )
-                quiz_user_data[cq.quiz.id] = {
-                    "best_score": contest_score,
-                    "best_attempt_id": best.id if best else None,
-                    "attempt_count": attempts.count(),
-                }
-            context["quiz_user_data"] = quiz_user_data
 
         # Determine if user is actively in this contest (live or virtual)
         context["is_in_contest"] = is_in_contest

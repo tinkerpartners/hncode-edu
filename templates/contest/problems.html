@@ -23,7 +23,14 @@
   </script>
 {% endblock %}
 
+{% block two_col_media %}
+  {% if contest_papers is defined and contest_papers %}<link rel="stylesheet" href="{{ static('quiz_paper.css') }}?v=3">{% endif %}
+{% endblock %}
+
 {% block middle_content %}
+  {% if contest_papers is defined and contest_papers %}
+    {% include "contest/sectioned-quiz-entry.html" %}
+  {% endif %}
   {% if contest_problems %}
     <div class="contest-problems">
       <h2 style="margin-bottom: 0.2em"><i class="fa fa-fw fa-question-circle"></i>{{ _('Problems') }}</h2>
@@ -97,10 +104,13 @@
     </div>
   {% endif %}
 
-  {% if contest_quizzes %}
+  {% set ordinary_quizzes = contest_quizzes|rejectattr("quiz.is_sectioned")|list %}
+  {% if ordinary_quizzes %}
     <div class="contest-quizzes" style="margin-top: 1em;">
       <h2 style="margin-bottom: 0.2em"><i class="fa fa-fw fa-list-alt"></i>{{ _('Quizzes') }}</h2>
-      {% include "contest/contest-quiz-table.html" %}
+      {% with contest_quizzes = ordinary_quizzes %}
+        {% include "contest/contest-quiz-table.html" %}
+      {% endwith %}
     </div>
   {% endif %}
 

@@ -1,5 +1,5 @@
 {% extends "quiz/paper/base.html" %}
-{% block js_media %}<script defer src="{{ static('quiz_paper_edit.js') }}?v=1"></script>{% endblock %}
+{% block js_media %}<script defer src="{{ static('quiz_paper_edit.js') }}?v=3"></script>{% endblock %}
 {% block paper_content %}
 <header class="paper-heading"><div><a class="paper-back" href="{{ url('paper_library') }}">← Đề kiểm tra</a><h1>{{ quiz.title }}</h1></div><span id="paper-version" class="paper-chip">{% if version %}Đã phát hành v{{ version.number }}{% else %}Bản nháp{% endif %}</span></header>
 <div id="paper-builder" data-save="{{ url('paper_save', quiz.code) }}" data-import="{{ url('paper_import', quiz.code) }}" data-bank="{{ url('paper_bank', quiz.code) }}" data-revision="{{ draft.revision }}">
@@ -30,6 +30,9 @@
     </div>
   </div>
   <div class="paper-inline paper-feedback"><strong id="paper-totals"></strong><span id="paper-status" role="status" aria-live="polite"></span></div>
+  <div class="paper-builder-check" id="paper-builder-check" hidden>
+    <button type="button" id="paper-open-issue">Kiểm tra câu chưa đủ</button>
+  </div>
   <div id="paper-sections"></div>
   <dialog class="paper-dialog" id="paper-import-dialog">
     <form id="paper-import-form" class="paper-form">
@@ -57,13 +60,14 @@
   {% if contests %}
     <ul class="paper-list">{% for contest in contests %}<li><a href="{{ url('contest_view', contest.key) }}">{{ contest.name }}</a><a class="paper-button" href="{{ url('paper_report', quiz.code, contest.id) }}">Theo dõi và điểm</a></li>{% endfor %}</ul>
   {% endif %}
-  {% if version %}
+  {% if version and upcoming %}
     <form action="{{ url('paper_attach', quiz.code) }}" method="post" class="paper-inline">
       {% csrf_token %}
       <label>Ca thi<select name="contest" required><option value="">Chọn Contest sắp tới</option>{% for contest in upcoming %}<option value="{{ contest.id }}">{{ contest.name }}</option>{% endfor %}</select></label>
       <label>Điểm trong Contest<input type="number" name="points" min="1" max="1000" value="10" required></label>
       <button type="submit">Gắn đề</button>
     </form>
+  {% elif version %}<p>Danh sách đang chưa có Contest sắp tới để gắn đề.</p>
   {% else %}<p>Phát hành đề để gắn vào một Contest.</p>{% endif %}
 </section>
 {% endblock %}

@@ -15,6 +15,8 @@
     const openSections = new Set(data.sections.length ? [data.sections[0]] : []);
     const openGroups = new Set();
     const bankOrigins = new WeakMap();
+    const questionForms = new WeakMap();
+    let issues = [];
 
     function element(tag, label, cls) {
         const node = document.createElement(tag);
@@ -56,9 +58,47 @@
     }
 
     function updateTotals() {
-        const questions = data.sections.flatMap(s => s.groups.flatMap(g => g.questions));
-        const total = questions.reduce((sum, q) => sum + Math.round((Number(String(q.points).replace(',', '.')) || 0) * 100), 0);
-        byId('paper-totals').textContent = data.sections.length + ' phần · ' + questions.length + ' câu · ' + (total / 100).toLocaleString('vi-VN', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' điểm';
+        let count = 0;
+        let total = 0;
+        issues = [];
+        for (const section of data.sections) {
+            for (const group of section.groups) {
+                for (const q of group.questions) {
+                    count++;
+                    total += Math.round((Number(String(q.points).replace(',', '.')) || 0) * 100);
+                    const issue = questionIssue(q);
+                    if (issue) issues.push({section, group, q, issue});
+                }
+            }
+        }
+        byId('paper-totals').textContent = data.sections.length + ' phần · ' + count + ' câu · ' + (total / 100).toLocaleString('vi-VN', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' điểm';
+        byId('paper-builder-check').hidden = !issues.length;
+        byId('paper-open-issue').textContent = issues.length + ' câu cần kiểm tra';
+    }
+
+    function questionIssue(q) {
+        if (!String(q.body || '').trim()) return 'chưa có nội dung';
+        if (q.kind !== 'ES' && (q.key === undefined || q.key === null || q.key === '')) return 'chưa có đáp án';
+        if (['MC', 'MA', 'TG', 'MT', 'OR'].includes(q.kind) &&
+            ((q.options || []).length < (q.kind === 'TG' ? 4 : 2) || q.options.some(o => !o.id || !o.text.trim()))) {
+            return 'chưa đủ phương án hoặc mệnh đề';
+        }
+        return null;
+    }
+
+    function openIssue(item) {
+        openSections.add(item.section);
+        openGroups.add(item.group);
+        render();
+        const card = questionForms.get(item.q);
+        if (card) {
+            card.classList.add('paper-issue-focus');
+            const warning = element('p', 'Câu này ' + item.issue + '.', 'paper-error');
+            card.querySelector('header').after(warning);
+            card.focus({preventScroll: true});
+            card.scrollIntoView({block: 'center'});
+        }
+        message('Phần ' + item.section.id + ', câu ' + item.q.id + ' · ' + item.issue, true);
     }
 
     function mark() {
@@ -183,6 +223,8 @@
 
     function questionFields(group, q) {
         const card = element('article', null, 'paper-question paper-form');
+        card.tabIndex = -1;
+        questionForms.set(q, card);
         const heading = element('header', null, 'paper-heading');
         heading.append(element('strong', 'Câu ' + q.id), orderActions(group.questions, q, 'câu ' + q.id));
         const grid = element('div', null, 'paper-form-grid');
@@ -312,6 +354,10 @@
 
     async function save(mode) {
         if (busy) return;
+        if (mode === 'publish' && issues.length) {
+            openIssue(issues[0]);
+            return;
+        }
         if (mode === 'publish' && !window.confirm('Phát hành phiên bản đề này? Hãy xem trước và rà đáp án nếu chưa kiểm tra.')) return;
         const popup = mode === 'preview' ? window.open('', '_blank') : null;
         if (mode === 'preview' && !popup) {
@@ -418,6 +464,7 @@
         } catch (err) { status.textContent = err.message; }
     }
 
+    byId('paper-open-issue').addEventListener('click', () => { if (issues.length) openIssue(issues[0]); });
     byId('paper-add-section').addEventListener('click', () => {
         const section = {id: nextId(data.sections, 'part'), title: 'Phần ' + (data.sections.length + 1), groups: []};
         data.sections.push(section);

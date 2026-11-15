@@ -81,7 +81,6 @@ def grade_session(session, manual=None):
     session.pending = pending
     attempt = session.attempt
     attempt.score = None if pending else sum(subtotal.values(), Decimal(0))
-    attempt.save(update_fields=["score"])
     return session
 
 
@@ -93,9 +92,16 @@ def finalize_locked(session, now):
     grade_session(session)
     attempt.is_submitted = True
     attempt.end_time = session.finished_at
-    attempt.save(update_fields=["is_submitted", "end_time"])
+    attempt.save(update_fields=["score", "is_submitted", "end_time"])
     session.save(
-        update_fields=["answers", "results", "pending", "finished_at", "updated_at"]
+        update_fields=[
+            "answers",
+            "revision",
+            "results",
+            "pending",
+            "finished_at",
+            "updated_at",
+        ]
     )
     transaction.on_commit(
         lambda: update_contest(attempt.contest_participation_id), robust=True

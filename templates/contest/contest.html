@@ -26,6 +26,7 @@
 
 {% block two_col_media %}
   {% include "comments/media-css.html" %}
+  {% if contest_papers is defined and contest_papers %}<link rel="stylesheet" href="{{ static('quiz_paper.css') }}?v=3">{% endif %}
 {% endblock %}
 
 {% block middle_content %}
@@ -81,6 +82,9 @@
     </form>
   {% endif %}
   <div style="clear: both"></div>
+  {% if contest_papers is defined and contest_papers %}
+    {% include "contest/sectioned-quiz-entry.html" %}
+  {% endif %}
 
   {% if contest.is_organization_private %}
     <div style="display: flex; margin-bottom: 1em">

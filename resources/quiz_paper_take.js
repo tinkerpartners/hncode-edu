@@ -9,28 +9,42 @@
     const submit = byId('paper-submit');
     const dialog = byId('paper-submit-dialog');
     const form = byId('paper-csrf');
+    const examBar = root.querySelector('.paper-exam-bar');
+    function updateStickyOffset() {
+        const top = parseFloat(getComputedStyle(examBar).top) || 0;
+        root.style.setProperty('--paper-sticky-offset', Math.ceil(top + examBar.offsetHeight + 12) + 'px');
+    }
+    updateStickyOffset();
+    window.addEventListener('resize', updateStickyOffset, {passive: true});
+    if (window.ResizeObserver) new ResizeObserver(updateStickyOffset).observe(examBar);
     const confirm = byId('paper-confirm');
     const questions = [...root.querySelectorAll('.paper-question')];
+    const questionsByKey = new Map(questions.map(q => [q.dataset.key, q]));
     const mapButtons = new Map([...root.querySelectorAll('[data-jump]')].map(el => [el.dataset.jump, el]));
     const stages = [...root.querySelectorAll('[data-stage]')];
+    const stageQuestions = new Map(stages.map(stage => [stage, [...stage.querySelectorAll('.paper-question')]]));
     const deadline = performance.now() + Number(root.dataset.seconds) * 1000;
     const storageKey = 'hncode-paper:' + root.dataset.user + ':' + root.dataset.session;
     let revision = Number(root.dataset.revision);
     let pending = {};
-    let inflight = null;
+    let serverAnswers = JSON.parse(byId('paper-saved-answers').textContent);
+    let batch = null;
+    let active = false;
     let saveTimer;
     let retryTimer;
     let closed = false;
     let expired = false;
-    let blocked = false;
+    let conflict = null;
     let submitting = false;
     let current = '1';
     let flags = new Set();
-    let savedDraft = null;
+    const progressState = new Map();
 
     function store() {
         try {
-            localStorage.setItem(storageKey, JSON.stringify({revision, pending: {...(inflight?.answers || {}), ...pending}, flags: [...flags], section: current}));
+            sessionStorage.setItem(storageKey, JSON.stringify({
+                version: 2, revision, pending, batch, flags: [...flags], section: current,
+            }));
         } catch { /* A blocked local store must not stop the server save. */ }
     }
 
@@ -49,6 +63,10 @@
 
     function apply(question, answer) {
         const kind = question.dataset.kind;
+        if (answer === null || answer === undefined) {
+            answer = ['TG', 'MT'].includes(kind) ? {}
+                : ['MC', 'MA', 'TF', 'OR', 'FB'].includes(kind) ? [] : '';
+        }
         if (['MC', 'MA', 'TF'].includes(kind)) {
             for (const el of question.querySelectorAll('input')) el.checked = answer.includes(el.value);
         } else if (kind === 'TG') {
@@ -71,32 +89,53 @@
         }
     }
 
-    function answered(value) {
-        if (Array.isArray(value)) return value.some(v => v.trim() !== '');
-        if (typeof value === 'object') return Object.keys(value).length > 0;
-        return value.trim() !== '';
+    function completion(question, value) {
+        if (question.dataset.kind === 'FB') {
+            const entries = value.filter(v => v.trim() !== '').length;
+            return !entries ? 'empty' : (entries === value.length ? 'complete' : 'partial');
+        }
+        if (['TG', 'MT'].includes(question.dataset.kind)) {
+            const entries = Object.keys(value).length;
+            const required = question.querySelectorAll('[data-part]').length;
+            return !entries ? 'empty' : (entries === required ? 'complete' : 'partial');
+        }
+        return (Array.isArray(value) ? value.length : value.trim()) ? 'complete' : 'empty';
+    }
+
+    function updateQuestion(q, answer = read(q)) {
+        const state = completion(q, answer);
+        progressState.set(q.dataset.key, state);
+        const button = mapButtons.get(q.dataset.number);
+        const marked = flags.has(q.dataset.key);
+        button.classList.toggle('has-answer', state === 'complete');
+        button.classList.toggle('is-partial', state === 'partial');
+        button.classList.toggle('is-flagged', marked);
+        const label = {complete: 'đã trả lời', partial: 'chưa trả lời đủ', empty: 'chưa trả lời'};
+        button.setAttribute('aria-label', 'Câu ' + q.dataset.number + ', ' + label[state] + (marked ? ', cần xem lại' : ''));
+        q.querySelector('.paper-flag').setAttribute('aria-pressed', String(marked));
     }
 
     function progress() {
-        let total = 0;
-        for (const q of questions) {
-            const value = read(q);
-            const complete = answered(value);
-            if (complete) total++;
-            const button = mapButtons.get(q.dataset.number);
-            const marked = flags.has(q.dataset.key);
-            button.classList.toggle('has-answer', complete);
-            button.classList.toggle('is-flagged', marked);
-            button.setAttribute('aria-label', 'Câu ' + q.dataset.number + (complete ? ', đã nhập đáp án' : ', chưa trả lời') + (marked ? ', cần xem lại' : ''));
-            q.querySelector('.paper-flag').setAttribute('aria-pressed', String(marked));
+        const states = [...progressState.values()];
+        const complete = states.filter(value => value === 'complete').length;
+        const partial = states.filter(value => value === 'partial').length;
+        byId('paper-progress').textContent = complete + '/' + questions.length;
+        const bar = byId('paper-progress-bar');
+        bar.max = questions.length;
+        bar.value = complete;
+        byId('paper-review-count').textContent = flags.size ? flags.size + ' cần xem lại' : '';
+        byId('paper-next-empty').disabled = complete === questions.length;
+        for (const [stage, items] of stageQuestions) {
+            const answered = items.filter(q => progressState.get(q.dataset.key) === 'complete').length;
+            byId('paper-section-progress-' + stage.dataset.stage).textContent = answered + '/' + stage.dataset.count;
         }
-        byId('paper-progress').textContent = total + '/' + questions.length;
-        return total;
+        return {complete, partial};
     }
 
     function showSection(id, focus) {
         if (!stages.some(el => el.dataset.stage === id)) id = '1';
         current = id;
+        byId('paper-stage-select').value = id;
         for (const stage of stages) stage.hidden = stage.dataset.stage !== id;
         for (const button of root.querySelectorAll('[data-section]')) button.setAttribute('aria-current', button.dataset.section === id ? 'true' : 'false');
         if (focus) root.querySelector('.paper-stage:not([hidden]) h2').scrollIntoView({block: 'start'});
@@ -109,42 +148,76 @@
     }
 
     function lockInputs() {
-        for (const q of questions) for (const input of q.querySelectorAll('input, select, textarea, button')) input.disabled = expired || submitting || blocked;
-        submit.disabled = expired || submitting || blocked;
+        for (const q of questions) for (const input of q.querySelectorAll('input, select, textarea, button')) input.disabled = expired || submitting || Boolean(conflict);
+        submit.disabled = expired || submitting || Boolean(conflict);
         confirm.disabled = submitting;
     }
 
     function scheduleSave() {
         clearTimeout(saveTimer);
-        saveTimer = setTimeout(() => send(false), 500);
+        saveTimer = setTimeout(send, 500);
     }
 
     function changed(q) {
-        if (expired || blocked || submitting || closed) return;
-        pending[q.dataset.key] = read(q);
+        if (expired || conflict || submitting || closed) return;
+        const key = q.dataset.key;
+        const value = read(q);
+        const base = pending[key] ? pending[key].base
+            : (Object.hasOwn(batch?.answers || {}, key) ? batch.answers[key] : (serverAnswers[key] ?? null));
+        pending[key] = {base, value};
         setStatus('Đang chờ lưu…');
+        updateQuestion(q, value);
         progress();
         store();
         scheduleSave();
     }
 
-    async function send(finalize) {
-        if (closed || blocked) return;
-        if (inflight) {
-            if (finalize || expired) {
-                submitting = true;
-                lockInputs();
-            }
-            return;
+    function promotePending() {
+        batch = {
+            revision,
+            answers: Object.fromEntries(Object.entries(pending).map(([key, item]) => [key, item.value])),
+            base: Object.fromEntries(Object.entries(pending).map(([key, item]) => [key, item.base])),
+            submit: submitting,
+        };
+        pending = {};
+    }
+
+    function reconcile(answers) {
+        serverAnswers = answers;
+        for (const q of questions) {
+            const key = q.dataset.key;
+            if (!Object.hasOwn(pending, key)) apply(q, answers[key]);
+            updateQuestion(q);
         }
-        if (!finalize && !expired && !Object.keys(pending).length) return;
+        progress();
+    }
+
+    function recordConflict(result) {
+        for (const [key, value] of Object.entries(batch.answers)) {
+            if (!Object.hasOwn(pending, key)) pending[key] = {base: batch.base[key], value};
+        }
+        batch = null;
+        conflict = result;
+        submitting = false;
+        byId('paper-conflict').hidden = false;
+        const numbers = result.conflicts.map(key => questionsByKey.get(key)?.dataset.number).filter(Boolean);
+        byId('paper-conflict-text').textContent = numbers.length
+            ? 'Có thay đổi khác nhau ở câu ' + numbers.join(', ') + '. Chọn phiên bản bạn muốn giữ.'
+            : 'Đáp án trên máy chủ vừa thay đổi. Kiểm tra lại trước khi nộp.';
+        setStatus('Cần kiểm tra phiên bản đáp án', true);
+    }
+
+    async function send() {
+        if (closed || active || (conflict && !expired)) return;
+        if (!batch && !submitting && !expired && !Object.keys(pending).length) return;
         clearTimeout(saveTimer);
         clearTimeout(retryTimer);
-        const data = {revision, answers: expired ? {} : pending, submit: finalize && !expired};
-        inflight = data;
-        if (!expired) pending = {};
+        if (expired) batch = {revision, answers: {}, base: {}, submit: false};
+        else if (!batch) promotePending();
+        active = true;
+        const data = batch;
         store();
-        setStatus(expired ? 'Đang xác nhận chốt bài…' : (finalize ? 'Đang nộp bài…' : 'Đang lưu…'));
+        setStatus(expired ? 'Đang xác nhận chốt bài…' : (data.submit ? 'Đang nộp bài…' : 'Đang lưu…'));
         let retry = false;
         try {
             const response = await fetch(root.dataset.endpoint, {
@@ -156,7 +229,7 @@
             if (result.result && response.ok) {
                 closed = true;
                 dialog.close();
-                try { localStorage.removeItem(storageKey); } catch { /* server has the final copy */ }
+                try { sessionStorage.removeItem(storageKey); } catch { /* server has the final copy */ }
                 // Let the normal in-contest link handler register this navigation.
                 const resultLink = document.createElement('a');
                 resultLink.href = result.result;
@@ -167,47 +240,81 @@
             }
             if (!response.ok) {
                 if (response.status === 409) {
-                    blocked = true;
-                    setStatus(result.error, true);
+                    recordConflict(result);
                     return;
                 }
                 if (response.status === 403 || response.status === 400) {
                     setStatus(result.error || 'Máy chủ từ chối lưu.', true);
+                    for (const [key, value] of Object.entries(data.answers)) {
+                        if (!Object.hasOwn(pending, key)) pending[key] = {base: data.base[key], value};
+                    }
+                    batch = null;
                     submitting = false;
                     return;
                 }
                 throw new Error('Lỗi kết nối');
             }
             revision = result.revision;
+            for (const [key, value] of Object.entries(result.accepted || {})) {
+                if (value === null) delete serverAnswers[key];
+                else serverAnswers[key] = value;
+            }
+            if (result.answers) reconcile(result.answers);
+            batch = null;
             setStatus('Đã lưu trên máy chủ');
-            inflight = null;
         } catch {
             retry = true;
             setStatus('Mất kết nối. Đáp án đang chờ gửi lại.', true);
         } finally {
+            active = false;
             if (!closed) {
-                if (inflight) pending = {...inflight.answers, ...pending};
-                inflight = null;
                 store();
                 lockInputs();
-                if (retry) retryTimer = setTimeout(() => send(submitting), 3000);
+                if (retry) retryTimer = setTimeout(send, 3000);
             }
         }
         if (!closed && !retry && (submitting || expired || Object.keys(pending).length)) {
-            if (expired) retryTimer = setTimeout(() => send(false), 750);
-            else if (submitting) send(true);
+            if (expired) retryTimer = setTimeout(send, 750);
+            else if (submitting) send();
             else scheduleSave();
         }
     }
 
-    try { savedDraft = JSON.parse(localStorage.getItem(storageKey) || 'null'); } catch { /* ignore corrupted storage */ }
+    let savedDraft;
+    try {
+        let raw = sessionStorage.getItem(storageKey);
+        if (!raw) {
+            raw = localStorage.getItem(storageKey);
+            if (raw) {
+                sessionStorage.setItem(storageKey, raw);
+                localStorage.removeItem(storageKey);
+            }
+        }
+        savedDraft = JSON.parse(raw || 'null');
+    } catch { /* ignore unavailable or corrupted storage */ }
     if (savedDraft) {
         flags = new Set(Array.isArray(savedDraft.flags) ? savedDraft.flags : []);
-        if (savedDraft.revision === revision && deadline > performance.now()) {
-            pending = savedDraft.pending || {};
-            for (const q of questions) {
-                const answer = pending[q.dataset.key];
-                if (answer !== undefined) apply(q, answer);
+        if (deadline > performance.now()) {
+            if (savedDraft.version === 2) {
+                pending = savedDraft.pending || {};
+                batch = savedDraft.batch || null;
+                if (batch) batch.submit = false; // A recovered tab can review before submitting again.
+            } else {
+                const sameVersion = savedDraft.revision === revision;
+                for (const [key, value] of Object.entries(savedDraft.pending || {})) {
+                    pending[key] = {base: sameVersion ? (serverAnswers[key] ?? null) : undefined, value};
+                }
+                if (!sameVersion && Object.keys(pending).length) {
+                    batch = {answers: {}, base: {}};
+                    recordConflict({answers: serverAnswers, revision, conflicts: Object.keys(pending)});
+                }
+            }
+            const restored = {...(batch?.answers || {}), ...Object.fromEntries(
+                Object.entries(pending).map(([key, item]) => [key, item.value])
+            )};
+            for (const [key, value] of Object.entries(restored)) {
+                const q = questionsByKey.get(key);
+                if (q) apply(q, value);
             }
         }
     }
@@ -215,7 +322,9 @@
     if (window.matchMedia('(max-width: 740px)').matches) {
         root.querySelector('.paper-map-details').open = false;
     }
+    for (const q of questions) updateQuestion(q);
     progress();
+    lockInputs();
     scheduleSave();
     for (const q of questions) {
         q.addEventListener('change', event => {
@@ -231,6 +340,7 @@
                 const key = q.dataset.key;
                 if (flags.has(key)) flags.delete(key);
                 else flags.add(key);
+                updateQuestion(q);
                 progress();
                 store();
             }
@@ -256,27 +366,59 @@
         });
     }
     for (const button of root.querySelectorAll('[data-section]')) button.addEventListener('click', () => showSection(button.dataset.section, true));
-    for (const button of mapButtons.values()) button.addEventListener('click', () => {
-        const q = byId('question-' + button.dataset.jump);
+    byId('paper-stage-select').addEventListener('change', event => showSection(event.target.value, true));
+    function jump(q) {
         showSection(q.closest('[data-stage]').dataset.stage, false);
+        if (window.matchMedia('(max-width: 740px)').matches) {
+            root.querySelector('.paper-map-details').open = false;
+        }
         q.focus({preventScroll: true});
         q.scrollIntoView({block: 'start'});
+    }
+    for (const button of mapButtons.values()) {
+        button.addEventListener('click', () => jump(byId('question-' + button.dataset.jump)));
+    }
+    byId('paper-next-empty').addEventListener('click', () => {
+        const target = questions.find(q => {
+            const state = progressState.get(q.dataset.key);
+            return state !== 'complete' && q.closest('[data-stage]').dataset.stage === current;
+        }) || questions.find(q => progressState.get(q.dataset.key) !== 'complete');
+        if (target) jump(target);
     });
+    function resolveConflict(keep) {
+        if (!conflict) return;
+        const saved = conflict;
+        revision = saved.revision;
+        conflict = null;
+        if (!keep) pending = {};
+        for (const [key, entry] of Object.entries(pending)) entry.base = saved.answers[key] ?? null;
+        reconcile(saved.answers);
+        byId('paper-conflict').hidden = true;
+        setStatus(keep ? 'Đang đồng bộ đáp án bạn chọn…' : 'Đã mở đáp án trên máy chủ');
+        lockInputs();
+        store();
+        send();
+    }
+    byId('paper-use-server').addEventListener('click', () => resolveConflict(false));
+    byId('paper-keep-mine').addEventListener('click', () => resolveConflict(true));
     byId('paper-return').addEventListener('click', () => dialog.close());
     submit.addEventListener('click', () => {
-        const completed = progress();
-        byId('paper-submit-summary').textContent = 'Bạn đã nhập đáp án ở ' + completed + '/' + questions.length + ' câu. Bạn có thể quay lại kiểm tra trước khi nộp.';
+        const {complete, partial} = progress();
+        const remaining = questions.length - complete - partial;
+        byId('paper-submit-summary').textContent = 'Đã nhập đáp án ' + (complete + partial) + '/' + questions.length
+            + ' câu. ' + (partial ? partial + ' câu chưa trả lời đủ. ' : '')
+            + (remaining ? remaining + ' câu bỏ trống. ' : '');
         dialog.showModal();
     });
     confirm.addEventListener('click', () => {
         dialog.close();
         submitting = true;
         lockInputs();
-        send(true);
+        send();
     });
-    window.addEventListener('online', () => send(submitting));
+    window.addEventListener('online', send);
     window.addEventListener('beforeunload', event => {
-        if (!closed && !expired && (inflight || Object.keys(pending).length)) {
+        if (!closed && !expired && (batch || Object.keys(pending).length)) {
             event.preventDefault();
             event.returnValue = '';
         }
@@ -286,13 +428,14 @@
         const h = Math.floor(sec / 3600);
         const m = Math.floor(sec / 60) % 60;
         const s = sec % 60;
-        timer.textContent = [h, m, s].map(n => String(n).padStart(2, '0')).join(':');
+        const label = [h, m, s].map(n => String(n).padStart(2, '0')).join(':');
+        if (timer.textContent !== label) timer.textContent = label;
         timer.classList.toggle('paper-urgent', sec <= 300);
         if (!sec && !expired) {
             expired = true;
             dialog.close();
             lockInputs();
-            send(false);
+            send();
         }
     }
     tick();

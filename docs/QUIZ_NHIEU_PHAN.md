@@ -59,7 +59,8 @@ Word theo mẫu đọc được đoạn văn, bảng đơn giản, ảnh nhúng 
 
 - Cụm đúng/sai có thể dùng thang THPT `0 / 0,10 / 0,25 / 0,50 / 1,00` cho câu tối đa một điểm. Hệ thống tính riêng các ý bỏ trống.
 - Điểm theo câu và điểm tối đa được lấy từ phiên bản đã cấp. Hệ thống lưu cấu hình tráo thực tế. Báo cáo có điểm từng phần và tổng điểm trên thang của đề, bảng xếp hạng Contest quy đổi theo trọng số.
-- Autosave gửi theo lô ngắn. Trình duyệt giữ các thay đổi chờ gửi trong bộ nhớ cục bộ của tài khoản và lượt làm. Khi máy chủ chốt ca, điểm chỉ tính từ đáp án đã đến trước hạn.
+- Autosave gửi theo lô ngắn. Trình duyệt giữ các thay đổi chờ gửi theo tab, tài khoản và lượt làm để dùng lại khi tải lại tab đó. Khi máy chủ chốt ca, điểm chỉ tính từ đáp án đã đến trước hạn.
+- Lượt đang làm có nút **Tiếp tục làm** trên trang Contest. Bảng câu phân biệt đã trả lời đủ, còn thiếu ý và cần xem lại. Nếu mở hai cửa sổ và sửa cùng một câu, màn hình chỉ rõ câu bị trùng thay đổi để học sinh chọn đáp án mình muốn giữ.
 - Worker và Celery beat chạy tác vụ chốt bài quá hạn. Thao tác chốt dùng cùng quy tắc khi thí sinh mở trang sau hạn, gửi yêu cầu nộp hoặc đóng tab.
 - Đề nhiều phần dùng trong Contest. Quiz cũ tiếp tục có luồng Lesson và Quiz độc lập.
 

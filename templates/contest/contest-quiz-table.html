@@ -17,7 +17,16 @@
         {% set is_hidden = contest_quiz.id in _result_hidden_ids %}
         <tr>
           <td class="quiz-name">
-            <a href="{{ url('quiz_detail', contest_quiz.quiz.code) }}">{{ contest_quiz.quiz.title }}</a>
+            {% set paper = contest_papers.get(contest_quiz.quiz.id) if contest_papers is defined else none %}
+            {% if paper and paper.action is defined %}
+              {% from "contest/sectioned-quiz-action.html" import action_url %}
+              <a href="{{ action_url(paper) }}">{{ contest_quiz.quiz.title }}</a>
+              <small>{{ paper.status }}</small>
+            {% elif paper %}
+              <strong>{{ contest_quiz.quiz.title }}</strong><small>{{ paper.status }}</small>
+            {% else %}
+              <a href="{{ url('quiz_detail', contest_quiz.quiz.code) }}">{{ contest_quiz.quiz.title }}</a>
+            {% endif %}
             {% if contest_quiz.quiz.is_sectioned and contest is defined and contest.is_editable_by(request.user) %}
               <small><a href="{{ url('paper_report', contest_quiz.quiz.code, contest.id) }}">Theo dõi và điểm</a></small>
             {% endif %}
@@ -37,7 +46,7 @@
               {{ contest_quiz.points }}
             {% endif %}
           </td>
-          <td class="quiz-questions">{{ contest_quiz.quiz.get_question_count() }}</td>
+          <td class="quiz-questions">{{ paper.count if paper else contest_quiz.question_count }}</td>
           <td class="quiz-time">
             {% if contest_quiz.quiz.is_sectioned %}
               Theo giờ Contest

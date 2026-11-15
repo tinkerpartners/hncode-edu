@@ -3,7 +3,7 @@
 <header class="paper-heading"><div>{% if participation %}<a class="paper-back" href="{{ url('contest_view', participation.contest.key) }}">← {{ participation.contest.name }}</a>{% endif %}<h1>{{ quiz.title }}</h1></div>{% if can_edit %}<a class="paper-button" href="{{ url('paper_edit', quiz.code) }}">Soạn đề</a>{% endif %}</header>
 {% if version %}
   <section class="paper-card paper-form">
-    <div class="paper-inline"><span class="paper-chip">{{ version.question_count }} câu</span><span class="paper-chip">{{ version.total }} điểm</span>{% if participation %}<span class="paper-chip">Hạn nộp {{ participation.contest.end_time|date('H:i') }}</span>{% endif %}</div>
+    <div class="paper-inline"><span class="paper-chip">{{ version.question_count }} câu</span><span class="paper-chip">{{ version.total }} điểm</span>{% if participation %}<span class="paper-chip">Hạn nộp {{ participation.end_time|date('H:i') }}</span>{% endif %}</div>
     {% if version.data.description %}<div>{{ version.data.description|markdown|safe }}</div>{% endif %}
     <ol class="paper-list">{% for section in version.data.sections %}<li>{{ section.title }}</li>{% endfor %}</ol>
     {% if participation %}
