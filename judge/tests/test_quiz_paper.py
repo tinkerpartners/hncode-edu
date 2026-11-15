@@ -1,5 +1,6 @@
 from decimal import Decimal
 from types import SimpleNamespace
+from uuid import uuid4
 
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -18,6 +19,7 @@ from judge.models import (
     ContestProblem,
     Quiz,
     QuizAttempt,
+    QuizPaperAsset,
     QuizPaperDraft,
     QuizPaperSession,
     Profile,
@@ -306,6 +308,70 @@ class PaperContestTest(TestCase):
         self.assertEqual(finalize_due_sessions(), 1)
         session.refresh_from_db()
         self.assertIsNotNone(session.finished_at)
+
+    def test_grading_dashboard_routes_pending_sectioned_attempt_to_contest_editor(self):
+        draft = parse_markdown(
+            "@section I | Tự luận\n@question E01 | ES | 10\nNêu cách giải."
+        )
+        session = self.start(draft)
+        response = self.post_json(
+            "work",
+            {"revision": 0, "answers": {"I/E01": "Bài viết"}, "submit": True},
+            session.pk,
+        )
+        self.assertEqual(response.status_code, 200, response.content[:300])
+        session.refresh_from_db()
+        self.assertTrue(session.pending)
+        manual_url = self.route("manual", session.pk)
+        legacy_url = reverse("attempt_grade", args=[session.attempt_id])
+        dashboard_url = reverse("grading_dashboard")
+        self.client.force_login(self.author)
+        self.assertContains(
+            self.client.get(dashboard_url, {"status": "needs_grading"}), manual_url
+        )
+        self.assertRedirects(self.client.get(legacy_url), manual_url)
+        self.assertEqual(self.client.post(legacy_url).status_code, 404)
+        self.quiz.authors.add(self.outside.profile)
+        self.client.force_login(self.outside)
+        self.assertNotContains(self.client.get(dashboard_url), manual_url)
+        self.assertEqual(self.client.get(manual_url).status_code, 403)
+
+    def test_published_quiz_explanation_image_is_visible_only_to_its_owner(self):
+        token = uuid4()
+        QuizPaperAsset.objects.create(
+            quiz=self.quiz, token=token, mime="image/png", content=b"image"
+        )
+        draft = parse_markdown(SAMPLE_MD)
+        draft["sections"][0]["groups"][0]["questions"][0][
+            "explanation"
+        ] = f"![Lời giải](asset:{token})"
+        session = self.start(draft)
+        self.assertEqual(
+            self.client.get(
+                reverse("paper_asset", args=[self.quiz.code, token])
+            ).status_code,
+            404,
+        )
+        self.post_json(
+            "work", {"revision": 0, "answers": {}, "submit": True}, session.pk
+        )
+        image_url = (
+            reverse("paper_asset", args=[self.quiz.code, token])
+            + f"?review={session.pk}"
+        )
+        self.assertEqual(self.client.get(image_url).status_code, 404)
+        self.contest.end_time = timezone.now() - timezone.timedelta(seconds=1)
+        self.contest.save(update_fields=["end_time"])
+        ContestProblem.objects.filter(contest=self.contest, quiz=self.quiz).update(
+            is_result_hidden=False
+        )
+        Profile.objects.filter(pk=self.student.profile.pk).update(current_contest=None)
+        self.assertContains(
+            self.client.get(self.route("result", session.pk)), image_url
+        )
+        self.assertEqual(self.client.get(image_url).content, b"image")
+        self.client.force_login(self.outside)
+        self.assertEqual(self.client.get(image_url).status_code, 404)
 
     def test_strict_gate_blocks_direct_start_when_unarmed(self):
         self.publish()

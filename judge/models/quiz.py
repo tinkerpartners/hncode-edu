@@ -3,7 +3,7 @@ import uuid
 import json
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator, MaxValueValidator, RegexValidator
-from django.db import models
+from django.db import models, transaction
 from django.utils.translation import gettext_lazy as _
 from django.utils import timezone
 
@@ -1018,22 +1018,15 @@ class QuizAttempt(models.Model):
         Auto-submit this attempt when time expires.
         Grades all answers and marks the attempt as submitted.
         """
-        if self.is_submitted:
+        if self.is_submitted or self.quiz.is_sectioned:
             return
+        from judge.utils.quiz_submission import finish_regular_attempt
 
-        self.is_submitted = True
-        self.end_time = timezone.now()
-        self.save(update_fields=["is_submitted", "end_time"])
-
-        # Auto-grade all answers
-        for answer in self.answers.all():
-            answer.auto_grade()
-
-        # Calculate the final score
-        self.calculate_score()
-
-        # Update best quiz attempt cache for course lesson grade tracking
-        BestQuizAttempt.update_from_attempt(self)
+        with transaction.atomic():
+            attempt = QuizAttempt.objects.select_for_update().get(pk=self.pk)
+            finish_regular_attempt(attempt)
+            for field in ("is_submitted", "end_time", "score", "max_score"):
+                setattr(self, field, getattr(attempt, field))
 
 
 class QuizAnswer(models.Model):

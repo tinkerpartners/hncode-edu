@@ -100,7 +100,7 @@
     <div id="grading-list">
       {% for attempt in attempts %}
         {% set percentage = (attempt.score / attempt.max_score * 100) if attempt.max_score and attempt.score else 0 %}
-        {% set needs_grading = attempt.has_ungraded_essays is defined and attempt.has_ungraded_essays %}
+        {% set needs_grading = attempt.needs_review %}
         <div class="grading-row">
           <img class="user-img" loading="lazy" src="{{ gravatar(attempt.user_id) }}" alt="">
           <div class="grading-details">
@@ -111,6 +111,7 @@
               <span>&mdash;</span>
               <div class="grading-quiz">
                 <a href="{{ url('quiz_detail', attempt.quiz.code) }}">{{ attempt.quiz.title }}</a>
+                {% if attempt.contest_participation %}<small>{{ attempt.contest_participation.contest.name }}</small>{% endif %}
               </div>
             </div>
             <div class="grading-result">
@@ -123,7 +124,7 @@
               </div>
               <div
                 class="score {% if percentage >= 90 %}perfect{% elif percentage >= 70 %}good{% elif percentage >= 50 %}average{% else %}poor{% endif %}">
-                {{ attempt.score|round(1) if attempt.score else 0 }} / {{ attempt.max_score|round(1) if attempt.max_score else
+                {{ attempt.score|round(2) if attempt.score is not none else '—' }} / {{ attempt.max_score|round(1) if attempt.max_score else
                 0 }}
               </div>
               <span class="time">{{ relative_time(attempt.end_time, format=_("d/m/Y")) if attempt.end_time else '-' }}</span>
@@ -132,6 +133,11 @@
           <div class="grading-usage">
             <div class="grading-prop">
               <div>
+                {% if attempt.quiz.is_sectioned %}
+                <a href="{{ url('paper_manual', attempt.quiz.code, attempt.paper_session.id) }}">
+                  <i class="fa fa-pencil fa-fw"></i><span class="label">{{ 'Chấm bài' if needs_grading else 'Xem bài' }}</span>
+                </a>
+                {% else %}
                 <a href="{{ url('quiz_result', attempt.quiz.code, attempt.id) }}">
                   <i class="fa fa-eye fa-fw"></i><span class="label">{{ _('view') }}</span>
                 </a>
@@ -139,6 +145,7 @@
                 <a href="{{ url('attempt_grade', attempt.id) }}">
                   <i class="fa fa-pencil fa-fw"></i><span class="label">{{ _('grade') }}</span>
                 </a>
+                {% endif %}
               </div>
             </div>
           </div>

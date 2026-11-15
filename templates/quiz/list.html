@@ -35,6 +35,7 @@
 {% endblock %}
 
 {% block middle_content %}
+  {% if not in_contest %}<h2>{{ 'Luyện tập Quiz' }}</h2>{% endif %}
   {% if show_contest_mode and in_contest %}
     <div class="page-title" style="margin-bottom: 1em;">
       <h2>
@@ -46,12 +47,13 @@
 
   {% if quizzes %}
     {% for quiz in quizzes %}
+      {% set entry = contest_papers.get(quiz.id) if contest_papers is defined else none %}
       <div class="list-contest">
         <div class="info-contest">
           <div class="contest-title">{{ _('Quiz') }}</div>
           <div class="contest-block">
-            <a href="{{ url('quiz_detail', quiz.code) }}" class="contest-list-title" style="margin-right: 5px;">{{ quiz.title
-              }}</a>
+            {% if entry and entry.action is not defined %}<strong>{{ quiz.title }}</strong>
+            {% else %}<a href="{{ url('quiz_detail', quiz.code) }}" class="contest-list-title">{{ quiz.title }}</a>{% endif %}
             <div class="contest-tags">
               {% if not quiz.is_public %}
                 <span class="contest-tag contest-tag-hidden">
@@ -64,8 +66,9 @@
         <div class="info-contest">
           <div class="contest-title">{{ _('Info') }}</div>
           <div class="contest-block">
-            <div><i class="fa fa-list"></i> {{ quiz.get_question_count() }} {{ _('questions') }}</div>
-            {% if quiz.time_limit %}
+            <div><i class="fa fa-list"></i> {{ question_counts.get(quiz.id, 0) }} {{ _('questions') }}</div>
+            {% if entry %}<div><i class="fa fa-clock"></i> Theo giờ Contest</div>
+            {% elif quiz.time_limit %}
               <div><i class="fa fa-clock"></i> {{ quiz.time_limit }} {{ _('mins') }}</div>
             {% else %}
               <div><i class="fa fa-clock"></i> {{ _('No limit') }}</div>
@@ -93,10 +96,17 @@
             </div>
           {% endif %}
           <div class="participate-button">
+            {% if entry %}
+              {% if entry.action is defined %}
+                {% from "contest/sectioned-quiz-action.html" import action_url %}
+                <a class="action-btn" href="{{ action_url(entry) }}">{{ {'intro': 'Vào đề', 'take': 'Tiếp tục làm', 'result': 'Xem kết quả'}[entry.action] }}</a>
+              {% else %}<small>{{ entry.status }}</small>{% endif %}
+            {% else %}
             <form method="post" action="{{ url('quiz_start', quiz.code) }}" style="display: inline;">
               {% csrf_token %}
               <input type="submit" class="action-btn" value="{{ _('Start') }}">
             </form>
+            {% endif %}
           </div>
         </div>
       </div>

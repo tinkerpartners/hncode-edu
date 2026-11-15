@@ -353,7 +353,7 @@
         <div class="question-answer">
           {% if question.question_type == 'MC' or question.question_type == 'TF' %}
             <div class="question-choices">
-              {% for choice in question.choices %}
+              {% for choice in attempt_choices.get(question.id, question.choices) %}
                 <label class="choice-label">
                   <input type="radio"
                          class="question-radio"
@@ -369,7 +369,7 @@
           {% elif question.question_type == 'MA' %}
             {% set checked_answers = saved_answer|default('[]')|safe %}
             <div class="question-choices">
-              {% for choice in question.choices %}
+              {% for choice in attempt_choices.get(question.id, question.choices) %}
                 <label class="choice-label">
                   <input type="checkbox"
                          class="question-checkbox"

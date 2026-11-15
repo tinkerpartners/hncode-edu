@@ -4,7 +4,7 @@
 <section class="paper-card">
   {% if visible %}
     {% if session.pending %}<h2>Đang chờ chấm</h2>{% else %}<h2>{{ session.attempt.score }} / {{ session.attempt.max_score }} điểm</h2>{% endif %}
-    <ul class="paper-list">{% for title, earned, maximum in report %}<li><span>{{ title }}</span><strong>{{ earned }} / {{ maximum }}</strong></li>{% endfor %}</ul>
+    <ul class="paper-list">{% for title, earned, maximum in report %}<li><span>{{ title }}</span><strong>{{ earned if earned is not none else 'Chờ chấm' }} / {{ maximum }}</strong></li>{% endfor %}</ul>
   {% else %}<h2>Đã ghi nhận bài làm</h2><p>Giáo viên sẽ công bố kết quả sau ca thi.</p>{% endif %}
 </section>
 {% if details %}
@@ -17,4 +17,5 @@
     </div><span>{{ item.earned if item.earned is not none else 'Chờ chấm' }} / {{ item.points }}</span></li>{% endfor %}</ul>
 </section>
 {% endif %}
+<a class="paper-button" href="{{ url('quiz_my_attempts') }}">Bài đã làm</a>
 {% endblock %}

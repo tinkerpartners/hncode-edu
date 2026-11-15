@@ -9,8 +9,9 @@ from bs4 import BeautifulSoup, NavigableString
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import OuterRef, Q, Subquery
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.template.response import TemplateResponse
@@ -32,6 +33,7 @@ from judge.models import (
     QuizPaperDraft,
     QuizPaperSession,
     QuizPaperVersion,
+    QuizAttempt,
     QuizQuestion,
 )
 from judge.models.quiz import get_fill_blanks
@@ -61,6 +63,11 @@ from judge.utils.quiz_paper_sessions import (
     grade_session,
     start_session,
     update_contest,
+)
+from judge.utils.quiz_workspace import (
+    editable_quizzes,
+    reusable_questions,
+    with_grading_state,
 )
 
 MAX_IMAGE = 4 * 1024 * 1024
@@ -122,11 +129,16 @@ def _normalize(data):
     return normalized, count, total
 
 
-def _asset_ids(data):
+def _asset_ids(data, include_explanations=True):
     result = set()
     try:
         for token in assets_in(data):
             result.add(UUID(token))
+        if include_explanations:
+            for _, _, question in questions(data):
+                result.update(
+                    UUID(token) for token in ASSET.findall(question["explanation"])
+                )
     except ValueError as err:
         raise PaperError("Mã ảnh trong đề không hợp lệ.") from err
     return result
@@ -242,21 +254,165 @@ def library(request):
                     else "Mã đề đã tồn tại."
                 ),
             )
-    own = Quiz.objects.filter(is_sectioned=True)
-    if not request.user.has_perm("judge.edit_all_quiz"):
-        own = own.filter(
-            Q(authors=request.profile) | Q(curators=request.profile)
-        ).distinct()
+    own = editable_quizzes(request.user)
+    source_papers = (
+        own.filter(is_sectioned=True).order_by("-id").only("code", "title")[:100]
+    )
     search = request.GET.get("q", "").strip()[:100]
+    kind = request.GET.get("kind", "")
+    if kind in {"basic", "sectioned"}:
+        own = own.filter(is_sectioned=kind == "sectioned")
     if search:
         own = own.filter(Q(title__icontains=search) | Q(code__icontains=search))
+    published = QuizPaperVersion.objects.filter(quiz_id=OuterRef("pk")).values(
+        "number"
+    )[:1]
+    page_obj = Paginator(
+        own.annotate(published_number=Subquery(published)).order_by("-id"), 25
+    ).get_page(request.GET.get("page"))
     return page(
         request,
         "library",
-        "Đề kiểm tra",
-        papers=own.order_by("-id")[:100],
+        "Kho đề Quiz",
+        papers=page_obj,
+        source_papers=source_papers,
         search=search,
+        kind=kind,
+        page_obj=page_obj,
         can_create=can_create,
+    )
+
+
+@login_required
+@require_GET
+def history(request):
+    attempt_query = (
+        QuizAttempt.objects.filter(user=request.profile)
+        .select_related(
+            "quiz",
+            "contest_participation__contest",
+            "lesson_quiz__lesson__course",
+            "paper_session",
+        )
+        .defer(
+            "paper_session__layout", "paper_session__answers", "paper_session__results"
+        )
+    )
+    scope = request.GET.get("scope", "")
+    current = getattr(request, "participation", None)
+    in_contest = bool(current and getattr(request, "in_contest", False))
+    if in_contest:
+        scope = "contest"
+        attempt_query = attempt_query.filter(
+            contest_participation__contest_id=current.contest_id
+        )
+    elif scope == "contest":
+        attempt_query = attempt_query.filter(contest_participation__isnull=False)
+    elif scope == "lesson":
+        attempt_query = attempt_query.filter(lesson_quiz__isnull=False)
+    elif scope == "practice":
+        attempt_query = attempt_query.filter(
+            contest_participation__isnull=True, lesson_quiz__isnull=True
+        )
+    page_obj = Paginator(
+        with_grading_state(attempt_query).order_by("-start_time", "-pk"), 25
+    ).get_page(request.GET.get("page"))
+    attempts = list(page_obj)
+    contest_ids = {
+        a.contest_participation.contest_id
+        for a in attempts
+        if a.contest_participation_id
+    }
+    quiz_ids = {a.quiz_id for a in attempts}
+    slots = {
+        (slot.contest_id, slot.quiz_id): slot
+        for slot in ContestProblem.objects.filter(
+            contest_id__in=contest_ids, quiz_id__in=quiz_ids
+        ).select_related("contest")
+    }
+    can_continue_contest = in_contest
+    rows = []
+    for attempt in attempts:
+        quiz = attempt.quiz
+        visible = False
+        target = ""
+        source = "Luyện tập"
+        state = "Đang làm"
+        if attempt.lesson_quiz_id:
+            link = attempt.lesson_quiz
+            lesson = link.lesson
+            source = lesson.course.name + " / " + lesson.title
+            visible = not quiz.should_hide_result(request.user, lesson_quiz=link)
+            if link.is_visible:
+                target = reverse(
+                    (
+                        "lesson_quiz_result"
+                        if attempt.is_submitted
+                        else "lesson_quiz_take"
+                    ),
+                    args=[lesson.course.slug, lesson.pk, quiz.code, attempt.pk],
+                )
+        elif attempt.contest_participation_id:
+            participation = attempt.contest_participation
+            source = participation.contest.name
+            slot = slots.get((participation.contest_id, quiz.pk))
+            if quiz.is_sectioned:
+                session = getattr(attempt, "paper_session", None)
+                visible = session and _visible(request, quiz, session, slot=slot)
+                if session and (
+                    attempt.is_submitted
+                    or (can_continue_contest and current.pk == participation.pk)
+                ):
+                    target = reverse(
+                        "paper_result" if attempt.is_submitted else "paper_take",
+                        args=[quiz.code, session.pk],
+                    )
+            else:
+                visible = slot is not None and not quiz.should_hide_result(
+                    request.user, contest_problem=slot
+                )
+                if attempt.is_submitted or (
+                    can_continue_contest and current.pk == participation.pk
+                ):
+                    target = reverse(
+                        "quiz_result" if attempt.is_submitted else "quiz_take",
+                        args=[quiz.code, attempt.pk],
+                    )
+        else:
+            visible = True
+            target = reverse(
+                "quiz_result" if attempt.is_submitted else "quiz_take",
+                args=[quiz.code, attempt.pk],
+            )
+        if attempt.is_submitted:
+            if not visible:
+                state = "Đã nộp · Chưa công bố"
+            elif attempt.needs_review:
+                state = "Chờ chấm"
+            else:
+                state = "Đã nộp"
+        rows.append(
+            {
+                "attempt": attempt,
+                "source": source,
+                "state": state,
+                "target": target,
+                "show_score": bool(
+                    attempt.is_submitted
+                    and visible
+                    and not attempt.needs_review
+                    and attempt.score is not None
+                ),
+            }
+        )
+    return page(
+        request,
+        "history",
+        "Bài đã làm",
+        rows=rows,
+        scope=scope,
+        page_obj=page_obj,
+        current_contest=current.contest if in_contest else None,
     )
 
 
@@ -301,7 +457,9 @@ def _publish(quiz, data, count, total, settings):
         "answers": quiz.is_shown_answer,
         "correctness": quiz.is_shown_correctness,
     }
-    data["assets"] = sorted(str(token) for token in _asset_ids(data))
+    data["assets"] = sorted(
+        str(token) for token in _asset_ids(data, include_explanations=False)
+    )
     data["title"] = quiz.title
     data["description"] = quiz.description
     quiz.save(
@@ -442,12 +600,7 @@ def _bank(request):
 
 
 def _ordinary_bank(request):
-    rows = QuizQuestion.objects.all()
-    if not request.user.is_superuser:
-        rows = rows.filter(
-            Q(is_public=True) | Q(authors=request.profile) | Q(curators=request.profile)
-        ).distinct()
-    return rows
+    return reusable_questions(request.user)
 
 
 def _ordinary_group(question):
@@ -690,8 +843,11 @@ def _cached_markdown(value):
     return markdown(value)
 
 
-def _html(quiz, value):
-    source = ASSET.sub(lambda m: reverse("paper_asset", args=[quiz.code, m[1]]), value)
+def _html(quiz, value, review_session=None):
+    suffix = f"?review={review_session}" if review_session is not None else ""
+    source = ASSET.sub(
+        lambda m: reverse("paper_asset", args=[quiz.code, m[1]]) + suffix, value
+    )
     return _cached_markdown(source) if len(source) <= 4096 else markdown(source)
 
 
@@ -934,10 +1090,12 @@ def _clean_paper_answer(question, value):
     return value or None
 
 
-def _visible(request, quiz, session):
+def _visible(request, quiz, session, slot=None):
     contest = session.attempt.contest_participation.contest
     if contest.is_editable_by(request.user):
         return True
+    if slot is not None:
+        return timezone.now() >= contest.end_time and not slot.is_result_hidden
     return (
         timezone.now() >= contest.end_time
         and ContestProblem.objects.filter(
@@ -959,7 +1117,9 @@ def _review_details(quiz, session, show_keys):
             given=_answer_label(q, session.answers.get(qid), variants),
             key=_answer_label(q, q.get("key"), variants) if show_keys else "",
             explanation=(
-                _html(quiz, q["explanation"]) if show_keys and q["explanation"] else ""
+                _html(quiz, q["explanation"], review_session=session.pk)
+                if show_keys and q["explanation"]
+                else ""
             ),
         )
         for i, (qid, q, variants) in enumerate(items, 1)
@@ -1043,7 +1203,23 @@ def result(request, code, pk):
 @require_GET
 def asset(request, code, token):
     quiz = get_paper(code)
-    if not quiz.is_editable_by(request.user):
+    review = request.GET.get("review")
+    if review is not None:
+        if not re.fullmatch(r"[0-9]{1,18}", review):
+            raise Http404
+        session = _session(request, quiz, int(review))
+        data = session.version.data
+        if not (
+            session.finished_at
+            and _visible(request, quiz, session)
+            and data.get("review", {}).get("answers")
+            and any(
+                str(token) in ASSET.findall(q["explanation"])
+                for _, _, q in questions(data)
+            )
+        ):
+            raise Http404
+    elif not quiz.is_editable_by(request.user):
         participation = _participation(request, quiz)
         candidates = QuizPaperSession.objects.filter(
             attempt__quiz=quiz,
@@ -1271,6 +1447,7 @@ def sample(request, kind):
 
 urlpatterns = [
     path("papers/", library, name="paper_library"),
+    path("my-attempts/", history, name="quiz_my_attempts"),
     path("papers/sample/<slug:kind>/", sample, name="paper_sample"),
     path("paper/<slug:code>/", intro, name="paper_intro"),
     path("paper/<slug:code>/edit/", edit, name="paper_edit"),

@@ -4,7 +4,7 @@ Quiz nhiều phần dùng một lượt làm và một hạn nộp do máy chủ
 
 ## Soạn và giao đề
 
-1. Vào **Quiz → Đề nhiều phần → Tạo đề**. Nhập tên và mã duy nhất. Có thể sao chép bản nháp từ một đề có quyền sửa.
+1. Vào **Quiz → Kho đề → Tạo đề nhiều phần**. Nhập tên và mã duy nhất. Có thể sao chép bản nháp từ một đề có quyền sửa. Kho đề liệt kê cả Quiz cơ bản và đề nhiều phần thuộc quyền quản lý, có thể lọc theo loại, tên và mã.
 2. Chọn **Nhập đề** để tải Word `.docx`, Markdown `.md`, văn bản UTF-8 hoặc dán Markdown. Mẫu Word, Markdown và bảng đáp án có trong cửa sổ nhập.
 3. Dùng **Thêm câu độc lập** khi câu có thể di chuyển riêng. Dùng **Thêm cụm ngữ liệu** cho đoạn đọc, bảng, hình hoặc lời dẫn dùng chung với nhiều câu.
 4. Chọn cách tráo ở từng phần. Tráo câu trong phần sẽ di chuyển các cụm nguyên vẹn. Có thể khóa vị trí cụm hoặc giữ thứ tự phương án trong một câu.
@@ -63,5 +63,7 @@ Word theo mẫu đọc được đoạn văn, bảng đơn giản, ảnh nhúng 
 - Lượt đang làm có nút **Tiếp tục làm** trên trang Contest. Bảng câu phân biệt đã trả lời đủ, còn thiếu ý và cần xem lại. Nếu mở hai cửa sổ và sửa cùng một câu, màn hình chỉ rõ câu bị trùng thay đổi để học sinh chọn đáp án mình muốn giữ.
 - Worker và Celery beat chạy tác vụ chốt bài quá hạn. Thao tác chốt dùng cùng quy tắc khi thí sinh mở trang sau hạn, gửi yêu cầu nộp hoặc đóng tab.
 - Đề nhiều phần dùng trong Contest. Quiz cũ tiếp tục có luồng Lesson và Quiz độc lập.
+- **Bài đã làm** tập hợp các lượt làm của tài khoản trong Luyện tập, Bài học và Contest. Mỗi lượt dẫn về đúng nơi tiếp tục hoặc xem kết quả. Khi đang thi, danh sách chỉ hiện lượt của Contest hiện tại. Điểm chưa công bố và điểm đang chờ chấm được ẩn trong danh sách.
+- **Chấm bài** tập hợp các lượt đã nộp theo quyền quản lý. Giáo viên mở đề nhiều phần bằng màn hình chấm của Contest, còn Quiz cơ bản mở màn hình chấm Quiz. Bộ lọc chờ chấm áp dụng cho cả hai loại.
 
 Migration `0281_quiz_paper` tạo bảng cho bản nháp, bản phát hành, lượt làm, tài sản và ngân hàng của đề nhiều phần. Giao diện dùng `collectstatic`. Cấu hình production cần worker và beat để tự chốt các lượt đã đóng tab.

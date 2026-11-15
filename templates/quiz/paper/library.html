@@ -1,21 +1,39 @@
 {% extends "quiz/paper/base.html" %}
+{% from "quiz/workspace-nav.html" import workspace_nav with context %}
 {% block paper_content %}
-<header class="paper-heading"><div><a class="paper-back" href="{{ url('quiz_list') }}">← Quiz</a><h1>Đề kiểm tra</h1></div></header>
+{{ workspace_nav('papers', 'paper-workspace-nav') }}
+<header class="paper-heading"><h1>Kho đề Quiz</h1><a href="{{ url('quiz_create') }}" class="paper-button">Tạo Quiz cơ bản</a></header>
 {% if can_create %}
-  <form method="post" class="paper-card paper-form">
+  <details class="paper-card paper-creation"{% if request.method == 'POST' %} open{% endif %}>
+    <summary>Tạo đề nhiều phần</summary>
+    <form method="post" class="paper-form">
     {% csrf_token %}
-    <h2>Tạo đề nhiều phần</h2>
     <div class="paper-form-grid">
       <label>Tên đề<input name="title" maxlength="255" required placeholder="Kiểm tra Tiếng Anh"></label>
       <label>Mã đề<input name="code" maxlength="20" pattern="[a-z0-9_]+" required placeholder="tieng_anh_01"></label>
-      {% if papers %}
-        <label>Sao chép từ<select name="source"><option value="">Đề trống</option>{% for q in papers %}<option value="{{ q.code }}">{{ q.title }}</option>{% endfor %}</select></label>
+      {% if source_papers %}
+        <label>Sao chép từ<select name="source"><option value="">Đề trống</option>{% for q in source_papers %}<option value="{{ q.code }}">{{ q.title }}</option>{% endfor %}</select></label>
       {% endif %}
     </div><button class="paper-primary" type="submit">Tạo đề</button>
-  </form>
+    </form>
+  </details>
 {% endif %}
 <section class="paper-card">
-  <div class="paper-heading"><h2>Đề của tôi</h2><form class="paper-inline" method="get"><label class="paper-sr" for="paper-search">Tìm đề</label><input id="paper-search" name="q" value="{{ search }}" placeholder="Tên hoặc mã đề"><button type="submit">Tìm</button></form></div>
-  <ul class="paper-list">{% for q in papers %}<li><div><a href="{{ url('paper_edit', q.code) }}"><strong>{{ q.title }}</strong></a><small>{{ q.code }}</small></div><a class="paper-button" href="{{ url('paper_edit', q.code) }}">Soạn đề</a></li>{% else %}<li>Chưa có đề phù hợp.</li>{% endfor %}</ul>
+  <h2>Đề tôi quản lý</h2>
+  <form class="paper-library-filters" method="get">
+    <label class="paper-sr" for="paper-search">Tìm đề</label><input id="paper-search" name="q" value="{{ search }}" placeholder="Tên hoặc mã đề">
+    <label class="paper-sr" for="paper-kind">Loại đề</label><select id="paper-kind" name="kind"><option value="">Mọi loại</option><option value="basic"{{ ' selected' if kind == 'basic' }}>Quiz cơ bản</option><option value="sectioned"{{ ' selected' if kind == 'sectioned' }}>Đề nhiều phần</option></select>
+    <button type="submit">Tìm</button>
+  </form>
+  <ul class="paper-list paper-library-list">{% for q in papers %}
+    <li><div><a href="{{ url('quiz_edit', q.code) }}"><strong>{{ q.title }}</strong></a><small>{{ q.code }} · {{ 'Đề nhiều phần' if q.is_sectioned else 'Quiz cơ bản' }}</small></div>
+      <span class="paper-chip">{{ ('Phiên bản ' ~ q.published_number if q.published_number else 'Bản nháp') if q.is_sectioned else ('Công khai' if q.is_public else 'Riêng tư') }}</span>
+      <a class="paper-button" href="{{ url('quiz_edit', q.code) }}">Soạn đề</a>
+    </li>
+  {% else %}<li>Chưa có đề phù hợp.</li>{% endfor %}</ul>
+  <nav class="paper-inline" aria-label="Trang kho đề">
+    {% if page_obj.has_previous() %}<a class="paper-button" href="?q={{ search|urlencode }}&amp;kind={{ kind|urlencode }}&amp;page={{ page_obj.previous_page_number() }}">Trang trước</a>{% endif %}
+    {% if page_obj.has_next() %}<a class="paper-button" href="?q={{ search|urlencode }}&amp;kind={{ kind|urlencode }}&amp;page={{ page_obj.next_page_number() }}">Trang sau</a>{% endif %}
+  </nav>
 </section>
 {% endblock %}
