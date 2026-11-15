@@ -53,6 +53,7 @@ body:has(#paper-take) #contest-info { display:none !important; }
 .paper-page .paper-section summary,.paper-page .paper-group-edit summary,.paper-page .paper-map summary { font-weight:650; cursor:pointer; overflow-wrap:anywhere; }
 .paper-page .paper-expand { padding-top:.7rem; }
 .paper-page .paper-group-edit { background:var(--paper-surface); border:1px solid var(--paper-line); padding:.65rem; border-radius:8px; }
+.paper-page #paper-assignments { scroll-margin-top:calc(var(--navbar-height,48px) + 0.5rem); }
 .paper-page .paper-dialog { width:min(600px,calc(100% - 1rem)); max-height:90dvh; overflow:auto; border:1px solid var(--paper-line); border-radius:12px; background:var(--paper-card); color:var(--paper-ink); padding:1rem; }
 .paper-page .paper-dialog::backdrop { background:#071427aa; }
 .paper-page.paper-contest-entry { padding:.15rem 0 .85rem; margin:0 0 .65rem; max-width:none; }

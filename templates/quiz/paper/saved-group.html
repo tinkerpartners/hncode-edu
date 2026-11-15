@@ -1,0 +1,24 @@
+{% extends "quiz/workspace.html" %}
+{% set workspace_tab = 'questions' %}
+{% block workspace_actions %}<a class="paper-button" href="{{ url('question_bank_list') }}?kind=groups">Về danh sách cụm</a>{% endblock %}
+{% block workspace_content %}
+<section class="paper-card">
+  <form method="post" class="paper-form">
+    {% csrf_token %}
+    <label>Tên cụm<input name="title" maxlength="255" value="{{ item.title }}" required></label>
+    <div class="paper-form-grid">
+      <label>Môn<input name="subject" maxlength="100" value="{{ item.subject }}"></label>
+      <label>Chủ đề<input name="topic" maxlength="100" value="{{ item.topic }}"></label>
+    </div>
+    <button class="paper-primary" type="submit">Lưu thông tin</button>
+  </form>
+</section>
+<details class="paper-card">
+  <summary>Xóa cụm khỏi ngân hàng</summary>
+  <form method="post" class="paper-form paper-expand">
+    {% csrf_token %}
+    <p>Các đề đã dùng cụm vẫn giữ nội dung đã sao chép.</p>
+    <button name="action" value="delete" class="paper-danger" type="submit">Xác nhận xóa cụm</button>
+  </form>
+</details>
+{% endblock %}

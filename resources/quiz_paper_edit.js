@@ -396,6 +396,11 @@
     }
 
     function mergeImported(next) {
+        const [first] = data.sections;
+        if (data.sections.length === 1 && first.id === 'A' && first.title === 'Phần 1' &&
+            !first.groups.length && !first.instructions && !first.shuffle && !first.shuffle_choices) {
+            data.sections = [];
+        }
         for (const section of next.sections) {
             const existing = data.sections.find(s => s.id === section.id);
             if (!existing) continue;

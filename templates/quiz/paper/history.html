@@ -1,31 +1,29 @@
-{% extends "quiz/paper/base.html" %}
-{% from "quiz/workspace-nav.html" import workspace_nav with context %}
-{% block paper_content %}
-{{ workspace_nav('history', 'paper-workspace-nav') }}
-<header class="paper-heading"><h1>Bài đã làm</h1></header>
-<section class="paper-card">
-  {% if current_contest %}<p>{{ current_contest.name }}</p>{% else %}
-  <form class="paper-inline" method="get">
-    <label>Nguồn bài<select name="scope">
-      {% for key, name in [('', 'Tất cả'), ('practice', 'Luyện tập'), ('lesson', 'Bài học'), ('contest', 'Contest')] %}
-        <option value="{{ key }}"{% if scope == key %} selected{% endif %}>{{ name }}</option>
-      {% endfor %}
-    </select></label>
-    <button type="submit">Lọc bài</button>
-  </form>
+{% extends "quiz/workspace.html" %}
+{% set workspace_tab = 'history' %}
+{% block workspace_content %}
+<section class="paper-card quiz-workspace-panel">
+  {% if not current_contest %}
+    <form class="quiz-workspace-filters" method="get">
+      <label>Nguồn bài<select name="scope">
+        {% for key, name in [('', 'Tất cả'), ('practice', 'Luyện tập'), ('lesson', 'Bài học'), ('contest', 'Contest')] %}
+          <option value="{{ key }}"{% if scope == key %} selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select></label>
+      <div class="quiz-filter-actions"><button type="submit">Lọc bài</button>{% if scope %}<a class="paper-button" href="{{ url('quiz_my_attempts') }}">Xóa lọc</a>{% endif %}</div>
+    </form>
   {% endif %}
-  <ul class="paper-list paper-attempts">
+  <ul class="quiz-workspace-list">
   {% for row in rows %}
     <li>
-      <div><strong>{{ row.attempt.quiz.title }}</strong><small>{{ row.source }} · {{ relative_time(row.attempt.start_time, format='d/m/Y') }}</small></div>
-      <span class="paper-chip">{{ row.state }}{% if row.show_score %} · {{ row.attempt.score }} / {{ row.attempt.max_score }}{% endif %}</span>
-      {% if row.target %}<a class="paper-button" href="{{ row.target }}">{{ 'Xem kết quả' if row.attempt.is_submitted else 'Tiếp tục làm' }}</a>{% endif %}
+      <div><strong class="quiz-workspace-name">{{ row.attempt.quiz.title }}</strong><small class="quiz-workspace-meta">{{ row.source }} · {{ row.attempt.start_time|date('d/m/Y H:i') }}</small></div>
+      <div class="quiz-row-status"><span class="paper-chip{{ ' quiz-pending' if row.state == 'Chờ chấm' }}">{{ row.state }}</span>{% if row.show_score %}<span class="paper-chip">{{ row.attempt.score }} / {{ row.attempt.max_score }}</span>{% endif %}</div>
+      <div class="quiz-row-actions">{% if row.target %}<a class="paper-button" href="{{ row.target }}">{{ 'Xem kết quả' if row.attempt.is_submitted else 'Tiếp tục làm' }}</a>{% endif %}</div>
     </li>
-  {% else %}<li>Chưa có lượt làm phù hợp.</li>{% endfor %}
+  {% else %}
+    <li class="quiz-empty">{% if scope %}Chưa có lượt làm trong nguồn này.{% else %}Bạn chưa làm Quiz nào. <a href="{{ url('quiz_list') }}">Mở Luyện tập</a>{% endif %}</li>
+  {% endfor %}
   </ul>
-  <nav class="paper-inline" aria-label="Trang lịch sử">
-    {% if page_obj.has_previous() %}<a class="paper-button" href="?scope={{ scope|urlencode }}&amp;page={{ page_obj.previous_page_number() }}">Trang trước</a>{% endif %}
-    {% if page_obj.has_next() %}<a class="paper-button" href="?scope={{ scope|urlencode }}&amp;page={{ page_obj.next_page_number() }}">Trang sau</a>{% endif %}
-  </nav>
+  {% set page_prefix = '?scope=' ~ (scope|urlencode) ~ '&page=' %}
+  {% include "quiz/workspace-pagination.html" %}
 </section>
 {% endblock %}

@@ -3,6 +3,8 @@ import json
 import re
 from decimal import Decimal
 from functools import lru_cache
+from pathlib import PurePath
+from secrets import token_hex
 from uuid import UUID, uuid4
 
 from bs4 import BeautifulSoup, NavigableString
@@ -11,7 +13,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
-from django.db.models import OuterRef, Q, Subquery
+from django.db.models import Count, OuterRef, Q, Subquery
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.template.response import TemplateResponse
@@ -19,6 +21,7 @@ from django.urls import path, reverse
 from django.utils import timezone
 from django.utils.cache import add_never_cache_headers
 from django.utils.html import strip_tags
+from django.utils.text import slugify
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 from PIL import Image, UnidentifiedImageError
 
@@ -241,29 +244,63 @@ def _copy_quiz(request, title, code, source):
 @require_http_methods(["GET", "POST"])
 def library(request):
     can_create = request.user.has_perm("judge.add_quiz")
+    import_mode = request.method == "POST" and request.POST.get("action") == "import"
     if request.method == "POST":
         if not can_create:
             raise PermissionDenied
         try:
-            source_code = request.POST.get("source")
+            title = request.POST.get("title", "").strip()
+            code = request.POST.get("code", "").strip()
+            upload = request.FILES.get("source")
+            source_code = None if import_mode else request.POST.get("source")
             source = get_paper(source_code) if source_code else None
             if source:
                 editor(request, source)
             with transaction.atomic():
+                markdown_source = (
+                    request.POST.get("markdown", "") if import_mode else ""
+                )
+                if import_mode and not upload and not markdown_source.strip():
+                    raise PaperError("Chọn tệp đề hoặc dán Markdown.")
+                if import_mode and not title and upload:
+                    title = PurePath(upload.name).stem[:255]
+                if not title:
+                    raise PaperError("Nhập tên đề.")
+                if not code:
+                    prefix = (
+                        slugify(title.lower().replace("đ", "d"))
+                        .replace("-", "_")[:13]
+                        .rstrip("_")
+                        or "quiz"
+                    )
+                    code = f"{prefix}_{token_hex(3)}"
                 quiz = _copy_quiz(
                     request,
-                    request.POST.get("title", ""),
-                    request.POST.get("code", ""),
+                    title,
+                    code,
                     source,
                 )
+                if import_mode:
+                    data, warnings = _read_paper(
+                        quiz, upload, markdown_source, request.FILES.get("key")
+                    )
+                    QuizPaperDraft.objects.filter(quiz=quiz).update(data=data)
+                    messages.success(
+                        request,
+                        "Đã nhập vào bản nháp. Kiểm tra nội dung và đáp án trước khi phát hành.",
+                    )
+                    for warning in warnings:
+                        messages.warning(request, warning)
             return redirect("paper_edit", quiz.code)
-        except (ValidationError, IntegrityError) as err:
+        except (ValidationError, IntegrityError, PaperError) as err:
             messages.error(
                 request,
                 (
-                    "; ".join(err.messages)
+                    " ".join(err.messages)
                     if isinstance(err, ValidationError)
-                    else "Mã đề đã tồn tại."
+                    else (
+                        str(err) if isinstance(err, PaperError) else "Mã đề đã tồn tại."
+                    )
                 ),
             )
     own = editable_quizzes(request.user)
@@ -279,8 +316,18 @@ def library(request):
     published = QuizPaperVersion.objects.filter(quiz_id=OuterRef("pk")).values(
         "number"
     )[:1]
+    assigned = (
+        QuizPaperDelivery.objects.filter(version__quiz_id=OuterRef("pk"))
+        .order_by()
+        .values("version__quiz_id")
+        .annotate(total=Count("pk"))
+        .values("total")
+    )
     page_obj = Paginator(
-        own.annotate(published_number=Subquery(published)).order_by("-id"), 25
+        own.annotate(
+            published_number=Subquery(published), delivery_count=Subquery(assigned)
+        ).order_by("-id"),
+        25,
     ).get_page(request.GET.get("page"))
     return page(
         request,
@@ -292,6 +339,7 @@ def library(request):
         kind=kind,
         page_obj=page_obj,
         can_create=can_create,
+        import_mode=import_mode,
     )
 
 
@@ -593,6 +641,23 @@ def _read_upload(upload, save_image):
     return read_source(upload.name, upload.read(), save_image)
 
 
+def _read_paper(quiz, upload, markdown_source, key_upload):
+    def save_image(raw):
+        return _save_image(quiz, raw)
+
+    source, warnings = (
+        _read_upload(upload, save_image) if upload else (markdown_source, [])
+    )
+    if len(source) > MAX_FILE:
+        raise PaperError("Nội dung vượt giới hạn nhập.")
+    data = parse_markdown(source)
+    if key_upload:
+        key, key_warnings = _read_upload(key_upload, save_image)
+        warnings += key_warnings
+        apply_key(data, key)
+    return data, warnings
+
+
 @login_required
 @require_POST
 def ingest(request, code):
@@ -622,18 +687,9 @@ def ingest(request, code):
                 key, warnings = _read_upload(key_upload, save_image)
                 apply_key(raw, key)
                 return private(JsonResponse({"paper": raw, "warnings": warnings}))
-            source, warnings = (
-                _read_upload(upload, save_image)
-                if upload
-                else (request.POST.get("markdown", ""), [])
+            data, warnings = _read_paper(
+                quiz, upload, request.POST.get("markdown", ""), key_upload
             )
-            if len(source) > MAX_FILE:
-                raise PaperError("Nội dung vượt giới hạn nhập.")
-            data = parse_markdown(source)
-            if key_upload:
-                key, key_warnings = _read_upload(key_upload, save_image)
-                warnings += key_warnings
-                apply_key(data, key)
             return private(JsonResponse({"paper": data, "warnings": warnings}))
     except (PaperError, ValueError, KeyError, TypeError, AttributeError) as err:
         return json_error(err)
@@ -641,6 +697,32 @@ def ingest(request, code):
 
 def _bank(request):
     return QuizPaperBankItem.objects.filter(owner=request.profile)
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def saved_group(request, pk):
+    if getattr(request, "in_contest", False):
+        raise Http404
+    item = get_object_or_404(_bank(request), pk=pk)
+    if request.method == "POST":
+        if request.POST.get("action") == "delete":
+            item.delete()
+            messages.success(
+                request,
+                "Đã xóa cụm khỏi ngân hàng. Các đề đã dùng cụm vẫn giữ nội dung đã sao chép.",
+            )
+            return redirect(reverse("question_bank_list") + "?kind=groups")
+        try:
+            item.title = text(request.POST.get("title"), 255, True)
+            item.subject = text(request.POST.get("subject", ""), 100)
+            item.topic = text(request.POST.get("topic", ""), 100)
+            item.save(update_fields=["title", "subject", "topic", "updated_at"])
+            messages.success(request, "Đã lưu thông tin cụm.")
+            return redirect("paper_saved_group", pk)
+        except PaperError as err:
+            messages.error(request, str(err))
+    return page(request, "saved-group", item.title, item=item)
 
 
 def _ordinary_bank(request):
@@ -1692,6 +1774,7 @@ def sample(request, kind):
 
 
 urlpatterns = [
+    path("questions/groups/<int:pk>/", saved_group, name="paper_saved_group"),
     path("papers/", library, name="paper_library"),
     path("my-attempts/", history, name="quiz_my_attempts"),
     path("papers/sample/<slug:kind>/", sample, name="paper_sample"),

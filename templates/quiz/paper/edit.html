@@ -1,7 +1,7 @@
 {% extends "quiz/paper/base.html" %}
-{% block js_media %}<script defer src="{{ static('quiz_paper_edit.js') }}?v=3"></script>{% endblock %}
+{% block js_media %}<script defer src="{{ static('quiz_paper_edit.js') }}?v=4"></script>{% endblock %}
 {% block paper_content %}
-<header class="paper-heading"><div><a class="paper-back" href="{{ url('paper_library') }}">← Đề kiểm tra</a><h1>{{ quiz.title }}</h1></div><span id="paper-version" class="paper-chip">{% if version %}Đã phát hành v{{ version.number }}{% else %}Bản nháp{% endif %}</span></header>
+<header class="paper-heading"><div><a class="paper-back" href="{{ url('paper_library') }}">← Kho đề</a><h1>{{ quiz.title }}</h1></div><div class="paper-inline"><span id="paper-version" class="paper-chip">{% if version %}Đã phát hành v{{ version.number }}{% else %}Bản nháp{% endif %}</span>{% if version %}<a class="paper-button" href="#paper-assignments">Giao bài</a>{% endif %}</div></header>
 <div id="paper-builder" data-save="{{ url('paper_save', quiz.code) }}" data-import="{{ url('paper_import', quiz.code) }}" data-bank="{{ url('paper_bank', quiz.code) }}" data-revision="{{ draft.revision }}">
   <form id="paper-csrf" hidden>{% csrf_token %}</form>
   <script id="paper-data" type="application/json">{{ draft.data|tojson }}</script>
@@ -55,7 +55,7 @@
     <ul id="paper-bank-items" class="paper-list"></ul>
   </dialog>
 </div>
-<section class="paper-card paper-form">
+<section class="paper-card paper-form" id="paper-assignments">
   <h2>Giao bài</h2>
   {% if deliveries %}
     <ul class="paper-list">{% for delivery in deliveries %}

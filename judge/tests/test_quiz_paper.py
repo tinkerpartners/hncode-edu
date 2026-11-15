@@ -237,6 +237,57 @@ class PaperContestTest(TestCase):
         self.assertEqual(self.client.get(self.route("bank")).status_code, 403)
         self.assertEqual(self.client.post(self.route("begin")).status_code, 404)
 
+    def test_library_import_creates_an_unpublished_draft_and_generates_a_code(self):
+        source = "\n".join(
+            line for line in SAMPLE_MD.splitlines() if not line.startswith("@answer")
+        )
+        url = reverse("paper_library")
+        response = self.client.post(
+            url,
+            {
+                "action": "import",
+                "source": SimpleUploadedFile("Đề kiểm tra.docx", word_document(source)),
+                "key": SimpleUploadedFile("dap_an.md", SAMPLE_KEY.encode("utf-8")),
+            },
+        )
+        draft = Quiz.objects.get(title="Đề kiểm tra")
+        self.assertRegex(draft.code, r"^de_kiem_tra_[0-9a-f]{6}$")
+        self.assertRedirects(response, reverse("paper_edit", args=[draft.code]))
+        self.assertEqual(normalize_paper(draft.paper_draft.data)[2], Decimal("10.00"))
+        self.assertFalse(draft.paper_versions.exists())
+        self.assertFalse(draft.is_public)
+        response = self.client.post(
+            url, {"action": "import", "title": "Lỗi", "markdown": "Thiếu cấu trúc"}
+        )
+        self.assertContains(response, "Không tìm thấy đề theo mẫu")
+        self.assertFalse(Quiz.objects.filter(title="Lỗi").exists())
+
+    def test_saved_groups_visible_and_editable_only_to_the_owner(self):
+        group = parse_markdown(SAMPLE_MD)["sections"][0]["groups"][0]
+        response = self.post_json(
+            "bank", {"action": "store", "title": "Đoạn đọc QA", "group": group}
+        )
+        self.assertEqual(response.status_code, 200, response.content[:300])
+        bank = reverse("question_bank_list")
+        self.assertContains(self.client.get(bank, {"kind": "groups"}), "Đoạn đọc QA")
+        item = self.author.profile.paper_bank.get(title="Đoạn đọc QA")
+        detail = reverse("paper_saved_group", args=[item.pk])
+        self.assertRedirects(
+            self.client.post(detail, {"title": "Đoạn đọc lớp 9", "subject": "Anh"}),
+            detail,
+        )
+        self.assertContains(
+            self.client.get(bank, {"kind": "groups", "search": "Anh"}), "Đoạn đọc lớp 9"
+        )
+        self.client.force_login(self.outside)
+        self.assertNotContains(
+            self.client.get(bank, {"kind": "groups"}), "Đoạn đọc lớp 9"
+        )
+        self.assertEqual(
+            self.client.post(detail, {"action": "delete"}).status_code, 404
+        )
+        self.assertTrue(self.author.profile.paper_bank.filter(pk=item.pk).exists())
+
     def test_full_attempt_keeps_order_and_reports_scores_and_only_one_attempt(self):
         session = self.start()
         self.assertEqual(session.deadline, self.contest.end_time)

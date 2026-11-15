@@ -10,7 +10,7 @@ from django.contrib.auth.views import redirect_to_login
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from django.db.models import Q, Max, Avg, Count
+from django.db.models import Q, Max, Avg, Count, Exists, OuterRef, Value
 from django.http import (
     Http404,
     HttpResponse,
@@ -63,6 +63,7 @@ from judge.models import (
     QuizQuestion,
     QuizQuestionAssignment,
     QuizAttempt,
+    QuizPaperBankItem,
     QuizPaperDelivery,
     QuizAnswer,
     QuizAnswerFile,
@@ -330,7 +331,18 @@ class QuestionBankList(
         )
 
     def get_queryset(self):
-        queryset = QuizQuestion.objects.prefetch_related("authors__user")
+        search = self.request.GET.get("search", "").strip()[:150]
+        if self.request.GET.get("kind") == "groups" and not self.in_contest:
+            groups = QuizPaperBankItem.objects.filter(owner=self.request.profile)
+            if search:
+                groups = groups.filter(
+                    Q(title__icontains=search)
+                    | Q(subject__icontains=search)
+                    | Q(topic__icontains=search)
+                )
+            return groups.defer("data")
+
+        queryset = QuizQuestion.objects.all()
 
         # In contest mode, show only questions from quizzes in the current contest
         if self.in_contest:
@@ -360,7 +372,6 @@ class QuestionBankList(
                 ).distinct()
 
         # Filter by search term
-        search = self.request.GET.get("search", "").strip()
         if search:
             queryset = queryset.filter(
                 Q(title__icontains=search)
@@ -385,7 +396,15 @@ class QuestionBankList(
         elif is_public == "false":
             queryset = queryset.filter(is_public=False)
 
-        return queryset.order_by("-created_at")
+        may_edit = Value(True)
+        if not self.request.user.is_superuser:
+            profile = self.request.profile
+            may_edit = Exists(
+                QuizQuestion.objects.filter(pk=OuterRef("pk")).filter(
+                    Q(authors=profile) | Q(curators=profile)
+                )
+            )
+        return queryset.annotate(may_edit=may_edit).order_by("-created_at", "-pk")
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -393,6 +412,9 @@ class QuestionBankList(
         context["selected_type"] = self.request.GET.get("type", "")
         context["selected_author"] = self.request.GET.get("author", "")
         context["question_types"] = QuizQuestionType.choices
+        context["show_groups"] = (
+            self.request.GET.get("kind") == "groups" and not self.in_contest
+        )
         context["page_type"] = "questions"
         context["in_contest"] = self.in_contest
         # Check if user can create questions (teacher/TA/admin)
@@ -2866,6 +2888,7 @@ class GradingDashboard(
                         "user__user",
                         "paper_session",
                         "contest_participation__contest",
+                        "lesson_quiz__lesson",
                     ),
                     self.request.user,
                 )
