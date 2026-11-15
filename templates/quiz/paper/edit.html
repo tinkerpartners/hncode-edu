@@ -1,6 +1,6 @@
 {% extends "quiz/paper/base.html" %}
 {% from "quiz/paper/import-guide.html" import import_guide, label_fields with context %}
-{% block js_media %}<script defer src="{{ static('quiz_paper_edit.js') }}?v=7"></script>{% endblock %}
+{% block js_media %}<script defer src="{{ static('quiz_paper_edit.js') }}?v=8"></script>{% endblock %}
 {% block paper_content %}
 <header class="paper-heading"><div><a class="paper-back" href="{{ url('paper_library') }}">← Kho đề</a><h1>{{ quiz.title }}</h1></div><div class="paper-inline"><span id="paper-version" class="paper-chip">{% if version %}Đã phát hành v{{ version.number }}{% else %}Bản nháp{% endif %}</span>{% if version %}<a class="paper-button" href="#paper-assignments">Giao bài</a>{% endif %}</div></header>
 <div id="paper-builder" data-save="{{ url('paper_save', quiz.code) }}" data-import="{{ url('paper_import', quiz.code) }}" data-bank="{{ url('paper_bank', quiz.code) }}" data-revision="{{ draft.revision }}">
@@ -22,7 +22,8 @@
   <div class="paper-actions">
     <div class="paper-inline">
       <button type="button" id="paper-add-section"><i class="fa fa-plus" aria-hidden="true"></i> Thêm phần</button>
-      <button type="button" id="paper-open-import"><i class="fa fa-upload" aria-hidden="true"></i> Nhập đề</button>
+      <button type="button" id="paper-open-import"><i class="fa fa-upload" aria-hidden="true"></i> Nhập thêm</button>
+      <a class="paper-button" href="{{ url('paper_import_review', quiz.code) }}">Rà danh sách đã lưu</a>
       <button type="button" id="paper-open-bank"><i class="fa fa-database" aria-hidden="true"></i> Ngân hàng</button>
     </div>
     <div class="paper-inline">

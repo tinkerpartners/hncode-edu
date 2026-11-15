@@ -129,13 +129,7 @@ def apply_key(data, value):
                 f"Bảng đáp án dòng {n}: mã phần/câu không có trong đề hoặc bị trùng."
             )
         seen.add(pair)
-        question = index[pair]
-        value = answer.strip()
-        if question.get("_plain"):
-            value = _simple_key(question, value)
-            if question.get("_infer_choice") and "," in value:
-                question["kind"] = "MA"
-        question["key"] = read_key(question, value)
+        set_answer_key(index[pair], answer.strip())
     if not seen:
         raise PaperError("Bảng đáp án chưa có hàng nào. Dùng mã-phần/mã-câu | đáp án.")
 
@@ -149,6 +143,57 @@ def _simple_key(question, value):
     if question["kind"] in {"TG", "MT"}:
         return value.lower()
     return value
+
+
+def set_answer_key(question, value, normalize_letters=False):
+    if question.get("_plain"):
+        value = _simple_key(question, value)
+        if question.get("_infer_choice") and "," in value:
+            question["kind"] = "MA"
+    key = read_key(question, value)
+    kind = question["kind"]
+    if normalize_letters and kind in {"MC", "MA", "OR", "TG", "MT"}:
+
+        def canonical(raw, field):
+            ids = [option["id"] for option in question.get(field, [])]
+            matches = [item for item in ids if item.casefold() == raw.casefold()]
+            return matches[0] if raw not in ids and len(matches) == 1 else raw
+
+        if kind in {"MC", "MA", "OR"}:
+            key = [canonical(raw, "options") for raw in key]
+        else:
+            key = {
+                canonical(raw, "options"): (
+                    canonical(value, "targets") if kind == "MT" else value
+                )
+                for raw, value in key.items()
+            }
+    question["key"] = key
+
+
+def format_key(question):
+    value = question.get("key")
+    if value is None:
+        return ""
+    kind = question.get("kind")
+    if isinstance(value, dict):
+        return ", ".join(
+            f"{key}={'Đ' if answer else 'S'}" if kind == "TG" else f"{key}={answer}"
+            for key, answer in value.items()
+        )
+    if isinstance(value, list):
+        if kind in {"SA", "FB"}:
+            return " ; ".join(
+                " / ".join(map(str, group)) if isinstance(group, list) else str(group)
+                for group in value
+            )
+        if kind == "TF":
+            return ", ".join(
+                {"true": "Đúng", "false": "Sai"}.get(str(answer), str(answer))
+                for answer in value
+            )
+        return ", ".join(map(str, value))
+    return str(value)
 
 
 def parse_plain(source):

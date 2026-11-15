@@ -660,5 +660,21 @@
             event.returnValue = '';
         }
     });
+    const target = new URLSearchParams(window.location.search).get('question');
+    if (target && /^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(target)) {
+        const [si, gi, qi] = target.split('.').map(Number);
+        const section = data.sections[si];
+        const group = section?.groups[gi];
+        const question = group?.questions[qi];
+        if (question) {
+            openSections.add(section);
+            openGroups.add(group);
+            render();
+            const card = questionForms.get(question);
+            card.focus({preventScroll:true});
+            card.scrollIntoView({block:'center'});
+            return;
+        }
+    }
     render();
 })();

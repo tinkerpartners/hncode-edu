@@ -2,7 +2,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 from uuid import uuid4
 
-from django.contrib.auth.models import User
+from django.contrib.auth.models import Permission, User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
 from django.test import SimpleTestCase, TestCase
@@ -24,9 +24,11 @@ from judge.models import (
     Quiz,
     QuizAttempt,
     QuizPaperAsset,
+    QuizPaperBankItem,
     QuizPaperDelivery,
     QuizPaperDraft,
     QuizPaperSession,
+    QuizQuestion,
     Profile,
 )
 from judge.tests.strict_helpers import make_language
@@ -432,6 +434,116 @@ class PaperContestTest(TestCase):
         self.client.force_login(self.outside)
         self.assertNotContains(
             self.client.get(url, {"subject": "Toán", "q": "Số học"}), draft.title
+        )
+
+    def test_dedicated_upload_table_fixes_question_and_protects_draft_revision(self):
+        url = reverse("paper_upload")
+        self.assertContains(self.client.get(url), "Đọc và rà danh sách")
+        source = (
+            "Câu 1. Một nửa?\nA. 0,5\nB. 2\nCâu 2. Giải thích.\nLoại: Tự luận\nĐiểm: 0"
+        )
+        response = self.client.post(url, {"title": "Bảng rà QA", "markdown": source})
+        quiz = Quiz.objects.get(title="Bảng rà QA")
+        review = reverse("paper_import_review", args=[quiz.code])
+        self.assertRedirects(response, review)
+        response = self.client.get(review)
+        self.assertContains(response, 'class="quiz-import-table"')
+        self.assertContains(response, "1 / 2 mục hợp lệ")
+        self.assertContains(response, "Chưa có đáp án")
+        self.assertFalse(quiz.paper_versions.exists())
+        edits = {
+            "reference": "0.0.0",
+            "kind": "MC",
+            "answer": "A",
+            "points": "3",
+            "revision": 0,
+        }
+        self.assertRedirects(self.client.post(review, edits), review)
+        self.assertContains(self.client.get(review), "2 / 2 mục hợp lệ")
+        self.assertRedirects(self.client.post(review, {**edits, "answer": "B"}), review)
+        draft = QuizPaperDraft.objects.get(quiz=quiz)
+        self.assertEqual(draft.revision, 1)
+        question = draft.data["sections"][0]["groups"][0]["questions"][0]
+        self.assertEqual(question["key"], ["a"])
+        self.assertEqual(question["points"], "3")
+        self.client.force_login(self.student)
+        self.assertEqual(self.client.get(review).status_code, 403)
+
+    def test_bank_review_can_apply_answer_file_before_saving_selected_items(self):
+        url = reverse("paper_bank_import")
+        response = self.client.post(url, {"markdown": "Câu 1. Chọn.\nA. Một\nB. Hai"})
+        self.assertContains(response, "0 / 1 mục hợp lệ")
+        batch = self.client.session["quiz_bank_import_preview"]["id"]
+        keys = {
+            "action": "keys",
+            "batch": batch,
+            "revision": 0,
+            "key": SimpleUploadedFile("dap-an.md", b"1 | B\n"),
+        }
+        self.assertRedirects(self.client.post(url, keys), url)
+        self.assertContains(self.client.get(url), "1 / 1 mục hợp lệ")
+        self.assertEqual(self.author.profile.paper_bank.count(), 0)
+        result = self.client.post(
+            url, {"action": "apply", "batch": batch, "revision": 1, "selected": ["0"]}
+        )
+        self.assertEqual(result.status_code, 302)
+        item = self.author.profile.paper_bank.get()
+        self.assertEqual(next(questions(item.data))[2]["key"], ["b"])
+
+    def test_admin_distinguishes_versioned_records_and_hides_legacy_inline(self):
+        self.publish()
+        self.client.post(
+            self.route("attach"), {"contest": self.contest.pk, "points": 10}
+        )
+        change = reverse("admin:judge_quiz_change", args=[self.quiz.pk])
+        response = self.client.get(change)
+        self.assertContains(response, self.route("import_review"))
+        self.assertEqual(response.context["inline_admin_formsets"], [])
+        self.assertContains(response, 'id="id_subject"')
+        old = Quiz.objects.create(code="admin_legacy", title="Bản ghi cũ")
+        original = self.client.get(reverse("admin:judge_quiz_change", args=[old.pk]))
+        self.assertTrue(original.context["inline_admin_formsets"])
+        question = QuizQuestion.objects.create(
+            title="Câu Admin",
+            content="QA",
+            question_type="MC",
+            subject="Toán",
+            topic="Phân số",
+        )
+        self.assertContains(
+            self.client.get(
+                reverse("admin:judge_quizquestion_change", args=[question.pk])
+            ),
+            'id="id_grading_strategy"',
+        )
+        self.assertContains(
+            self.client.get(reverse("admin:judge_quiz_changelist")),
+            reverse("paper_upload"),
+        )
+        self.assertContains(
+            self.client.get(reverse("admin:judge_quizpaperversion_changelist")),
+            self.quiz.title,
+        )
+        self.assertContains(
+            self.client.get(reverse("admin:judge_quizpaperdelivery_changelist")),
+            self.contest.name,
+        )
+        group = QuizPaperBankItem.objects.create(
+            owner=self.author.profile,
+            title="Câu riêng của giáo viên",
+            data=parse_markdown(SAMPLE_MD),
+        )
+        url = reverse("admin:judge_quizpaperbankitem_change", args=[group.pk])
+        self.assertContains(self.client.get(url), "Câu riêng của giáo viên")
+        self.outside.is_staff = True
+        self.outside.save(update_fields=["is_staff"])
+        self.outside.user_permissions.add(
+            Permission.objects.get(codename="view_quizpaperbankitem")
+        )
+        self.client.force_login(self.outside)
+        self.assertNotContains(
+            self.client.get(reverse("admin:judge_quizpaperbankitem_changelist")),
+            group.title,
         )
 
     def test_full_attempt_keeps_order_and_reports_scores_and_only_one_attempt(self):

@@ -4,8 +4,8 @@
 
 ## Soạn và giao đề
 
-1. Vào **Quiz → Kho đề**. Chọn **Nhập đề từ Word hoặc Markdown** để tải tệp và tạo bản nháp ngay. Có thể để trống tên khi tải tệp để hệ thống lấy tên tệp và tạo mã. Chọn **Soạn đề mới hoặc sao chép** nếu muốn soạn từ đầu hoặc dùng một bản nháp có quyền sửa.
-2. Có thể nhập `.docx`, `.md`, `.txt`, dán Markdown và gửi đáp án rời. Tải mẫu ngay tại Kho đề. Khi đang sửa một bản nháp, dùng **Nhập đề** để bổ sung nội dung hoặc cập nhật riêng đáp án.
+1. Vào **Quiz → Kho đề → Nhập đề Word / Markdown**. Tải tệp hoặc dán nội dung và chọn **Đọc và rà danh sách**. Có thể để trống tên khi tải tệp để hệ thống lấy tên tệp và tạo mã. Chọn **Soạn đề mới hoặc sao chép** nếu muốn soạn từ đầu hoặc dùng một bản nháp có quyền sửa.
+2. Có thể nhập `.docx`, `.md`, `.txt`, dán Markdown và gửi đáp án rời. Trong bảng rà, lọc theo phần hoặc câu cần sửa, sửa nhanh điểm/đáp án hoặc mở đúng câu trong trình soạn. Khi đang sửa một bản nháp, dùng **Nhập thêm** để bổ sung nội dung.
 3. Dùng **Thêm câu độc lập** khi câu có thể di chuyển riêng. Dùng **Thêm cụm ngữ liệu** cho đoạn đọc, bảng, hình hoặc lời dẫn dùng chung với nhiều câu.
 4. Chọn cách tráo ở từng phần. Tráo câu trong phần sẽ di chuyển các cụm nguyên vẹn. Có thể khóa vị trí cụm hoặc giữ thứ tự phương án trong một câu.
 5. **Lưu nháp**, **Xem trước** và rà đáp án, công thức, hình và tổng điểm. Dùng **Chốt thang 10** nếu cần kiểm tra tổng điểm trước phát hành.

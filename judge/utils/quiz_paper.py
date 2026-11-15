@@ -1,3 +1,4 @@
+import json
 import random
 import re
 import unicodedata
@@ -188,7 +189,7 @@ def normalize_question(q):
     return out
 
 
-def normalize_paper(raw):
+def normalize_paper(raw, *, allow_zero_total=False):
     if not isinstance(raw, dict):
         raise PaperError("Dữ liệu đề không hợp lệ.")
     sections = []
@@ -234,18 +235,18 @@ def normalize_paper(raw):
         )
     unique([section["id"] for section in sections])
     unique(all_ids)
-    if total <= ZERO:
+    if total <= ZERO and not allow_zero_total:
         raise PaperError("Đề cần có tổng điểm lớn hơn 0.")
     if raw.get("scale10") is True and total != 10:
         raise PaperError(f"Đề thang 10 hiện có tổng điểm {total}; cần đúng 10,00 điểm.")
-    return (
-        {
-            "sections": sections,
-            "scale10": raw.get("scale10") is True,
-        },
-        len(all_ids),
-        total,
-    )
+    normalized = {"sections": sections, "scale10": raw.get("scale10") is True}
+    serialized = json.dumps(normalized, ensure_ascii=False)
+    if any(
+        marker in serialized
+        for marker in ("[CÔNG THỨC WORD CẦN SỬA]", "[ẢNH WORD CẦN SỬA]")
+    ):
+        raise PaperError("Còn ảnh hoặc công thức Word cần sửa trước khi phát hành.")
+    return normalized, len(all_ids), total
 
 
 def questions(data):

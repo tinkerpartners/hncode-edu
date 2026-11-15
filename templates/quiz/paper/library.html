@@ -1,36 +1,20 @@
 {% extends "quiz/workspace.html" %}
-{% from "quiz/paper/import-guide.html" import import_guide, label_fields with context %}
+{% from "quiz/paper/import-guide.html" import label_fields with context %}
 {% set workspace_tab = 'papers' %}
+{% block workspace_actions %}{% if can_create %}<a class="paper-button paper-primary" href="{{ url('paper_upload') }}"><i class="fa fa-upload" aria-hidden="true"></i> Nhập đề Word / Markdown</a>{% endif %}{% endblock %}
 {% block workspace_content %}
 {% if can_create %}
   <div class="quiz-create-options">
-    <details class="paper-card paper-creation quiz-import-entry"{% if import_mode %} open{% endif %}>
-      <summary>Nhập đề từ Word hoặc Markdown</summary>
-      <form method="post" enctype="multipart/form-data" class="paper-form">
-        {% csrf_token %}<input type="hidden" name="action" value="import">
-        {{ import_guide() }}
-        <label>Tệp đề (.docx, .md, .txt)<input type="file" name="source" accept=".docx,.md,.txt"></label>
-        <label>Tên đề<input name="title" maxlength="255" value="{{ request.POST.get('title', '') if import_mode else '' }}" placeholder="Tự lấy từ tên tệp nếu để trống"></label>
-        <details{% if import_mode and request.POST.get('markdown') %} open{% endif %}><summary>Dán nội dung hoặc thêm đáp án rời</summary>
-          <div class="paper-form paper-expand">
-            <label>Nội dung đề<textarea name="markdown" rows="5" placeholder="Câu 1. Nhập nội dung câu hỏi">{{ request.POST.get('markdown', '') if import_mode else '' }}</textarea></label>
-            <label>Tệp đáp án<input type="file" name="key" accept=".docx,.md,.txt"></label>
-          </div>
-        </details>
-        <details><summary>Phân loại đề</summary><div class="paper-expand">{{ label_fields(request.POST if import_mode else {}, 'upload-') }}</div></details>
-        <button class="paper-primary" type="submit">Tạo bản nháp từ đề</button>
-      </form>
-    </details>
-    <details class="paper-card paper-creation"{% if request.method == 'POST' and not import_mode %} open{% endif %}>
+    <details class="paper-card paper-creation"{% if request.method == 'POST' %} open{% endif %}>
       <summary>Soạn đề mới hoặc sao chép</summary>
       <form method="post" class="paper-form">
         {% csrf_token %}
-        <label>Tên đề<input name="title" maxlength="255" required value="{{ request.POST.get('title', '') if request.method == 'POST' and not import_mode else '' }}"></label>
-        <label>Mã đề (tùy chọn)<input name="code" maxlength="20" pattern="[a-z0-9_]+" value="{{ request.POST.get('code', '') if request.method == 'POST' and not import_mode else '' }}" placeholder="Tự tạo nếu để trống"></label>
+        <label>Tên đề<input name="title" maxlength="255" required value="{{ request.POST.get('title', '') }}"></label>
+        <label>Mã đề (tùy chọn)<input name="code" maxlength="20" pattern="[a-z0-9_]+" value="{{ request.POST.get('code', '') }}" placeholder="Tự tạo nếu để trống"></label>
         {% if source_papers %}
           <label>Nội dung ban đầu<select name="source"><option value="">Đề trống</option>{% for q in source_papers %}<option value="{{ q.code }}"{% if request.POST.get('source') == q.code %} selected{% endif %}>Sao chép {{ q.title }}</option>{% endfor %}</select></label>
         {% endif %}
-        <details><summary>Phân loại đề</summary><div class="paper-expand">{{ label_fields(request.POST if not import_mode else {}, 'new-') }}</div></details>
+        <details><summary>Phân loại đề</summary><div class="paper-expand">{{ label_fields(request.POST, 'new-') }}</div></details>
         <button class="paper-primary" type="submit">Tạo đề</button>
       </form>
     </details>

@@ -1,6 +1,7 @@
 import io
 import json
 import re
+from copy import deepcopy
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import PurePath
@@ -53,6 +54,7 @@ from judge.utils.grades_export import grades_workbook
 from judge.utils.quiz_paper import (
     ASSET,
     KINDS,
+    MAX_QUESTIONS,
     PaperError,
     as_answer,
     assets_in,
@@ -76,6 +78,11 @@ from judge.utils.quiz_paper_examples import (
     SIMPLE_KEY,
     SIMPLE_MD,
     word_document,
+)
+from judge.utils.quiz_import_review import (
+    review_rows,
+    review_totals,
+    update_import_question,
 )
 from judge.utils.quiz_paper_sessions import (
     finalize_locked,
@@ -139,15 +146,9 @@ def contest_editors(request, quiz):
 
 def _normalize(data):
     try:
-        normalized, count, total = normalize_paper(data)
+        return normalize_paper(data)
     except (AttributeError, TypeError) as err:
         raise PaperError("Một phần hoặc câu hỏi có cấu trúc không hợp lệ.") from err
-    if any(
-        marker in json.dumps(normalized, ensure_ascii=False)
-        for marker in ("[CÔNG THỨC WORD CẦN SỬA]", "[ẢNH WORD CẦN SỬA]")
-    ):
-        raise PaperError("Còn ảnh hoặc công thức Word cần sửa trước khi phát hành.")
-    return normalized, count, total
 
 
 def _asset_ids(data, include_explanations=True):
@@ -249,6 +250,41 @@ def _copy_quiz(request, title, code, source):
     return quiz
 
 
+def _generated_code(title):
+    prefix = (
+        slugify(title.lower().replace("đ", "d")).replace("-", "_")[:13].rstrip("_")
+        or "quiz"
+    )
+    return f"{prefix}_{token_hex(3)}"
+
+
+def _create_uploaded_paper(request):
+    upload = request.FILES.get("source")
+    markdown_source = request.POST.get("markdown", "")
+    if not upload and not markdown_source.strip():
+        raise PaperError("Chọn tệp đề hoặc dán Markdown.")
+    title = request.POST.get("title", "").strip()
+    if not title and upload:
+        title = PurePath(upload.name).stem[:255]
+    if not title:
+        raise PaperError("Nhập tên đề.")
+    with transaction.atomic():
+        quiz = _copy_quiz(
+            request,
+            title,
+            request.POST.get("code", "").strip() or _generated_code(title),
+            None,
+        )
+        Quiz.objects.filter(pk=quiz.pk).update(**quiz_labels(request.POST))
+        data, warnings = _read_paper(
+            quiz, upload, markdown_source, request.FILES.get("key")
+        )
+        draft = quiz.paper_draft
+        draft.data = data
+        draft.save(update_fields=["data"])
+    return quiz, warnings
+
+
 @login_required
 @require_http_methods(["GET", "POST"])
 def library(request):
@@ -258,49 +294,31 @@ def library(request):
         if not can_create:
             raise PermissionDenied
         try:
+            if import_mode:
+                quiz, warnings = _create_uploaded_paper(request)
+                messages.success(
+                    request,
+                    "Đã nhập vào bản nháp. Kiểm tra nội dung và đáp án trước khi phát hành.",
+                )
+                for warning in warnings + _question_warnings(quiz.paper_draft.data):
+                    messages.warning(request, warning)
+                return redirect("paper_edit", quiz.code)
             title = request.POST.get("title", "").strip()
             code = request.POST.get("code", "").strip()
-            upload = request.FILES.get("source")
-            source_code = None if import_mode else request.POST.get("source")
+            source_code = request.POST.get("source")
             source = get_paper(source_code) if source_code else None
             if source:
                 editor(request, source)
             with transaction.atomic():
-                markdown_source = (
-                    request.POST.get("markdown", "") if import_mode else ""
-                )
-                if import_mode and not upload and not markdown_source.strip():
-                    raise PaperError("Chọn tệp đề hoặc dán Markdown.")
-                if import_mode and not title and upload:
-                    title = PurePath(upload.name).stem[:255]
                 if not title:
                     raise PaperError("Nhập tên đề.")
-                if not code:
-                    prefix = (
-                        slugify(title.lower().replace("đ", "d"))
-                        .replace("-", "_")[:13]
-                        .rstrip("_")
-                        or "quiz"
-                    )
-                    code = f"{prefix}_{token_hex(3)}"
                 quiz = _copy_quiz(
                     request,
                     title,
-                    code,
+                    code or _generated_code(title),
                     source,
                 )
                 Quiz.objects.filter(pk=quiz.pk).update(**quiz_labels(request.POST))
-                if import_mode:
-                    data, warnings = _read_paper(
-                        quiz, upload, markdown_source, request.FILES.get("key")
-                    )
-                    QuizPaperDraft.objects.filter(quiz=quiz).update(data=data)
-                    messages.success(
-                        request,
-                        "Đã nhập vào bản nháp. Kiểm tra nội dung và đáp án trước khi phát hành.",
-                    )
-                    for warning in warnings + _question_warnings(data):
-                        messages.warning(request, warning)
             return redirect("paper_edit", quiz.code)
         except (ValidationError, IntegrityError, PaperError) as err:
             messages.error(
@@ -365,9 +383,86 @@ def library(request):
         kind=kind,
         page_obj=page_obj,
         can_create=can_create,
-        import_mode=import_mode,
         subject=subject,
         subjects=subjects,
+    )
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def paper_upload(request):
+    if getattr(request, "in_contest", False) or not request.user.has_perm(
+        "judge.add_quiz"
+    ):
+        raise PermissionDenied
+    if request.method == "POST":
+        try:
+            quiz, warnings = _create_uploaded_paper(request)
+        except (ValidationError, PaperError, IntegrityError) as err:
+            messages.error(
+                request,
+                (
+                    " ".join(err.messages)
+                    if isinstance(err, ValidationError)
+                    else (
+                        str(err) if isinstance(err, PaperError) else "Mã đề đã tồn tại."
+                    )
+                ),
+            )
+        else:
+            for warning in warnings:
+                messages.warning(request, warning)
+            return redirect("paper_import_review", quiz.code)
+    return page(request, "batch-import", "Nhập đề", mode="paper", show_upload=True)
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def paper_import_review(request, code):
+    quiz = get_paper(code)
+    editor(request, quiz)
+    if request.method == "POST":
+        try:
+            with transaction.atomic():
+                draft = QuizPaperDraft.objects.select_for_update().get(quiz=quiz)
+                if request.POST.get("revision") != str(draft.revision):
+                    raise PaperError(
+                        "Bản nháp vừa thay đổi. Kiểm tra bảng mới rồi sửa lại."
+                    )
+                if request.POST.get("action") == "keys":
+                    _apply_review_key(draft.data, request.FILES.get("key"))
+                else:
+                    _update_review_question(request, draft.data)
+                draft.revision += 1
+                draft.save(update_fields=["data", "revision"])
+            messages.success(request, "Đã cập nhật bảng rà của bản nháp.")
+        except PaperError as err:
+            messages.error(request, str(err))
+        return redirect("paper_import_review", code)
+    draft = quiz.paper_draft
+    rows, structure = [], ""
+    try:
+        rows = review_rows(draft.data, {})
+        if rows and not any(row["error"] for row in rows):
+            normalized, _, _ = _normalize(draft.data)
+            _check_assets(quiz, normalized)
+    except (PaperError, KeyError, TypeError, AttributeError) as err:
+        structure = (
+            str(err)
+            if isinstance(err, PaperError)
+            else "Bản nháp có phần bị lỗi cấu trúc. Mở trình soạn để rà lại."
+        )
+    return page(
+        request,
+        "batch-import",
+        "Rà danh sách câu hỏi",
+        quiz=quiz,
+        mode="paper",
+        rows=rows,
+        structure=structure,
+        revision=draft.revision,
+        totals=review_totals(rows),
+        kinds=KINDS,
     )
 
 
@@ -689,6 +784,8 @@ def _read_paper(quiz, upload, markdown_source, key_upload):
     if len(source) > MAX_FILE:
         raise PaperError("Nội dung vượt giới hạn nhập.")
     data = parse_markdown(source)
+    if sum(1 for _ in questions(data)) > MAX_QUESTIONS:
+        raise PaperError(f"Mỗi tệp nhập tối đa {MAX_QUESTIONS} câu.")
     if key_upload:
         key, key_warnings = _read_upload(key_upload, save_image)
         warnings += key_warnings
@@ -753,56 +850,40 @@ def _bank(request):
     return QuizPaperBankItem.objects.filter(owner=request.profile)
 
 
+def _apply_review_key(paper, upload):
+    if not upload:
+        raise PaperError("Chọn tệp đáp án.")
+
+    def reject_image(raw):
+        raise PaperError("Tệp đáp án cần dùng bảng chữ hoặc văn bản.")
+
+    key, _ = _read_upload(upload, reject_image)
+    apply_key(paper, key)
+
+
+def _update_review_question(request, paper):
+    update_import_question(
+        paper,
+        request.POST.get("reference", ""),
+        request.POST.get("points", ""),
+        request.POST.get("answer", ""),
+        request.POST.get("kind", ""),
+    )
+
+
 def _bank_import_rows(paper, labels):
-    rows = []
-    for section in paper["sections"]:
-        for group in section["groups"]:
-            source = group["questions"]
-            if not source:
-                raise PaperError(f"Phần {section['id']} có ngữ liệu chưa gắn câu hỏi.")
-            kind = (
-                source[0]["kind"]
-                if len(source) == 1 and not group.get("prompt")
-                else ""
-            )
-            summary = str(group.get("title") or source[0].get("body", "")).splitlines()
-            title = (
-                summary[0][:120]
-                if summary
-                else f"Câu {section['id']}/{source[0]['id']}"
-            )
-            row = {
-                "title": title,
-                "kind": kind,
-                "count": len(source),
-                "part": section["title"],
-                "error": "",
-            }
-            for question in source:
-                for name, value in labels.items():
-                    if not question.get(name):
-                        question[name] = value
-            try:
-                item, _, _ = _normalize(
-                    {
-                        "sections": [
-                            {
-                                "id": section["id"],
-                                "title": section["title"],
-                                "groups": [group],
-                            }
-                        ]
-                    }
+    rows = review_rows(paper, labels)
+    for row in rows:
+        if row["error"]:
+            continue
+        try:
+            if _asset_ids(row["data"]):
+                raise PaperError(
+                    "Nhập câu có ảnh vào Kho đề rồi lưu mục từ trình soạn."
                 )
-                if _asset_ids(item):
-                    raise PaperError(
-                        "Nhập câu có ảnh vào Kho đề rồi lưu mục từ trình soạn."
-                    )
-                row["labels"] = quiz_labels(source[0]) if kind else labels
-                row["data"] = item
-            except PaperError as err:
-                row["error"] = str(err)
-            rows.append(row)
+        except PaperError as err:
+            row["error"] = str(err)
+            row["points"] = None
     return rows
 
 
@@ -817,21 +898,45 @@ def bank_import(request):
     key = "quiz_bank_import_preview"
     staged = request.session.get(key)
     if staged and (
-        staged["owner"] != request.profile.pk
+        "paper" not in staged
+        or staged["owner"] != request.profile.pk
         or (timezone.now().timestamp() - staged["created"]) > 1800
     ):
         request.session.pop(key, None)
         staged = None
     if request.method == "POST":
         try:
-            if request.POST.get("action") == "apply":
+            action = request.POST.get("action")
+            if action in {"apply", "update", "keys"}:
                 if not staged or request.POST.get("batch") != staged["id"]:
                     raise PaperError(
                         "Bản xem trước đã hết hạn hoặc đã được lưu. Hãy xem lại Ngân hàng hoặc chọn lại tệp."
                     )
+                if request.POST.get("revision", str(staged["revision"])) != str(
+                    staged["revision"]
+                ):
+                    raise PaperError(
+                        "Bảng rà vừa thay đổi. Hãy kiểm tra lại nội dung đang hiển thị."
+                    )
+            if action in {"update", "keys"}:
+                if action == "keys":
+                    paper = deepcopy(staged["paper"])
+                    _apply_review_key(paper, request.FILES.get("key"))
+                    staged["paper"] = paper
+                else:
+                    _update_review_question(request, staged["paper"])
+                staged["revision"] += 1
+                if request.POST.get("has_selection") == "1":
+                    staged["selected"] = request.POST.getlist("selected")
+                request.session[key] = staged
+                messages.success(request, "Đã cập nhật nội dung trong bảng rà.")
+                return redirect("paper_bank_import")
+            if action == "apply":
                 chosen = set(request.POST.getlist("selected"))
                 items = []
-                for index, row in enumerate(staged["rows"]):
+                for index, row in enumerate(
+                    _bank_import_rows(staged["paper"], staged["labels"])
+                ):
                     if str(index) in chosen and not row["error"]:
                         items.append(
                             QuizPaperBankItem(
@@ -869,8 +974,7 @@ def bank_import(request):
             paper, warnings = _read_paper(
                 None, upload, markdown_source, request.FILES.get("key")
             )
-            rows = _bank_import_rows(paper, quiz_labels(request.POST))
-            if len(json.dumps(rows, ensure_ascii=False).encode()) > 750000:
+            if len(json.dumps(paper, ensure_ascii=False).encode()) > 750000:
                 raise PaperError(
                     "Bản nhập quá dài để rà soát cùng lúc. Chia thành các tệp nhỏ hơn."
                 )
@@ -878,13 +982,27 @@ def bank_import(request):
                 "id": uuid4().hex,
                 "owner": request.profile.pk,
                 "created": timezone.now().timestamp(),
-                "rows": rows,
+                "paper": paper,
+                "labels": quiz_labels(request.POST),
+                "revision": 0,
                 "warnings": warnings,
             }
             request.session[key] = staged
         except PaperError as err:
             messages.error(request, str(err))
-    return page(request, "bank-import", "Nhập câu hỏi", staged=staged, kinds=KINDS)
+    rows = _bank_import_rows(staged["paper"], staged["labels"]) if staged else []
+    return page(
+        request,
+        "batch-import",
+        "Nhập vào Ngân hàng",
+        staged=staged,
+        kinds=KINDS,
+        mode="bank",
+        show_upload=not staged,
+        rows=rows,
+        totals=review_totals(rows),
+        revision=staged["revision"] if staged else None,
+    )
 
 
 @login_required
@@ -1989,12 +2107,18 @@ urlpatterns = [
     path("questions/import/", bank_import, name="paper_bank_import"),
     path("questions/groups/<int:pk>/", saved_group, name="paper_saved_group"),
     path("papers/", library, name="paper_library"),
+    path("papers/import/", paper_upload, name="paper_upload"),
     path("my-attempts/", history, name="quiz_my_attempts"),
     path("papers/sample/<slug:kind>/", sample, name="paper_sample"),
     path("paper/<slug:code>/", intro, name="paper_intro"),
     path("paper/<slug:code>/edit/", edit, name="paper_edit"),
     path("paper/<slug:code>/save/", save, name="paper_save"),
     path("paper/<slug:code>/import/", ingest, name="paper_import"),
+    path(
+        "paper/<slug:code>/import-review/",
+        paper_import_review,
+        name="paper_import_review",
+    ),
     path("paper/<slug:code>/bank/", bank, name="paper_bank"),
     path("paper/<slug:code>/attach/", attach, name="paper_attach"),
     path("paper/<slug:code>/assign/", assign, name="paper_assign"),
