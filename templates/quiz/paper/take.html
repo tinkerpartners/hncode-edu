@@ -1,11 +1,11 @@
 {% extends "quiz/paper/base.html" %}
 {% from "quiz/paper/_questions.html" import blocks %}
-{% block js_media %}<script defer src="{{ static('quiz_paper_take.js') }}?v=5"></script>{% endblock %}
+{% block js_media %}<script defer src="{{ static('quiz_paper_take.js') }}?v=6"></script>{% endblock %}
 {% block paper_content %}
-<div id="paper-take" data-endpoint="{{ url('paper_work', quiz.code, session.id) }}" data-seconds="{{ seconds }}" data-revision="{{ session.revision }}" data-session="{{ session.id }}" data-user="{{ request.user.id }}">
+<div id="paper-take" data-endpoint="{{ url('paper_work', quiz.code, session.id) }}" data-seconds="{{ seconds if seconds is not none else '' }}" data-revision="{{ session.revision }}" data-session="{{ session.id }}" data-user="{{ request.user.id }}">
   <form id="paper-csrf" hidden>{% csrf_token %}</form>
   <script id="paper-saved-answers" type="application/json">{{ session.answers|tojson }}</script>
-  <header class="paper-exam-bar"><div><h1>{{ title }}</h1><div id="paper-sync" role="status" aria-live="polite">Đáp án đã đồng bộ</div></div><div class="paper-inline"><span class="paper-timer" id="paper-timer">--:--</span><button type="button" class="paper-primary" id="paper-submit">Nộp bài</button></div></header>
+  <header class="paper-exam-bar"><div><h1>{{ title }}</h1><div id="paper-sync" role="status" aria-live="polite">Đáp án đã đồng bộ</div></div><div class="paper-inline">{% if seconds is not none %}<span class="paper-timer" id="paper-timer">--:--</span>{% endif %}<button type="button" class="paper-primary" id="paper-submit">Nộp bài</button></div></header>
   <section id="paper-conflict" class="paper-card paper-conflict" hidden>
     <strong>Đáp án cần đồng bộ</strong>
     <p id="paper-conflict-text" role="alert"></p>
@@ -24,10 +24,10 @@
       </details>
     </aside>
     <div class="paper-exam-main">
-      <div class="paper-section-tabs" aria-label="Các phần của đề">{% for section in sections %}<button type="button" data-section="{{ loop.index }}">{{ section.title }}</button>{% endfor %}</div>
+      {% if sections|length > 1 %}<div class="paper-section-tabs" aria-label="Các phần của đề">{% for section in sections %}<button type="button" data-section="{{ loop.index }}">{{ section.title }}</button>{% endfor %}</div>
       <label class="paper-stage-picker">Phần hiện tại
         <select id="paper-stage-select">{% for section in sections %}<option value="{{ loop.index }}">{{ section.title }}</option>{% endfor %}</select>
-      </label>
+      </label>{% endif %}
       {% for section in sections %}
         <section class="paper-stage" data-stage="{{ loop.index }}" data-count="{{ section.count }}"{% if not loop.first %} hidden{% endif %}><h2>{{ section.title }}</h2>{{ blocks(section) }}
         <nav class="paper-stage-leave" aria-label="Chuyển phần">

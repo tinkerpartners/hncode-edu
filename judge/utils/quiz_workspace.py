@@ -2,7 +2,8 @@
 
 from django.db.models import BooleanField, Case, Exists, OuterRef, Q, Value, When
 
-from judge.models import Contest, Quiz, QuizAnswer, QuizQuestion
+from judge.models import Contest, Course, CourseRole, Quiz, QuizAnswer, QuizQuestion
+from judge.models.course import EDITABLE_ROLES
 
 
 def editable_quizzes(user):
@@ -39,12 +40,36 @@ def grading_scope(queryset, user):
     legacy = Q(
         quiz__is_sectioned=False, quiz_id__in=editable_quizzes(user).values("pk")
     )
-    sectioned = Q(
-        quiz__is_sectioned=True,
-        paper_session__isnull=False,
-        contest_participation__contest_id__in=editable_contests(user).values("pk"),
+    lesson_courses = (
+        Course.objects.all()
+        if user.is_superuser
+        else CourseRole.objects.filter(
+            user=user.profile,
+            role__in=EDITABLE_ROLES,
+        )
     )
+    lesson_ids = lesson_courses.values("pk" if user.is_superuser else "course_id")
+    assigned = (
+        Q(
+            contest_participation__contest_id__in=editable_contests(user).values("pk"),
+        )
+        | Q(lesson_quiz__lesson__course_id__in=lesson_ids)
+        | Q(
+            contest_participation__isnull=True,
+            lesson_quiz__isnull=True,
+            quiz_id__in=editable_quizzes(user).values("pk"),
+        )
+    )
+    sectioned = Q(paper_session__isnull=False) & assigned
     return queryset.filter(is_submitted=True).filter(legacy | sectioned)
+
+
+def can_grade_paper(user, attempt):
+    if attempt.contest_participation_id:
+        return attempt.contest_participation.contest.is_editable_by(user)
+    if attempt.lesson_quiz_id:
+        return Course.is_editable_by(attempt.lesson_quiz.lesson.course, user.profile)
+    return attempt.quiz.is_editable_by(user)
 
 
 def with_grading_state(queryset):

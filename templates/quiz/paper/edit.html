@@ -56,17 +56,46 @@
   </dialog>
 </div>
 <section class="paper-card paper-form">
-  <h2>Contest</h2>
+  <h2>Giao bài</h2>
+  {% if deliveries %}
+    <ul class="paper-list">{% for delivery in deliveries %}
+      <li><span>{% if delivery.lesson_id %}{{ delivery.lesson.lesson.course.name }} / {{ delivery.lesson.lesson.title }}{% elif delivery.contest_id %}{{ delivery.contest.contest.name }}{% else %}Luyện tập{% endif %}</span><span class="paper-chip">Phiên bản {{ delivery.version.number }}</span></li>
+    {% endfor %}</ul>
+  {% endif %}
+  {% if version %}
+    <details class="paper-group-edit"><summary>Đăng ở Luyện tập</summary>
+      <form action="{{ url('paper_assign', quiz.code) }}" method="post" class="paper-inline paper-expand">
+        {% csrf_token %}<input type="hidden" name="target" value="practice">
+        <label>Thời lượng (phút, 0 là không giới hạn)<input type="number" name="time_limit" min="0" max="1440" value="0"></label>
+        <button type="submit">Đăng phiên bản {{ version.number }}</button>
+      </form>
+    </details>
+    {% if lessons %}<details class="paper-group-edit"><summary>Giao trong bài học</summary>
+      <form action="{{ url('paper_assign', quiz.code) }}" method="post" class="paper-form paper-expand">
+        {% csrf_token %}<input type="hidden" name="target" value="lesson">
+        <label>Bài học<select name="lesson" required><option value="">Chọn bài học</option>{% for lesson in lessons %}<option value="{{ lesson.pk }}">{{ lesson.course.name }} / {{ lesson.title }}</option>{% endfor %}</select></label>
+        <div class="paper-form-grid">
+          <label>Thời lượng (phút)<input type="number" name="time_limit" min="0" max="1440" value="0"></label>
+          <label>Số lượt (0 là không giới hạn)<input type="number" name="max_attempts" min="0" max="100" value="1"></label>
+          <label>Điểm trong bài học<input type="number" name="points" min="0" max="1000" value="10"></label>
+        </div>
+        <label class="paper-check"><input name="hide_results" type="checkbox" value="1">Ẩn kết quả</label>
+        <button type="submit">Giao phiên bản {{ version.number }}</button>
+      </form>
+    </details>{% endif %}
+  {% endif %}
   {% if contests %}
     <ul class="paper-list">{% for contest in contests %}<li><a href="{{ url('contest_view', contest.key) }}">{{ contest.name }}</a><a class="paper-button" href="{{ url('paper_report', quiz.code, contest.id) }}">Theo dõi và điểm</a></li>{% endfor %}</ul>
   {% endif %}
   {% if version and upcoming %}
-    <form action="{{ url('paper_attach', quiz.code) }}" method="post" class="paper-inline">
+    <details class="paper-group-edit"><summary>Giao trong Contest</summary>
+    <form action="{{ url('paper_attach', quiz.code) }}" method="post" class="paper-inline paper-expand">
       {% csrf_token %}
       <label>Ca thi<select name="contest" required><option value="">Chọn Contest sắp tới</option>{% for contest in upcoming %}<option value="{{ contest.id }}">{{ contest.name }}</option>{% endfor %}</select></label>
       <label>Điểm trong Contest<input type="number" name="points" min="1" max="1000" value="10" required></label>
-      <button type="submit">Gắn đề</button>
+      <button type="submit">Giao phiên bản {{ version.number }}</button>
     </form>
+    </details>
   {% elif version %}<p>Danh sách đang chưa có Contest sắp tới để gắn đề.</p>
   {% else %}<p>Phát hành đề để gắn vào một Contest.</p>{% endif %}
 </section>

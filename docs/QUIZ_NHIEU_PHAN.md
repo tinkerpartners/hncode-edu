@@ -1,15 +1,15 @@
-# Quiz nhiều phần trong Contest
+# Soạn và giao Quiz có phiên bản
 
-Quiz nhiều phần dùng một lượt làm và một hạn nộp do máy chủ xác định. Các phần dùng chung đồng hồ. Giáo viên có thể phát hành một đề Tiếng Anh, một đề Toán hoặc đề kiểm tra môn khác từ giao diện Quiz.
+Đề mới bắt đầu với một phần trong trình soạn. Giáo viên có thể thêm các phần, cụm ngữ liệu và quy tắc tráo. Mỗi lượt làm dùng phiên bản đã giao và một hạn chung do máy chủ xác định. Luyện tập và Lesson có thể đặt thời lượng bằng 0 để không giới hạn giờ.
 
 ## Soạn và giao đề
 
-1. Vào **Quiz → Kho đề → Tạo đề nhiều phần**. Nhập tên và mã duy nhất. Có thể sao chép bản nháp từ một đề có quyền sửa. Kho đề liệt kê cả Quiz cơ bản và đề nhiều phần thuộc quyền quản lý, có thể lọc theo loại, tên và mã.
+1. Vào **Quiz → Kho đề → Tạo đề Quiz**. Nhập tên và mã duy nhất. Có thể sao chép bản nháp từ một đề có quyền sửa. Kho đề vẫn cho tra cứu đề lưu từ hệ cũ.
 2. Chọn **Nhập đề** để tải Word `.docx`, Markdown `.md`, văn bản UTF-8 hoặc dán Markdown. Mẫu Word, Markdown và bảng đáp án có trong cửa sổ nhập.
 3. Dùng **Thêm câu độc lập** khi câu có thể di chuyển riêng. Dùng **Thêm cụm ngữ liệu** cho đoạn đọc, bảng, hình hoặc lời dẫn dùng chung với nhiều câu.
 4. Chọn cách tráo ở từng phần. Tráo câu trong phần sẽ di chuyển các cụm nguyên vẹn. Có thể khóa vị trí cụm hoặc giữ thứ tự phương án trong một câu.
 5. **Lưu nháp**, **Xem trước** và rà đáp án, công thức, hình và tổng điểm. Dùng **Chốt thang 10** nếu cần kiểm tra tổng điểm trước phát hành.
-6. **Phát hành** tạo một phiên bản chấm điểm. Trong phần **Contest**, chọn ca thi sắp tới và điểm tối đa trong bảng xếp hạng. Để cả lớp có cùng thời điểm kết thúc, đặt giờ bắt đầu và kết thúc trong Contest.
+6. **Phát hành** tạo một phiên bản chấm điểm. Trong **Giao bài**, chọn Luyện tập, một Lesson có quyền quản lý hoặc một Contest sắp tới. Luyện tập hiển thị đề công khai. Lesson có số lượt, thời lượng, điểm quy đổi và tùy chọn ẩn kết quả. Contest dùng giờ của ca và trọng số đã chọn. Lần giao giữ phiên bản đã chọn khi giáo viên phát hành bản kế tiếp.
 7. Từ màn hình **Theo dõi và điểm**, xem ai chưa bắt đầu, đang làm, đã nộp hoặc chờ chấm. Sau ca thi có thể công bố điểm và tải Excel. Tùy chọn hiện đáp án và lời giải được lưu khi phát hành phiên bản đề.
 
 **Ngân hàng câu hỏi.** Giáo viên có thể lưu cả một câu độc lập hoặc một cụm kèm ngữ liệu, ghi môn và chủ đề, tìm lại, đưa vào đề khác và cập nhật mục đã lưu. Các câu trong ngân hàng Quiz cũ có thể tìm theo tên và sao chép theo quyền hiện có. Khi lưu hoặc sửa mục ngân hàng, các đề đã phát hành vẫn dùng phiên bản đã chốt.
@@ -62,8 +62,8 @@ Word theo mẫu đọc được đoạn văn, bảng đơn giản, ảnh nhúng 
 - Autosave gửi theo lô ngắn. Trình duyệt giữ các thay đổi chờ gửi theo tab, tài khoản và lượt làm để dùng lại khi tải lại tab đó. Khi máy chủ chốt ca, điểm chỉ tính từ đáp án đã đến trước hạn.
 - Lượt đang làm có nút **Tiếp tục làm** trên trang Contest. Bảng câu phân biệt đã trả lời đủ, còn thiếu ý và cần xem lại. Nếu mở hai cửa sổ và sửa cùng một câu, màn hình chỉ rõ câu bị trùng thay đổi để học sinh chọn đáp án mình muốn giữ.
 - Worker và Celery beat chạy tác vụ chốt bài quá hạn. Thao tác chốt dùng cùng quy tắc khi thí sinh mở trang sau hạn, gửi yêu cầu nộp hoặc đóng tab.
-- Đề nhiều phần dùng trong Contest. Quiz cũ tiếp tục có luồng Lesson và Quiz độc lập.
+- Đề có phiên bản dùng chung bước vào đề, làm, nộp, chấm và xem kết quả cho Luyện tập, Lesson và Contest. Quiz lưu từ hệ cũ vẫn mở qua đường dẫn lịch sử. Việc chuyển dữ liệu cần đối soát trước khi thay đường ghi cũ.
 - **Bài đã làm** tập hợp các lượt làm của tài khoản trong Luyện tập, Bài học và Contest. Mỗi lượt dẫn về đúng nơi tiếp tục hoặc xem kết quả. Khi đang thi, danh sách chỉ hiện lượt của Contest hiện tại. Điểm chưa công bố và điểm đang chờ chấm được ẩn trong danh sách.
 - **Chấm bài** tập hợp các lượt đã nộp theo quyền quản lý. Giáo viên mở đề nhiều phần bằng màn hình chấm của Contest, còn Quiz cơ bản mở màn hình chấm Quiz. Bộ lọc chờ chấm áp dụng cho cả hai loại.
 
-Migration `0281_quiz_paper` tạo bảng cho bản nháp, bản phát hành, lượt làm, tài sản và ngân hàng của đề nhiều phần. Giao diện dùng `collectstatic`. Cấu hình production cần worker và beat để tự chốt các lượt đã đóng tab.
+Migration `0281_quiz_paper` tạo bảng bản nháp, bản phát hành, lượt làm, tài sản và ngân hàng. Migration `0282_quiz_paper_delivery` thêm lần giao gắn phiên bản và hỗ trợ lượt làm không giới hạn giờ. Giao diện dùng `collectstatic`. Cấu hình triển khai cần worker và beat để tự chốt các lượt có hạn đã đóng tab.

@@ -23,7 +23,7 @@
     const mapButtons = new Map([...root.querySelectorAll('[data-jump]')].map(el => [el.dataset.jump, el]));
     const stages = [...root.querySelectorAll('[data-stage]')];
     const stageQuestions = new Map(stages.map(stage => [stage, [...stage.querySelectorAll('.paper-question')]]));
-    const deadline = performance.now() + Number(root.dataset.seconds) * 1000;
+    const deadline = root.dataset.seconds === '' ? null : performance.now() + Number(root.dataset.seconds) * 1000;
     const storageKey = 'hncode-paper:' + root.dataset.user + ':' + root.dataset.session;
     let revision = Number(root.dataset.revision);
     let pending = {};
@@ -135,7 +135,8 @@
     function showSection(id, focus) {
         if (!stages.some(el => el.dataset.stage === id)) id = '1';
         current = id;
-        byId('paper-stage-select').value = id;
+        const stageSelect = byId('paper-stage-select');
+        if (stageSelect) stageSelect.value = id;
         for (const stage of stages) stage.hidden = stage.dataset.stage !== id;
         for (const button of root.querySelectorAll('[data-section]')) button.setAttribute('aria-current', button.dataset.section === id ? 'true' : 'false');
         if (focus) root.querySelector('.paper-stage:not([hidden]) h2').scrollIntoView({block: 'start'});
@@ -366,7 +367,7 @@
         });
     }
     for (const button of root.querySelectorAll('[data-section]')) button.addEventListener('click', () => showSection(button.dataset.section, true));
-    byId('paper-stage-select').addEventListener('change', event => showSection(event.target.value, true));
+    byId('paper-stage-select')?.addEventListener('change', event => showSection(event.target.value, true));
     function jump(q) {
         showSection(q.closest('[data-stage]').dataset.stage, false);
         if (window.matchMedia('(max-width: 740px)').matches) {
@@ -438,6 +439,8 @@
             send();
         }
     }
-    tick();
-    setInterval(tick, 350);
+    if (deadline !== null) {
+        tick();
+        setInterval(tick, 350);
+    }
 })();

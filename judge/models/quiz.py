@@ -74,9 +74,7 @@ def get_fill_blanks(correct_answers):
             answers = [answers]
         if not isinstance(answers, list):
             continue
-        answers = [
-            str(a).strip() for a in answers if a is not None and str(a).strip()
-        ]
+        answers = [str(a).strip() for a in answers if a is not None and str(a).strip()]
         if not answers:
             continue
         try:
@@ -114,9 +112,7 @@ def get_fill_ladder(correct_answers, blank_count):
     if blank_count == len(FILL_LADDER_THPT):
         default = list(FILL_LADDER_THPT)
     else:
-        default = [
-            round(100.0 * i / blank_count, 2) for i in range(1, blank_count + 1)
-        ]
+        default = [round(100.0 * i / blank_count, 2) for i in range(1, blank_count + 1)]
 
     raw = correct_answers.get("ladder") if isinstance(correct_answers, dict) else None
     if not isinstance(raw, list):
@@ -371,7 +367,9 @@ class Quiz(models.Model):
     code = models.SlugField(
         max_length=20,
         unique=True,
-        validators=[RegexValidator("^[a-z0-9_]+$", _("Quiz code must be ^[a-z0-9_]+$"))],
+        validators=[
+            RegexValidator("^[a-z0-9_]+$", _("Quiz code must be ^[a-z0-9_]+$"))
+        ],
         verbose_name=_("quiz code"),
         help_text=_("A short, unique code for the quiz, used in the URL after /quiz/"),
     )
@@ -561,7 +559,10 @@ class Quiz(models.Model):
     def get_question_count(self):
         """Get the number of questions in this quiz"""
         if self.is_sectioned:
-            return self.paper_versions.values_list("question_count", flat=True).first() or 0
+            return (
+                self.paper_versions.values_list("question_count", flat=True).first()
+                or 0
+            )
         return self.quiz_questions.count()
 
     def get_best_score(self, profile):
@@ -766,12 +767,27 @@ class CourseLessonQuiz(ImmutableIdentityMixin, models.Model):
 
     def clean(self):
         super().clean()
-        if self.quiz_id and self.quiz.is_sectioned:
-            raise ValidationError({"quiz": _("Sectioned quizzes must be assigned in a contest.")})
+        if (
+            self.quiz_id
+            and self.quiz.is_sectioned
+            and not self.quiz.paper_versions.exists()
+        ):
+            raise ValidationError(
+                {"quiz": _("Publish a Quiz version before assigning it to a lesson.")}
+            )
 
     def save(self, *args, **kwargs):
         self.validate_immutable_identity()
-        super().save(*args, **kwargs)
+        if self._state.adding and self.quiz_id and self.quiz.is_sectioned:
+            from judge.models.quiz_paper import QuizPaperDelivery
+
+            with transaction.atomic():
+                self.clean()
+                version = self.quiz.paper_versions.defer("data").first()
+                super().save(*args, **kwargs)
+                QuizPaperDelivery.objects.create(lesson=self, version=version)
+        else:
+            super().save(*args, **kwargs)
         # Mark all users for recalculation when lesson content changes
         from judge.utils.course_prerequisites import mark_course_for_recalculation
 
@@ -1392,7 +1408,11 @@ class BestQuizAttempt(models.Model):
             cls.objects.filter(user_id=user_id, lesson_quiz_id=lesson_quiz_id).delete()
             return None
 
-        max_score = lesson_quiz.quiz.get_total_points()
+        max_score = (
+            best_attempt.max_score
+            if lesson_quiz.quiz.is_sectioned
+            else lesson_quiz.quiz.get_total_points()
+        )
 
         # Update or create the best attempt record
         best_cache, created = cls.objects.update_or_create(

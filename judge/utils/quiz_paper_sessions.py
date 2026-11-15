@@ -1,12 +1,15 @@
 import logging
 from decimal import Decimal
 from secrets import randbits
+from datetime import timedelta
 
 from django.db import transaction
 from django.utils import timezone
 
 from judge.models import (
+    BestQuizAttempt,
     ContestParticipation,
+    Profile,
     QuizAttempt,
     QuizPaperSession,
     QuizPaperVersion,
@@ -17,36 +20,70 @@ logger = logging.getLogger(__name__)
 
 
 @transaction.atomic
-def start_session(quiz, participation):
-    # Serialize start requests for this student without locking the entire exam.
-    participation = ContestParticipation.objects.select_for_update().get(
-        pk=participation.pk
+def start_session(quiz, participation=None, *, delivery=None, profile=None):
+    deadline = None
+    maximum = 0
+    lesson = delivery.lesson if delivery and delivery.lesson_id else None
+    if participation:
+        participation = ContestParticipation.objects.select_for_update().get(
+            pk=participation.pk
+        )
+        current = timezone.now()
+        if (
+            participation.virtual
+            or participation.is_disqualified
+            or not participation.contest.start_time <= current < participation.end_time
+        ):
+            raise PaperError("Ca thi không mở cho lượt làm này.")
+        profile = participation.user
+        deadline = participation.end_time
+        maximum = delivery.contest.max_submissions if delivery else 1
+    else:
+        Profile.objects.select_for_update().get(pk=profile.pk)
+        current = timezone.now()
+        if lesson:
+            maximum = lesson.max_attempts
+    attempts = QuizAttempt.objects.filter(
+        quiz=quiz, user=profile, lesson_quiz=lesson, contest_participation=participation
     )
     previous = QuizPaperSession.objects.filter(
-        attempt__quiz=quiz, attempt__contest_participation=participation
+        attempt__in=attempts, finished_at__isnull=True
     ).first()
     if previous:
         return previous
-    current = timezone.now()
-    contest = participation.contest
-    if (
-        participation.virtual
-        or not contest.start_time <= current < participation.end_time
-    ):
-        raise PaperError("Ca thi không mở cho lượt làm này.")
-    version = QuizPaperVersion.objects.filter(quiz=quiz).first()
+    count = attempts.count()
+    if maximum and count >= maximum:
+        previous = (
+            QuizPaperSession.objects.filter(attempt__in=attempts)
+            .order_by("-pk")
+            .first()
+        )
+        if previous:
+            return previous
+        raise PaperError("Bạn đã dùng hết số lượt làm.")
+    version = (
+        delivery.version
+        if delivery
+        else QuizPaperVersion.objects.filter(quiz=quiz).first()
+    )
     if version is None:
         raise PaperError("Đề chưa được phát hành.")
+    if delivery and delivery.time_limit:
+        limit = current + timedelta(minutes=delivery.time_limit)
+        deadline = min(deadline, limit) if deadline else limit
     attempt = QuizAttempt.objects.create(
         quiz=quiz,
-        user_id=participation.user_id,
+        user=profile,
+        lesson_quiz=lesson,
         contest_participation=participation,
+        attempt_number=count + 1,
         max_score=version.total,
     )
     return QuizPaperSession.objects.create(
         attempt=attempt,
         version=version,
-        deadline=participation.end_time,
+        delivery=delivery,
+        deadline=deadline,
         layout=make_layout(version.data, randbits(64)),
     )
 
@@ -65,11 +102,13 @@ def grade_session(session, manual=None):
     results = {}
     subtotal = {}
     pending = False
+    previous = session.results.get("questions", {})
     for qid, sid, q in questions(session.version.data):
-        if manual is None:
-            updated = None
-        else:
-            updated = manual.get(qid)
+        updated = None
+        if q["kind"] == "ES":
+            value = (manual or {}).get(qid, previous.get(qid))
+            if value is not None:
+                updated = Decimal(value)
         earned = score(q, session.answers.get(qid), updated)
         results[qid] = str(earned) if earned is not None else None
         pending |= earned is None
@@ -87,7 +126,7 @@ def grade_session(session, manual=None):
 def finalize_locked(session, now):
     if session.finished_at is not None:
         return
-    session.finished_at = min(now, session.deadline)
+    session.finished_at = min(now, session.deadline) if session.deadline else now
     attempt = session.attempt
     grade_session(session)
     attempt.is_submitted = True
@@ -103,9 +142,18 @@ def finalize_locked(session, now):
             "updated_at",
         ]
     )
-    transaction.on_commit(
-        lambda: update_contest(attempt.contest_participation_id), robust=True
-    )
+    sync_attempt_score(attempt)
+
+
+def sync_attempt_score(attempt):
+    if attempt.contest_participation_id:
+        transaction.on_commit(
+            lambda: update_contest(attempt.contest_participation_id), robust=True
+        )
+    elif attempt.lesson_quiz_id and attempt.score is not None:
+        transaction.on_commit(
+            lambda: BestQuizAttempt.update_from_attempt(attempt), robust=True
+        )
 
 
 def finalize_due_sessions(limit=100):

@@ -1,4 +1,5 @@
 from django.db import models
+from django.db.models import Q
 
 
 class QuizPaperDraft(models.Model):
@@ -28,12 +29,61 @@ class QuizPaperVersion(models.Model):
         ]
 
 
+class QuizPaperDelivery(models.Model):
+    version = models.ForeignKey(QuizPaperVersion, on_delete=models.RESTRICT)
+    practice = models.OneToOneField(
+        "Quiz",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="practice_delivery",
+    )
+    lesson = models.OneToOneField(
+        "CourseLessonQuiz",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="paper_delivery",
+    )
+    contest = models.OneToOneField(
+        "ContestProblem",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="paper_delivery",
+    )
+    time_limit = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    Q(practice__isnull=False, lesson__isnull=True, contest__isnull=True)
+                    | Q(
+                        practice__isnull=True,
+                        lesson__isnull=False,
+                        contest__isnull=True,
+                    )
+                    | Q(
+                        practice__isnull=True,
+                        lesson__isnull=True,
+                        contest__isnull=False,
+                    )
+                ),
+                name="quiz_delivery_one_context",
+            )
+        ]
+
+
 class QuizPaperSession(models.Model):
     attempt = models.OneToOneField(
         "QuizAttempt", on_delete=models.CASCADE, related_name="paper_session"
     )
     version = models.ForeignKey(QuizPaperVersion, on_delete=models.RESTRICT)
-    deadline = models.DateTimeField()
+    delivery = models.ForeignKey(
+        QuizPaperDelivery, on_delete=models.SET_NULL, null=True, blank=True
+    )
+    deadline = models.DateTimeField(null=True, blank=True)
     layout = models.JSONField()
     answers = models.JSONField(default=dict)
     revision = models.PositiveIntegerField(default=0)

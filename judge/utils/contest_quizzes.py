@@ -25,6 +25,7 @@ def quiz_listing(request, contest):
         .select_related("quiz")
         .annotate(
             question_count=Coalesce(
+                F("paper_delivery__version__question_count"),
                 Subquery(version_size.values("question_count")[:1]),
                 Subquery(ordinary_size.values("total")[:1]),
                 0,

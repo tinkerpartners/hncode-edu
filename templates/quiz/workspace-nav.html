@@ -9,9 +9,6 @@
       {% if can_grade or request.user.is_superuser or request.user.has_perm('judge.add_quiz') or request.user.has_perm('judge.edit_all_contest') %}
         {% set nav_items = nav_items + [('grading', 'Chấm bài', 'fa-check-square', url('grading_dashboard'))] %}
       {% endif %}
-      {% if not request.in_contest and request.user|can_use_ai_features %}
-        {% set nav_items = nav_items + [('import', 'Nhập bằng AI', 'fa-upload', url('quiz_import'))] %}
-      {% endif %}
     {% endif %}
     {% for key, text, icon, link in nav_items %}
       <a class="{{ 'left-sidebar-item' if css_class == 'left-sidebar' else 'paper-workspace-link' }}{{ ' active' if key == active }}" href="{{ link }}"{% if key == active %} aria-current="page"{% endif %}>

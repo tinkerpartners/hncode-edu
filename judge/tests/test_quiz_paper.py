@@ -17,9 +17,14 @@ from judge.models import (
     Contest,
     ContestParticipation,
     ContestProblem,
+    Course,
+    CourseLesson,
+    CourseRole,
+    BestQuizAttempt,
     Quiz,
     QuizAttempt,
     QuizPaperAsset,
+    QuizPaperDelivery,
     QuizPaperDraft,
     QuizPaperSession,
     Profile,
@@ -335,6 +340,146 @@ class PaperContestTest(TestCase):
         self.client.force_login(self.outside)
         self.assertNotContains(self.client.get(dashboard_url), manual_url)
         self.assertEqual(self.client.get(manual_url).status_code, 403)
+
+    def test_manual_grading_merges_separate_saves_and_preserves_zero(self):
+        draft = parse_markdown(
+            "@section I | Tự luận\n@question a | ES | 5\nCâu A\n@question b | ES | 5\nCâu B"
+        )
+        session = self.start(draft)
+        self.post_json(
+            "work",
+            {"revision": 0, "answers": {"I/a": "A", "I/b": "B"}, "submit": True},
+            session.pk,
+        )
+        self.client.force_login(self.author)
+        url = self.route("manual", session.pk)
+        self.assertEqual(self.client.post(url, {"I/a": "0"}).status_code, 302)
+        session.refresh_from_db()
+        self.assertTrue(session.pending)
+        self.assertEqual(self.client.post(url, {"I/b": "4"}).status_code, 302)
+        session.refresh_from_db()
+        self.assertFalse(session.pending)
+        self.assertEqual(session.results["questions"], {"I/a": "0.00", "I/b": "4.00"})
+        self.assertEqual(session.attempt.score, Decimal("4.00"))
+
+    def test_practice_and_lesson_use_the_same_attempt_engine(self):
+        course = Course.objects.create(
+            slug="qa_shared_quiz", name="Lớp mẫu", about="QA"
+        )
+        lesson = CourseLesson.objects.create(
+            course=course, title="Bài học mẫu", content="QA", points=10
+        )
+        CourseRole.objects.create(course=course, user=self.student.profile)
+        self.publish()
+        assign = self.route("assign")
+        self.assertEqual(
+            self.client.post(assign, {"target": "practice"}).status_code, 302
+        )
+        self.assertEqual(
+            self.client.post(
+                assign,
+                {
+                    "target": "lesson",
+                    "lesson": lesson.pk,
+                    "time_limit": 3,
+                    "hide_results": "1",
+                },
+            ).status_code,
+            302,
+        )
+        lesson_delivery = QuizPaperDelivery.objects.get(lesson__lesson=lesson)
+        practice_delivery = QuizPaperDelivery.objects.get(practice=self.quiz)
+        self.assertEqual(lesson_delivery.version_id, practice_delivery.version_id)
+        self.assertContains(self.client.get(self.route("edit")), "Giao trong bài học")
+        self.client.force_login(self.outside)
+        self.assertEqual(
+            self.client.get(self.route("delivery", lesson_delivery.pk)).status_code, 404
+        )
+        self.client.force_login(self.student)
+        lesson_detail = reverse(
+            "lesson_quiz_detail", args=[course.slug, lesson.pk, self.quiz.code]
+        )
+        self.assertRedirects(
+            self.client.get(lesson_detail), self.route("delivery", lesson_delivery.pk)
+        )
+        self.assertContains(self.client.get(reverse("quiz_list")), self.quiz.code)
+        answer = {
+            "revision": 0,
+            "answers": {"A/A01": ["a"], "B/B01": "0,5"},
+            "submit": True,
+        }
+        for delivery in (practice_delivery, lesson_delivery):
+            response = self.client.post(self.route("delivery_begin", delivery.pk))
+            self.assertEqual(response.status_code, 302)
+            session = QuizPaperSession.objects.get(delivery=delivery)
+            self.assertEqual(session.deadline is None, delivery == practice_delivery)
+            self.assertContains(self.client.get(response.url), 'id="paper-take"')
+            self.assertEqual(
+                self.client.post(self.route("delivery_begin", delivery.pk)).url,
+                response.url,
+            )
+            with self.captureOnCommitCallbacks(execute=True):
+                result = self.post_json("work", answer, session.pk).json()["result"]
+            if delivery == lesson_delivery:
+                self.assertNotContains(self.client.get(result), "10.00 / 10.00")
+                lesson_url = reverse(
+                    "course_lesson_detail", args=[course.slug, lesson.pk]
+                )
+                self.assertContains(self.client.get(lesson_url), "Chưa công bố")
+                self.assertEqual(
+                    BestQuizAttempt.objects.get(attempt=session.attempt).score,
+                    Decimal("10"),
+                )
+                self.client.force_login(self.author)
+                self.assertContains(
+                    self.client.get(self.route("manual", session.pk)),
+                    "Chấm và theo dõi",
+                )
+            else:
+                self.assertContains(self.client.get(result), "10.00 / 10.00")
+
+    def test_one_part_quiz_starts_in_the_same_editor_and_keeps_navigation_simple(self):
+        response = self.client.post(
+            reverse("paper_library"), {"title": "Một phần", "code": "one_part"}
+        )
+        self.assertRedirects(response, reverse("paper_edit", args=["one_part"]))
+        new_quiz = Quiz.objects.get(code="one_part")
+        self.assertEqual(len(new_quiz.paper_draft.data["sections"]), 1)
+        draft = parse_markdown(
+            "@section A | Phần 1\n@question a | TF | 1\nHôm nay là một ngày.\n@answer Đ"
+        )
+        self.publish(draft)
+        self.client.post(self.route("assign"), {"target": "practice"})
+        self.client.force_login(self.student)
+        attempt = self.client.post(self.route("begin"))
+        take = self.client.get(attempt.url)
+        self.assertContains(take, 'id="paper-take"')
+        self.assertNotContains(take, 'id="paper-stage-select"')
+        self.assertNotContains(take, 'id="paper-timer"')
+
+    def test_new_contest_retains_the_version_assigned_before_republishing(self):
+        self.publish()
+        self.client.post(
+            self.route("attach"), {"contest": self.contest.pk, "points": 10}
+        )
+        original = QuizPaperDelivery.objects.get(
+            contest__contest=self.contest
+        ).version_id
+        response = self.post_json(
+            "save",
+            {
+                "title": "Phiên bản 2",
+                "action": "publish",
+                "revision": 1,
+                "paper": parse_markdown(SAMPLE_MD),
+                "settings": {"answers": True},
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.content[:300])
+        self.activate()
+        self.client.force_login(self.student)
+        self.assertEqual(self.client.post(self.route("begin")).status_code, 302)
+        self.assertEqual(QuizPaperSession.objects.get().version_id, original)
 
     def test_published_quiz_explanation_image_is_visible_only_to_its_owner(self):
         token = uuid4()

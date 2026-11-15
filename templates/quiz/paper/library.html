@@ -2,10 +2,10 @@
 {% from "quiz/workspace-nav.html" import workspace_nav with context %}
 {% block paper_content %}
 {{ workspace_nav('papers', 'paper-workspace-nav') }}
-<header class="paper-heading"><h1>Kho đề Quiz</h1><a href="{{ url('quiz_create') }}" class="paper-button">Tạo Quiz cơ bản</a></header>
+<header class="paper-heading"><h1>Kho đề Quiz</h1></header>
 {% if can_create %}
   <details class="paper-card paper-creation"{% if request.method == 'POST' %} open{% endif %}>
-    <summary>Tạo đề nhiều phần</summary>
+    <summary>Tạo đề Quiz</summary>
     <form method="post" class="paper-form">
     {% csrf_token %}
     <div class="paper-form-grid">
@@ -22,11 +22,11 @@
   <h2>Đề tôi quản lý</h2>
   <form class="paper-library-filters" method="get">
     <label class="paper-sr" for="paper-search">Tìm đề</label><input id="paper-search" name="q" value="{{ search }}" placeholder="Tên hoặc mã đề">
-    <label class="paper-sr" for="paper-kind">Loại đề</label><select id="paper-kind" name="kind"><option value="">Mọi loại</option><option value="basic"{{ ' selected' if kind == 'basic' }}>Quiz cơ bản</option><option value="sectioned"{{ ' selected' if kind == 'sectioned' }}>Đề nhiều phần</option></select>
+    <label class="paper-sr" for="paper-kind">Loại đề</label><select id="paper-kind" name="kind"><option value="">Tất cả đề</option><option value="sectioned"{{ ' selected' if kind == 'sectioned' }}>Đề có phiên bản</option><option value="basic"{{ ' selected' if kind == 'basic' }}>Đề lưu từ hệ cũ</option></select>
     <button type="submit">Tìm</button>
   </form>
   <ul class="paper-list paper-library-list">{% for q in papers %}
-    <li><div><a href="{{ url('quiz_edit', q.code) }}"><strong>{{ q.title }}</strong></a><small>{{ q.code }} · {{ 'Đề nhiều phần' if q.is_sectioned else 'Quiz cơ bản' }}</small></div>
+    <li><div><a href="{{ url('quiz_edit', q.code) }}"><strong>{{ q.title }}</strong></a><small>{{ q.code }}{% if not q.is_sectioned %} · Đề lưu từ hệ cũ{% endif %}</small></div>
       <span class="paper-chip">{{ ('Phiên bản ' ~ q.published_number if q.published_number else 'Bản nháp') if q.is_sectioned else ('Công khai' if q.is_public else 'Riêng tư') }}</span>
       <a class="paper-button" href="{{ url('quiz_edit', q.code) }}">Soạn đề</a>
     </li>

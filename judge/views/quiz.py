@@ -42,7 +42,11 @@ from judge.tasks.llm import (
 from judge.utils.permissions import can_use_ai_features
 from judge.utils.contest_quizzes import quiz_listing
 from judge.utils.quiz_submission import finish_regular_attempt
-from judge.utils.quiz_workspace import grading_scope, with_grading_state
+from judge.utils.quiz_workspace import (
+    can_grade_paper,
+    grading_scope,
+    with_grading_state,
+)
 from judge.utils.contest_strict import (
     is_strict_live,
     strict_locked_response,
@@ -59,6 +63,7 @@ from judge.models import (
     QuizQuestion,
     QuizQuestionAssignment,
     QuizAttempt,
+    QuizPaperDelivery,
     QuizAnswer,
     QuizAnswerFile,
     CourseLessonQuiz,
@@ -741,7 +746,10 @@ class QuizList(
             queryset = Quiz.objects.filter(id__in=contest_quiz_ids)
         else:
             # Outside contest mode, show public quizzes and quizzes the user can edit
-            queryset = Quiz.objects.filter(is_sectioned=False)
+            queryset = Quiz.objects.filter(
+                Q(is_sectioned=False)
+                | Q(practice_delivery__isnull=False, is_public=True)
+            )
 
             if not self.request.user.is_authenticated:
                 # Anonymous users can only see public quizzes
@@ -780,6 +788,13 @@ class QuizList(
         context["best_scores"] = {}
         context["attempt_counts"] = {}
         context["quiz_points"] = {}
+        context["practice_times"] = {}
+        if not self.in_contest:
+            for qid, count, limit in QuizPaperDelivery.objects.filter(
+                practice_id__in=quiz_ids
+            ).values_list("practice_id", "version__question_count", "time_limit"):
+                context["question_counts"][qid] = count
+                context["practice_times"][qid] = limit
         if self.in_contest:
             contest = self.request.participation.contest
             context.update(quiz_listing(self.request, contest))
@@ -865,6 +880,9 @@ class QuizCreate(
     template_name = "quiz/create.html"
     title = gettext_lazy("Create Quiz")
     form_class = QuizCreateForm
+
+    def get(self, request, *args, **kwargs):
+        return redirect("paper_library")
 
     def get_form(self, form_class=None):
         form = super().get_form(form_class)
@@ -2949,13 +2967,15 @@ class AttemptGrade(LoginRequiredMixin, QuizEditorMixin, TitleMixin, DetailView):
                 attempt_id=kwargs["attempt_id"],
                 finished_at__isnull=False,
             )
-            .select_related("attempt__quiz", "attempt__contest_participation__contest")
+            .select_related(
+                "attempt__quiz",
+                "attempt__contest_participation__contest",
+                "attempt__lesson_quiz__lesson__course",
+            )
             .first()
         )
         if paper:
-            if not paper.attempt.contest_participation.contest.is_editable_by(
-                request.user
-            ):
+            if not can_grade_paper(request.user, paper.attempt):
                 raise PermissionDenied
             return redirect("paper_manual", paper.attempt.quiz.code, paper.pk)
         return super().get(request, *args, **kwargs)
@@ -3679,6 +3699,15 @@ class LessonQuizDetail(LessonQuizMixin, TitleMixin, DetailView):
     def get_object(self, queryset=None):
         return self.get_lesson_quiz().quiz
 
+    def get(self, request, *args, **kwargs):
+        slot = self.get_lesson_quiz()
+        if slot.quiz.is_sectioned:
+            delivery = getattr(slot, "paper_delivery", None)
+            if not delivery:
+                raise Http404
+            return redirect("paper_delivery", slot.quiz.code, delivery.pk)
+        return super().get(request, *args, **kwargs)
+
     def get_title(self):
         return self.object.title
 
@@ -4026,6 +4055,11 @@ class LessonQuizResult(LessonQuizMixin, LoginRequiredMixin, TitleMixin, DetailVi
 
     def get(self, request, *args, **kwargs):
         self.object = self.get_object()
+        if self.object.quiz.is_sectioned:
+            session = getattr(self.object, "paper_session", None)
+            if session is None or self.object.user_id != request.profile.pk:
+                raise Http404
+            return redirect("paper_result", kwargs["code"], session.pk)
         if not self.object.is_submitted:
             if self.object.user_id != request.profile.id:
                 raise Http404

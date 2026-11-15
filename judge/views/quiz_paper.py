@@ -27,9 +27,14 @@ from judge.models import (
     Contest,
     ContestParticipation,
     ContestProblem,
+    Course,
+    CourseLesson,
+    CourseLessonQuiz,
+    CourseRole,
     Quiz,
     QuizPaperAsset,
     QuizPaperBankItem,
+    QuizPaperDelivery,
     QuizPaperDraft,
     QuizPaperSession,
     QuizPaperVersion,
@@ -37,7 +42,9 @@ from judge.models import (
     QuizQuestion,
 )
 from judge.models.quiz import get_fill_blanks
+from judge.models.course import EDITABLE_ROLES
 from judge.utils.contest_strict import strict_quiz_gate, strict_session_ok
+from judge.utils.course_prerequisites import get_lesson_lock_status
 from judge.utils.grades_export import grades_workbook
 from judge.utils.quiz_paper import (
     ASSET,
@@ -62,9 +69,11 @@ from judge.utils.quiz_paper_sessions import (
     finalize_locked,
     grade_session,
     start_session,
-    update_contest,
+    sync_attempt_score,
 )
 from judge.utils.quiz_workspace import (
+    can_grade_paper,
+    editable_contests,
     editable_quizzes,
     reusable_questions,
     with_grading_state,
@@ -212,7 +221,10 @@ def _copy_quiz(request, title, code, source):
     quiz.full_clean()
     quiz.save()
     quiz.authors.add(request.profile)
-    data = {"sections": [], "scale10": False}
+    data = {
+        "sections": [{"id": "A", "title": "Phần 1", "instructions": "", "groups": []}],
+        "scale10": False,
+    }
     if source is not None:
         data = source.paper_draft.data
         tokens = {UUID(v) for v in ASSET.findall(json.dumps(data))}
@@ -338,6 +350,7 @@ def history(request):
         target = ""
         source = "Luyện tập"
         state = "Đang làm"
+        session = getattr(attempt, "paper_session", None)
         if attempt.lesson_quiz_id:
             link = attempt.lesson_quiz
             lesson = link.lesson
@@ -384,6 +397,12 @@ def history(request):
                 "quiz_result" if attempt.is_submitted else "quiz_take",
                 args=[quiz.code, attempt.pk],
             )
+        if session and not attempt.contest_participation_id:
+            visible = _visible(request, quiz, session)
+            target = reverse(
+                "paper_result" if attempt.is_submitted else "paper_take",
+                args=[quiz.code, session.pk],
+            )
         if attempt.is_submitted:
             if not visible:
                 state = "Đã nộp · Chưa công bố"
@@ -423,12 +442,35 @@ def edit(request, code):
     editor(request, quiz)
     draft = quiz.paper_draft
     version = quiz.paper_versions.defer("data").first()
-    upcoming = Contest.objects.filter(start_time__gt=timezone.now())
-    if not request.user.has_perm("judge.edit_all_contest"):
-        upcoming = upcoming.filter(
-            Q(authors=request.profile) | Q(curators=request.profile)
-        ).distinct()
-    upcoming = upcoming.order_by("start_time")[:100]
+    managed_contests = editable_contests(request.user)
+    upcoming = managed_contests.filter(start_time__gt=timezone.now()).order_by(
+        "start_time"
+    )[:100]
+    managed_courses = Course.objects.all()
+    if not request.user.is_superuser:
+        managed_courses = managed_courses.filter(
+            pk__in=CourseRole.objects.filter(
+                user=request.profile,
+                role__in=EDITABLE_ROLES,
+            ).values("course_id")
+        )
+    lessons = CourseLesson.objects.filter(
+        is_visible=True, course__in=managed_courses
+    ).select_related("course")
+    deliveries = (
+        QuizPaperDelivery.objects.filter(version__quiz=quiz)
+        .filter(
+            Q(practice=quiz)
+            | Q(lesson__lesson__course__in=managed_courses)
+            | Q(contest__contest__in=managed_contests)
+        )
+        .select_related(
+            "version",
+            "lesson__lesson__course",
+            "contest__contest",
+        )
+        .defer("version__data")
+    )
     return page(
         request,
         "edit",
@@ -439,6 +481,8 @@ def edit(request, code):
         kinds=KINDS,
         contests=contest_editors(request, quiz),
         upcoming=upcoming,
+        lessons=lessons.order_by("course__name", "order", "pk")[:100],
+        deliveries=deliveries,
     )
 
 
@@ -728,13 +772,6 @@ def attach(request, code):
     contest = get_object_or_404(Contest, pk=request.POST.get("contest"))
     if not contest.is_editable_by(request.user):
         raise PermissionDenied
-    if contest.start_time <= timezone.now():
-        messages.error(request, "Chọn Contest chưa bắt đầu.")
-        return redirect("paper_edit", code)
-    version = quiz.paper_versions.defer("data").first()
-    if not version:
-        messages.error(request, "Hãy phát hành đề trước khi thêm vào Contest.")
-        return redirect("paper_edit", code)
     try:
         weight = int(request.POST.get("points", "10"))
         if not 1 <= weight <= 1000:
@@ -743,11 +780,19 @@ def attach(request, code):
         messages.error(request, "Trọng số Contest phải là số nguyên từ 1 đến 1000.")
         return redirect("paper_edit", code)
     with transaction.atomic():
-        Contest.objects.select_for_update().get(pk=contest.pk)
+        Quiz.objects.select_for_update().get(pk=quiz.pk)
+        contest = Contest.objects.select_for_update().get(pk=contest.pk)
+        if contest.start_time <= timezone.now():
+            messages.error(request, "Chọn Contest chưa bắt đầu.")
+            return redirect("paper_edit", code)
+        version = quiz.paper_versions.defer("data").first()
+        if not version:
+            messages.error(request, "Hãy phát hành đề trước khi thêm vào Contest.")
+            return redirect("paper_edit", code)
         rows = contest.contest_problems
         if not rows.filter(quiz=quiz).exists():
             last = rows.order_by("-order").values_list("order", flat=True).first() or 0
-            ContestProblem.objects.create(
+            slot = ContestProblem.objects.create(
                 contest=contest,
                 quiz=quiz,
                 points=weight,
@@ -755,7 +800,75 @@ def attach(request, code):
                 order=last + 1,
                 is_result_hidden=True,
             )
+            QuizPaperDelivery.objects.create(version=version, contest=slot)
             messages.success(request, "Đã gắn đề vào Contest. Kết quả đang ẩn.")
+    return redirect("paper_edit", code)
+
+
+@login_required
+@require_POST
+def assign(request, code):
+    quiz = get_paper(code)
+    editor(request, quiz)
+    try:
+        time_limit = int(request.POST.get("time_limit", 0))
+        if not 0 <= time_limit <= 1440:
+            raise ValueError
+        with transaction.atomic():
+            Quiz.objects.select_for_update().get(pk=quiz.pk)
+            version = quiz.paper_versions.defer("data").first()
+            if version is None:
+                raise PaperError("Hãy phát hành đề trước khi giao bài.")
+            target = request.POST.get("target")
+            if target == "practice":
+                if QuizPaperDelivery.objects.filter(practice=quiz).exists():
+                    raise PaperError("Đề đã có lượt giao ở Luyện tập.")
+                QuizPaperDelivery.objects.create(
+                    version=version, practice=quiz, time_limit=time_limit
+                )
+                Quiz.objects.filter(pk=quiz.pk).update(is_public=True)
+            elif target == "lesson":
+                lesson = get_object_or_404(
+                    CourseLesson.objects.select_related("course"),
+                    pk=request.POST.get("lesson"),
+                    is_visible=True,
+                )
+                if not Course.is_editable_by(lesson.course, request.profile):
+                    raise PermissionDenied
+                maximum = int(request.POST.get("max_attempts", 1))
+                weight = int(request.POST.get("points", 10))
+                if not 0 <= maximum <= 100 or not 0 <= weight <= 1000:
+                    raise ValueError
+                slot, created = CourseLessonQuiz.objects.get_or_create(
+                    lesson=lesson,
+                    quiz=quiz,
+                    defaults={
+                        "max_attempts": maximum,
+                        "points": weight,
+                        "is_result_hidden": request.POST.get("hide_results") == "1",
+                    },
+                )
+                if (
+                    not created
+                    and QuizPaperDelivery.objects.filter(lesson=slot).exists()
+                ):
+                    raise PaperError("Đề đã được giao trong bài học này.")
+                QuizPaperDelivery.objects.update_or_create(
+                    lesson=slot,
+                    defaults={"version": version, "time_limit": time_limit},
+                )
+            else:
+                raise PaperError("Chọn nơi giao bài.")
+        messages.success(request, f"Đã giao phiên bản {version.number}.")
+    except (ValueError, PaperError) as err:
+        messages.error(
+            request,
+            (
+                str(err)
+                if isinstance(err, PaperError)
+                else "Thời lượng, số lượt hoặc điểm không hợp lệ."
+            ),
+        )
     return redirect("paper_edit", code)
 
 
@@ -774,6 +887,66 @@ def _participation(request, quiz):
     return participation
 
 
+def _may_use_delivery(request, delivery):
+    if getattr(request, "in_contest", False):
+        return False
+    if delivery.lesson_id:
+        slot = delivery.lesson
+        return (
+            slot.is_visible
+            and slot.lesson.is_visible
+            and Course.is_accessible_by(slot.lesson.course, request.profile)
+        )
+    return bool(delivery.practice_id and delivery.practice.is_public)
+
+
+def _entry(request, quiz, delivery_id):
+    deliveries = QuizPaperDelivery.objects.filter(version__quiz=quiz).select_related(
+        "version",
+        "lesson__lesson__course",
+        "contest__contest",
+        "practice",
+    )
+    participation = _participation(request, quiz)
+    if delivery_id is not None:
+        delivery = get_object_or_404(deliveries, pk=delivery_id)
+        if delivery.contest_id:
+            if (
+                not participation
+                or delivery.contest.contest_id != participation.contest_id
+            ):
+                raise Http404
+        elif not _may_use_delivery(request, delivery):
+            raise Http404
+        if delivery.lesson_id:
+            lesson = delivery.lesson.lesson
+            if not Course.is_editable_by(
+                lesson.course, request.profile
+            ) and get_lesson_lock_status(request.profile, lesson.course).get(lesson.pk):
+                raise Http404
+        return participation, delivery
+    if participation:
+        return (
+            participation,
+            deliveries.filter(contest__contest_id=participation.contest_id).first(),
+        )
+    delivery = deliveries.filter(practice_id=quiz.pk).first()
+    return None, delivery if delivery and _may_use_delivery(request, delivery) else None
+
+
+def _delivery_source(session):
+    attempt = session.attempt
+    if attempt.contest_participation_id:
+        contest = attempt.contest_participation.contest
+        return contest.name, reverse("contest_view", args=[contest.key])
+    if attempt.lesson_quiz_id:
+        lesson = attempt.lesson_quiz.lesson
+        return lesson.title, reverse(
+            "course_lesson_detail", args=[lesson.course.slug, lesson.pk]
+        )
+    return "Luyện tập", reverse("quiz_list")
+
+
 def _session(request, quiz, pk, lock=False):
     # The locking query targets only the answer row to avoid contention on the shared version.
     query = QuizPaperSession.objects.all()
@@ -781,7 +954,9 @@ def _session(request, quiz, pk, lock=False):
         query = query.select_related("attempt").select_for_update()
     else:
         query = query.select_related(
-            "version", "attempt__contest_participation__contest"
+            "version",
+            "attempt__contest_participation__contest",
+            "attempt__lesson_quiz__lesson__course",
         )
     return get_object_or_404(
         query, pk=pk, attempt__quiz=quiz, attempt__user=request.profile
@@ -790,19 +965,31 @@ def _session(request, quiz, pk, lock=False):
 
 @login_required
 @require_GET
-def intro(request, code):
+def intro(request, code, delivery_id=None):
     quiz = get_paper(code)
     can_edit = quiz.is_editable_by(request.user)
-    participation = _participation(request, quiz)
-    if not can_edit and not participation:
+    participation, delivery = _entry(request, quiz, delivery_id)
+    if not can_edit and not participation and not delivery:
         raise Http404
-    if participation:
-        previous = QuizPaperSession.objects.filter(
-            attempt__quiz=quiz, attempt__contest_participation=participation
-        ).first()
+    if participation or delivery:
+        previous = (
+            QuizPaperSession.objects.filter(
+                attempt__quiz=quiz,
+                attempt__user=request.profile,
+                attempt__contest_participation=participation,
+                attempt__lesson_quiz_id=delivery.lesson_id if delivery else None,
+            )
+            .order_by("-pk")
+            .first()
+        )
         if previous:
-            return redirect("paper_take", code, previous.pk)
-    version = quiz.paper_versions.first()
+            one_attempt = bool(
+                participation
+                and (not delivery or delivery.contest.max_submissions == 1)
+            )
+            if not previous.finished_at or one_attempt:
+                return redirect("paper_take", code, previous.pk)
+    version = delivery.version if delivery else quiz.paper_versions.first()
     return page(
         request,
         "intro",
@@ -810,29 +997,40 @@ def intro(request, code):
         quiz=quiz,
         version=version,
         participation=participation,
+        delivery=delivery,
+        can_begin=bool(participation or delivery),
+        start_url=(
+            reverse("paper_delivery_begin", args=[code, delivery.pk])
+            if delivery
+            else reverse("paper_begin", args=[code])
+        ),
         can_edit=can_edit,
     )
 
 
 @login_required
 @require_POST
-def begin(request, code):
+def begin(request, code, delivery_id=None):
     quiz = get_paper(code)
-    participation = _participation(request, quiz)
-    if not participation:
+    participation, delivery = _entry(request, quiz, delivery_id)
+    if not participation and not delivery:
         raise Http404
-    if participation.is_disqualified:
+    if participation and participation.is_disqualified:
         raise PermissionDenied
     # A strict contest must already have its normal fullscreen session armed.
-    if participation.contest.is_strict:
+    if participation and participation.contest.is_strict:
         allowed, why = strict_session_ok(participation)
         if not allowed:
             messages.error(request, why)
             return redirect("paper_intro", code)
     try:
-        session = start_session(quiz, participation)
+        session = start_session(
+            quiz, participation, delivery=delivery, profile=request.profile
+        )
     except PaperError as err:
         messages.error(request, str(err))
+        if delivery_id is not None:
+            return redirect("paper_delivery", code, delivery_id)
         return redirect("paper_intro", code)
     return redirect("paper_take", code, session.pk)
 
@@ -843,8 +1041,10 @@ def _cached_markdown(value):
     return markdown(value)
 
 
-def _html(quiz, value, review_session=None):
+def _html(quiz, value, review_session=None, work_session=None):
     suffix = f"?review={review_session}" if review_session is not None else ""
+    if work_session is not None:
+        suffix = f"?work={work_session}"
     source = ASSET.sub(
         lambda m: reverse("paper_asset", args=[quiz.code, m[1]]) + suffix, value
     )
@@ -894,11 +1094,13 @@ def _inline_blanks(html, count, answer):
     return str(tree), True
 
 
-def display(quiz, paper, layout, answers=None, session_results=None):
+def display(quiz, paper, layout, answers=None, session_results=None, work_session=None):
     answers = answers or {}
     sections = []
     ordinal = 0
-    render = lru_cache(maxsize=256)(lambda value: _html(quiz, value) if value else "")
+    render = lru_cache(maxsize=256)(
+        lambda value: _html(quiz, value, work_session=work_session) if value else ""
+    )
     for section in paper["sections"]:
         sl = layout[section["id"]]
         sections.append(
@@ -963,6 +1165,10 @@ def display(quiz, paper, layout, answers=None, session_results=None):
 def _may_work(request, quest, session, live=True):
     participation = _participation(request, quest)
     attempt = session.attempt
+    if not attempt.contest_participation_id:
+        return bool(
+            session.delivery_id and _may_use_delivery(request, session.delivery)
+        )
     if (
         not participation
         or participation.pk != attempt.contest_participation_id
@@ -981,7 +1187,7 @@ def take(request, code, pk):
     session = _session(request, quiz, pk)
     if session.finished_at:
         return redirect("paper_result", code, pk)
-    if timezone.now() >= session.deadline:
+    if session.deadline and timezone.now() >= session.deadline:
         with transaction.atomic():
             locked = _session(request, quiz, pk, lock=True)
             finalize_locked(locked, timezone.now())
@@ -994,8 +1200,18 @@ def take(request, code, pk):
         session.version.data.get("title", quiz.title),
         quiz=quiz,
         session=session,
-        sections=display(quiz, session.version.data, session.layout, session.answers),
-        seconds=max(0, (session.deadline - timezone.now()).total_seconds()),
+        sections=display(
+            quiz,
+            session.version.data,
+            session.layout,
+            session.answers,
+            work_session=session.pk,
+        ),
+        seconds=(
+            max(0, (session.deadline - timezone.now()).total_seconds())
+            if session.deadline
+            else None
+        ),
     )
 
 
@@ -1009,7 +1225,7 @@ def work(request, code, pk):
             session = _session(request, quiz, pk, lock=True)
             now = timezone.now()
             result_url = reverse("paper_result", args=[code, pk])
-            if session.finished_at or now >= session.deadline:
+            if session.finished_at or (session.deadline and now >= session.deadline):
                 finalize_locked(session, now)
                 return private(JsonResponse({"result": result_url, "expired": True}))
             if not _may_work(request, quiz, session):
@@ -1091,6 +1307,16 @@ def _clean_paper_answer(question, value):
 
 
 def _visible(request, quiz, session, slot=None):
+    if session.attempt.lesson_quiz_id:
+        lesson_quiz = session.attempt.lesson_quiz
+        return (
+            lesson_quiz.is_visible
+            and lesson_quiz.lesson.is_visible
+            and Course.is_accessible_by(lesson_quiz.lesson.course, request.profile)
+            and not lesson_quiz.is_result_hidden
+        )
+    if not session.attempt.contest_participation_id:
+        return not getattr(request, "in_contest", False)
     contest = session.attempt.contest_participation.contest
     if contest.is_editable_by(request.user):
         return True
@@ -1167,6 +1393,7 @@ def result(request, code, pk):
     if not session.finished_at:
         return redirect("paper_take", code, pk)
     visible = _visible(request, quiz, session)
+    source, source_url = _delivery_source(session)
     report = []
     details = []
     if visible:
@@ -1189,13 +1416,14 @@ def result(request, code, pk):
     return page(
         request,
         "result",
-        "Kết quả · " + quiz.title,
+        "Kết quả · " + session.version.data.get("title", quiz.title),
         quiz=quiz,
         session=session,
         visible=visible,
         report=report,
         details=details,
-        contest=session.attempt.contest_participation.contest,
+        source=source,
+        source_url=source_url,
     )
 
 
@@ -1204,7 +1432,19 @@ def result(request, code, pk):
 def asset(request, code, token):
     quiz = get_paper(code)
     review = request.GET.get("review")
-    if review is not None:
+    work_id = request.GET.get("work")
+    if work_id is not None:
+        if not re.fullmatch(r"[0-9]{1,18}", work_id):
+            raise Http404
+        session = _session(request, quiz, int(work_id))
+        if (
+            session.finished_at
+            or (session.deadline and timezone.now() >= session.deadline)
+            or not _may_work(request, quiz, session, live=False)
+            or str(token) not in session.version.data.get("assets", [])
+        ):
+            raise Http404
+    elif review is not None:
         if not re.fullmatch(r"[0-9]{1,18}", review):
             raise Http404
         session = _session(request, quiz, int(review))
@@ -1362,15 +1602,24 @@ def manual(request, code, pk):
     quiz = get_paper(code)
     session = get_object_or_404(
         QuizPaperSession.objects.select_related(
-            "version", "attempt__contest_participation__contest", "attempt__user__user"
+            "version",
+            "attempt__contest_participation__contest",
+            "attempt__user__user",
+            "attempt__lesson_quiz__lesson__course",
         ),
         pk=pk,
         attempt__quiz=quiz,
         finished_at__isnull=False,
     )
-    contest = session.attempt.contest_participation.contest
-    if not contest.is_editable_by(request.user):
+    if not can_grade_paper(request.user, session.attempt):
         raise PermissionDenied
+    if session.attempt.contest_participation_id:
+        back_url = reverse(
+            "paper_report",
+            args=[code, session.attempt.contest_participation.contest_id],
+        )
+    else:
+        back_url = reverse("grading_dashboard")
     essays = {
         qid: q
         for qid, _, q in questions(session.version.data)
@@ -1391,12 +1640,9 @@ def manual(request, code, pk):
                 grade_session(current, grades)
                 current.attempt.save(update_fields=["score"])
                 current.save(update_fields=["pending", "results"])
-                transaction.on_commit(
-                    lambda: update_contest(session.attempt.contest_participation_id),
-                    robust=True,
-                )
+                sync_attempt_score(current.attempt)
             messages.success(request, "Đã lưu điểm chấm.")
-            return redirect("paper_report", code, contest.pk)
+            return redirect(back_url)
         except PaperError as err:
             messages.error(request, str(err))
     return page(
@@ -1404,7 +1650,7 @@ def manual(request, code, pk):
         "manual",
         "Chấm bài · " + quiz.title,
         quiz=quiz,
-        contest=contest,
+        back_url=back_url,
         session=session,
         sections=display(
             quiz,
@@ -1455,6 +1701,13 @@ urlpatterns = [
     path("paper/<slug:code>/import/", ingest, name="paper_import"),
     path("paper/<slug:code>/bank/", bank, name="paper_bank"),
     path("paper/<slug:code>/attach/", attach, name="paper_attach"),
+    path("paper/<slug:code>/assign/", assign, name="paper_assign"),
+    path("paper/<slug:code>/delivery/<int:delivery_id>/", intro, name="paper_delivery"),
+    path(
+        "paper/<slug:code>/delivery/<int:delivery_id>/start/",
+        begin,
+        name="paper_delivery_begin",
+    ),
     path("paper/<slug:code>/start/", begin, name="paper_begin"),
     path("paper/<slug:code>/take/<int:pk>/", take, name="paper_take"),
     path("paper/<slug:code>/work/<int:pk>/", work, name="paper_work"),

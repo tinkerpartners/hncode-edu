@@ -68,8 +68,8 @@
           <div class="contest-block">
             <div><i class="fa fa-list"></i> {{ question_counts.get(quiz.id, 0) }} {{ _('questions') }}</div>
             {% if entry %}<div><i class="fa fa-clock"></i> Theo giờ Contest</div>
-            {% elif quiz.time_limit %}
-              <div><i class="fa fa-clock"></i> {{ quiz.time_limit }} {{ _('mins') }}</div>
+            {% elif practice_times.get(quiz.id, quiz.time_limit) %}
+              <div><i class="fa fa-clock"></i> {{ practice_times.get(quiz.id, quiz.time_limit) }} {{ _('mins') }}</div>
             {% else %}
               <div><i class="fa fa-clock"></i> {{ _('No limit') }}</div>
             {% endif %}
@@ -101,6 +101,8 @@
                 {% from "contest/sectioned-quiz-action.html" import action_url %}
                 <a class="action-btn" href="{{ action_url(entry) }}">{{ {'intro': 'Vào đề', 'take': 'Tiếp tục làm', 'result': 'Xem kết quả'}[entry.action] }}</a>
               {% else %}<small>{{ entry.status }}</small>{% endif %}
+            {% elif quiz.id in practice_times %}
+              <a class="action-btn" href="{{ url('quiz_detail', quiz.code) }}">Vào đề</a>
             {% else %}
             <form method="post" action="{{ url('quiz_start', quiz.code) }}" style="display: inline;">
               {% csrf_token %}

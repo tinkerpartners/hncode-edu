@@ -85,6 +85,7 @@ from judge.models.course import (
 from judge.models.quiz_paper import (
     QuizPaperAsset,
     QuizPaperBankItem,
+    QuizPaperDelivery,
     QuizPaperDraft,
     QuizPaperSession,
     QuizPaperVersion,
