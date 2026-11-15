@@ -1,6 +1,9 @@
 <div class="left-sidebar">
   {{ make_tab_item('list', 'fa fa-list', url('quiz_list'), _('Quiz')) }}
   {{ make_tab_item('questions', 'fa fa-database', url('question_bank_list'), _('Question Bank')) }}
+  {% if request.user.has_perm('judge.add_quiz') or request.user.has_perm('judge.change_quiz') %}
+    {{ make_tab_item('papers', 'fa fa-file-text-o', url('paper_library'), 'Đề nhiều phần') }}
+  {% endif %}
   {% if request.user|can_use_ai_features %}
     {{ make_tab_item('import', 'fa fa-upload', url('quiz_import'), _('Import')) }}
   {% endif %}

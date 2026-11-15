@@ -66,6 +66,7 @@ from judge.views import (
 )
 from judge.views import package_import
 from judge.views import quiz_import
+from judge.views import quiz_paper
 from judge.views import document_library
 from judge.views import review as problem_review
 from judge.views import contest_review
@@ -246,6 +247,7 @@ def paged_list_view(view, name, **kwargs):
 
 
 urlpatterns = [
+    path("quiz/", include(quiz_paper.urlpatterns)),
     re_path(
         r"^api/integrations/v1/users$", cay_cot.find_user, name="cay_cot_find_user"
     ),

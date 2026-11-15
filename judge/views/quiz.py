@@ -1023,6 +1023,11 @@ class QuizEdit(
     slug_url_kwarg = "code"
     form_class = QuizEditForm
 
+    def dispatch(self, request, *args, **kwargs):
+        if Quiz.objects.filter(code=kwargs.get("code"), is_sectioned=True).exists():
+            return redirect("paper_edit", kwargs["code"])
+        return super().dispatch(request, *args, **kwargs)
+
     def get_object(self, queryset=None):
         obj = super().get_object(queryset)
         self._original_is_public = obj.is_public
@@ -1839,6 +1844,8 @@ class QuizDetail(TitleMixin, DetailView):
         return quiz
 
     def get(self, request, *args, **kwargs):
+        if Quiz.objects.filter(code=kwargs.get("code"), is_sectioned=True).exists():
+            return redirect("paper_intro", kwargs["code"])
         locked = _strict_quiz_lock(request, kwargs.get("code"))
         if locked is not None:
             return locked
@@ -1915,6 +1922,8 @@ class QuizStart(LoginRequiredMixin, View):
 
     def post(self, request, *args, **kwargs):
         quiz = get_object_or_404(Quiz, code=kwargs["code"])
+        if quiz.is_sectioned:
+            return redirect("paper_intro", quiz.code)
 
         in_contest = getattr(request, "in_contest", False)
         if not quiz.is_accessible_by(request.user, in_contest):
@@ -2107,6 +2116,14 @@ class QuizTake(LoginRequiredMixin, TitleMixin, DetailView):
         return attempt
 
     def get(self, request, *args, **kwargs):
+        from judge.models import QuizPaperSession
+
+        sectioned = QuizPaperSession.objects.filter(
+            attempt_id=kwargs.get("attempt_id"), attempt__quiz__code=kwargs.get("code"),
+            attempt__user=request.profile,
+        ).values_list("pk", flat=True).first()
+        if sectioned:
+            return redirect("paper_take", kwargs["code"], sectioned)
         result = self.get_object()
         if isinstance(result, HttpResponseRedirect):
             return result
@@ -2212,7 +2229,7 @@ class QuizSaveAnswer(LoginRequiredMixin, View):
 
         try:
             attempt = QuizAttempt.objects.select_related("contest_participation").get(
-                id=attempt_id, user=request.profile, is_submitted=False
+                id=attempt_id, user=request.profile, is_submitted=False, quiz__is_sectioned=False
             )
         except QuizAttempt.DoesNotExist:
             return JsonResponse({"error": "Attempt not found"}, status=404)
@@ -2291,6 +2308,7 @@ class QuizSubmit(LoginRequiredMixin, View):
             pk=kwargs["attempt_id"],
             quiz__code=kwargs["code"],
             user=request.profile,
+            quiz__is_sectioned=False,
         )
 
         if attempt.is_submitted:
@@ -2329,7 +2347,8 @@ class QuizSubmit(LoginRequiredMixin, View):
             answered_question_ids = set()
 
             # Process form data and create/update answers
-            for key, value in request.POST.items():
+            submitted_values = () if time_expired or contest_expired else request.POST.items()
+            for key, value in submitted_values:
                 if key.startswith("q_"):
                     try:
                         question_id = int(key[2:])  # Remove "q_" prefix
@@ -2603,6 +2622,17 @@ class QuizResult(LoginRequiredMixin, TitleMixin, DetailView):
 
     def get_title(self):
         return _("Results: %s") % self.object.quiz.title
+
+    def get(self, request, *args, **kwargs):
+        from judge.models import QuizPaperSession
+
+        sectioned = QuizPaperSession.objects.filter(
+            attempt_id=kwargs.get("attempt_id"), attempt__quiz__code=kwargs.get("code"),
+            attempt__user=request.profile,
+        ).values_list("pk", flat=True).first()
+        if sectioned:
+            return redirect("paper_result", kwargs["code"], sectioned)
+        return super().get(request, *args, **kwargs)
 
     def get_object(self, queryset=None):
         attempt = get_object_or_404(
@@ -3781,6 +3811,8 @@ class LessonQuizStart(LessonQuizMixin, LoginRequiredMixin, View):
     def post(self, request, *args, **kwargs):
         lesson_quiz = self.get_lesson_quiz()
         quiz = lesson_quiz.quiz
+        if quiz.is_sectioned:
+            raise Http404
         profile = request.profile
 
         # Check max_attempts

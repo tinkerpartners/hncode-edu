@@ -464,6 +464,8 @@
         for (var i = 0; i < quizCodes.length; i++) {
             var quizPath = '/quiz/' + encodeURIComponent(quizCodes[i]);
             if (path === quizPath || path.indexOf(quizPath + '/') === 0) return true;
+            var paperPath = '/quiz/paper/' + encodeURIComponent(quizCodes[i]);
+            if (path === paperPath || path.indexOf(paperPath + '/') === 0) return true;
         }
         return path.indexOf('/contest/' + config.key) === 0 ||
             path.indexOf('/problem/') === 0 ||

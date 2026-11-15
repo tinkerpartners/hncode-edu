@@ -18,6 +18,9 @@
         <tr>
           <td class="quiz-name">
             <a href="{{ url('quiz_detail', contest_quiz.quiz.code) }}">{{ contest_quiz.quiz.title }}</a>
+            {% if contest_quiz.quiz.is_sectioned and contest is defined and contest.is_editable_by(request.user) %}
+              <small><a href="{{ url('paper_report', contest_quiz.quiz.code, contest.id) }}">Theo dõi và điểm</a></small>
+            {% endif %}
           </td>
           <td class="quiz-points">
             {% if _quiz_user_data %}
@@ -36,7 +39,9 @@
           </td>
           <td class="quiz-questions">{{ contest_quiz.quiz.get_question_count() }}</td>
           <td class="quiz-time">
-            {% if contest_quiz.quiz.time_limit %}
+            {% if contest_quiz.quiz.is_sectioned %}
+              Theo giờ Contest
+            {% elif contest_quiz.quiz.time_limit %}
               {{ contest_quiz.quiz.time_limit }} {{ _('min') }}
             {% else %}
               {{ _('No limit') }}

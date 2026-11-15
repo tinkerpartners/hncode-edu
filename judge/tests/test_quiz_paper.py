@@ -1,0 +1,340 @@
+from decimal import Decimal
+
+from django.contrib.auth.models import User
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import SimpleTestCase, TestCase
+from django.urls import reverse
+from django.utils import timezone
+from openpyxl import load_workbook
+
+from io import BytesIO
+
+from judge.models import (
+    Contest,
+    ContestParticipation,
+    ContestProblem,
+    Quiz,
+    QuizPaperDraft,
+    QuizPaperSession,
+    Profile,
+)
+from judge.tests.strict_helpers import make_language
+from judge.utils.quiz_paper import (
+    PaperError,
+    make_layout,
+    normalize_paper,
+    questions,
+    score,
+)
+from judge.utils.quiz_paper_examples import SAMPLE_KEY, SAMPLE_MD, word_document
+from judge.utils.quiz_paper_import import apply_key, parse_markdown, read_source
+from judge.utils.quiz_paper_sessions import finalize_due_sessions
+
+
+class PaperFormatTest(SimpleTestCase):
+    def test_word_and_markdown_use_the_same_structure_and_separate_key(self):
+        content, warnings = read_source(
+            "demo.docx", word_document(SAMPLE_MD), self.fail
+        )
+        self.assertFalse(warnings)
+        self.assertEqual(
+            normalize_paper(parse_markdown(content)),
+            normalize_paper(parse_markdown(SAMPLE_MD)),
+        )
+        draft = parse_markdown(
+            "\n".join(
+                line
+                for line in SAMPLE_MD.splitlines()
+                if not line.startswith("@answer")
+            )
+        )
+        with self.assertRaises(PaperError):
+            normalize_paper(draft)
+        apply_key(draft, SAMPLE_KEY)
+        self.assertEqual(normalize_paper(draft)[2], Decimal("10.00"))
+        with self.assertRaisesRegex(PaperError, "bị trùng"):
+            apply_key(draft, SAMPLE_KEY + "A/A01 | b\n")
+
+    def test_all_scoring_types_and_unanswered_false(self):
+        data = parse_markdown("""@section I | Phần I
+@question tg | TG | 1
+Mệnh đề đúng/sai
+@option a | Mệnh đề a
+@option b | Mệnh đề b
+@option c | Mệnh đề c
+@option d | Mệnh đề d
+@answer a=Đ,b=S,c=Đ,d=S
+@question multi | MA | 2
+Chọn tất cả
+@option a | Một
+@option b | Hai
+@option c | Ba
+@answer a,c
+@question blank | FB | 2
+Điền [[1]] và [[2]]
+@answer Hà Nội / HN ; Hải Phòng
+@question short | SA | 1
+Địa danh?
+@answer Hồ Gươm
+@question tf | TF | 1
+Hà Nội là thủ đô.
+@answer Đ
+@question ordering | OR | 1
+Sắp xếp
+@option a | Một
+@option b | Hai
+@option c | Ba
+@answer a,b,c
+@question matching | MT | 1
+Ghép cặp
+@option a | Một
+@option b | Hai
+@target x | One
+@target y | Two
+@answer a=x,b=y
+@question es | ES | 1
+Nêu lý do.
+""")
+        paper = normalize_paper(data)[0]
+        items = {qid.split("/")[1]: q for qid, _, q in questions(paper)}
+        tg = items["tg"]
+        self.assertEqual(score(tg, {}), Decimal("0"))
+        for n, expected in enumerate(("0", ".10", ".25", ".50", "1")):
+            self.assertEqual(
+                score(tg, dict(list(tg["key"].items())[:n])), Decimal(expected)
+            )
+        self.assertEqual(score(items["multi"], ["a", "c"]), Decimal("2"))
+        self.assertEqual(score(items["multi"], ["a", "b", "c"]), Decimal("0"))
+        self.assertEqual(score(items["blank"], ["HN", ""]), Decimal("1"))
+        self.assertEqual(score(items["short"], " HỒ  GƯƠM "), Decimal("1"))
+        self.assertEqual(score(items["tf"], ["true"]), Decimal("1"))
+        self.assertEqual(score(items["ordering"], ["a", "b", "c"]), Decimal("1"))
+        self.assertEqual(score(items["ordering"], ["b", "a", "c"]), Decimal("0"))
+        self.assertEqual(score(items["matching"], {"a": "x"}), Decimal(".50"))
+        self.assertIsNone(score(items["es"], "Bài viết"))
+        self.assertEqual(score(items["es"], "Bài viết", Decimal(".75")), Decimal(".75"))
+        self.assertEqual(make_layout(paper, 1234), make_layout(paper, 1234))
+
+
+class PaperContestTest(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        language = make_language()
+        cls.author = User.objects.create_superuser("paperadmin", password="local")
+        cls.student = User.objects.create_user(
+            "paperstudent", first_name="Đỗ Ánh", password="local"
+        )
+        cls.outside = User.objects.create_user("paperoutside", password="local")
+        for user in (cls.author, cls.student, cls.outside):
+            Profile.objects.get_or_create(user=user, defaults={"language": language})
+        cls.quiz = Quiz.objects.create(
+            code="paper_test", title="Đề Toán và tiếng Anh", is_sectioned=True
+        )
+        cls.quiz.authors.add(cls.author.profile)
+        QuizPaperDraft.objects.create(quiz=cls.quiz, data={"sections": []})
+        now = timezone.now()
+        cls.contest = Contest.objects.create(
+            key="paper_contest_test",
+            name="Ca kiểm tra",
+            description="Hạn chung",
+            start_time=now + timezone.timedelta(minutes=20),
+            end_time=now + timezone.timedelta(minutes=40),
+            is_visible=True,
+        )
+        cls.contest.authors.add(cls.author.profile)
+
+    def setUp(self):
+        self.client.force_login(self.author)
+
+    def route(self, name, *args):
+        return reverse("paper_" + name, args=(self.quiz.code, *args))
+
+    def post_json(self, name, body, *args):
+        return self.client.post(
+            self.route(name, *args), body, content_type="application/json"
+        )
+
+    def publish(self, draft=None):
+        response = self.post_json(
+            "save",
+            {
+                "title": self.quiz.title,
+                "description": "Làm mọi phần.",
+                "action": "publish",
+                "paper": draft or parse_markdown(SAMPLE_MD),
+                "revision": 0,
+                "settings": {"answers": True},
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.content[:400])
+        return response
+
+    def activate(self):
+        self.contest.start_time = timezone.now() - timezone.timedelta(minutes=1)
+        self.contest.save(update_fields=["start_time"])
+        participation = ContestParticipation.objects.create(
+            contest=self.contest, user=self.student.profile
+        )
+        profile = self.student.profile
+        profile.current_contest = participation
+        profile.save(update_fields=["current_contest"])
+        return participation
+
+    def start(self, draft=None):
+        self.publish(draft)
+        response = self.client.post(
+            self.route("attach"), {"contest": self.contest.pk, "points": 10}
+        )
+        self.assertEqual(response.status_code, 302)
+        self.activate()
+        self.client.force_login(self.student)
+        self.assertContains(self.client.get(self.route("intro")), "Bắt đầu làm bài")
+        response = self.client.post(self.route("begin"))
+        self.assertEqual(response.status_code, 302)
+        return QuizPaperSession.objects.get()
+
+    def test_teacher_editor_upload_and_bank_permissions(self):
+        self.assertContains(self.client.get(self.route("edit")), "Nhập đề")
+        response = self.client.post(
+            self.route("import"),
+            {
+                "source": SimpleUploadedFile("sample.docx", word_document(SAMPLE_MD)),
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.json()["paper"]["sections"]), 2)
+        group = response.json()["paper"]["sections"][0]["groups"][0]
+        item = self.post_json(
+            "bank",
+            {
+                "action": "store",
+                "title": "Đọc hiểu",
+                "group": group,
+                "subject": "Tiếng Anh",
+            },
+        )
+        self.assertEqual(item.status_code, 200, item.content[:300])
+        self.assertEqual(
+            self.client.get(self.route("bank"), {"q": "Đọc hiểu"}).json()["items"][0][
+                "title"
+            ],
+            "Đọc hiểu",
+        )
+        self.client.force_login(self.outside)
+        self.assertEqual(self.client.get(self.route("edit")).status_code, 403)
+        self.assertEqual(self.client.get(self.route("bank")).status_code, 403)
+        self.assertEqual(self.client.post(self.route("begin")).status_code, 404)
+
+    def test_full_attempt_keeps_order_and_reports_scores_and_only_one_attempt(self):
+        session = self.start()
+        self.assertEqual(session.deadline, self.contest.end_time)
+        self.client.post(self.route("begin"))
+        self.assertEqual(QuizPaperSession.objects.count(), 1)
+        page = self.client.get(self.route("take", session.pk))
+        self.assertContains(page, "Lan takes the bus")
+        self.assertContains(page, "Phần B")
+        self.assertNotContains(page, "Đáp án a")
+        saved = {"revision": 0, "answers": {"A/A01": ["a"]}}
+        self.assertEqual(
+            self.post_json("work", saved, session.pk).json()["revision"], 1
+        )
+        self.assertEqual(
+            self.post_json("work", saved, session.pk).json()["revision"], 1
+        )
+        self.assertEqual(
+            self.post_json(
+                "work", {"revision": 0, "answers": {"A/A01": ["b"]}}, session.pk
+            ).status_code,
+            409,
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            result = self.post_json(
+                "work",
+                {"revision": 1, "answers": {"B/B01": "0.5"}, "submit": True},
+                session.pk,
+            )
+        session.refresh_from_db()
+        self.assertEqual(session.attempt.score, Decimal("10.00"))
+        self.assertEqual(session.results["sections"], {"A": "5.00", "B": "5.00"})
+        self.assertNotContains(
+            self.client.get(result.json()["result"]), "10.00 / 10.00"
+        )
+        self.assertEqual(
+            self.client.get(self.route("report", self.contest.pk)).status_code, 403
+        )
+        self.client.force_login(self.author)
+        self.assertContains(
+            self.client.get(self.route("report", self.contest.pk)), "Đỗ Ánh"
+        )
+        exported = self.client.get(
+            self.route("report", self.contest.pk), {"format": "xlsx"}
+        )
+        workbook = load_workbook(BytesIO(exported.content), read_only=True)
+        rows = list(workbook.active.values)
+        self.assertEqual(rows[0][-1], "Tổng điểm")
+        self.assertEqual(rows[1][-1], 10)
+        self.assertIn("Đỗ Ánh", rows[1])
+        self.contest.end_time = timezone.now() - timezone.timedelta(seconds=1)
+        self.contest.save(update_fields=["end_time"])
+        self.client.post(self.route("report", self.contest.pk), {"visible": "1"})
+        self.client.force_login(self.student)
+        self.assertContains(self.client.get(result.json()["result"]), "10.00 / 10.00")
+        self.assertContains(self.client.get(result.json()["result"]), "Đáp án")
+
+    def test_server_discards_late_payload_and_closes_abandoned_tabs(self):
+        session = self.start()
+        self.post_json("work", {"revision": 0, "answers": {"A/A01": ["a"]}}, session.pk)
+        QuizPaperSession.objects.filter(pk=session.pk).update(
+            deadline=timezone.now() - timezone.timedelta(seconds=1)
+        )
+        response = self.post_json(
+            "work",
+            {"revision": 1, "answers": {"B/B01": "0,5"}, "submit": True},
+            session.pk,
+        )
+        self.assertTrue(response.json()["expired"])
+        session.refresh_from_db()
+        self.assertEqual(session.attempt.score, Decimal("5"))
+        self.assertNotIn("B/B01", session.answers)
+        self.assertEqual(finalize_due_sessions(), 0)
+        QuizPaperSession.objects.filter(pk=session.pk).update(finished_at=None)
+        self.assertEqual(finalize_due_sessions(), 1)
+        session.refresh_from_db()
+        self.assertIsNotNone(session.finished_at)
+
+    def test_strict_gate_blocks_direct_start_when_unarmed(self):
+        self.publish()
+        self.client.post(self.route("attach"), {"contest": self.contest.pk})
+        self.activate()
+        self.contest.is_strict = True
+        self.contest.save(update_fields=["is_strict"])
+        self.client.force_login(self.student)
+        response = self.client.post(self.route("begin"))
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(QuizPaperSession.objects.exists())
+
+    def test_stale_draft_and_active_publication_are_reported(self):
+        self.publish()
+        self.client.post(self.route("attach"), {"contest": self.contest.pk})
+        self.activate()
+        response = self.post_json(
+            "save",
+            {
+                "revision": 0,
+                "action": "save",
+                "title": "New",
+                "paper": parse_markdown(SAMPLE_MD),
+            },
+        )
+        self.assertEqual(response.status_code, 409)
+        response = self.post_json(
+            "save",
+            {
+                "revision": 1,
+                "action": "publish",
+                "title": "New",
+                "paper": parse_markdown(SAMPLE_MD),
+            },
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("đang được dùng", response.json()["error"])

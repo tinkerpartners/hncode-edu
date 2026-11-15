@@ -621,6 +621,10 @@ AUTO_REVIEW_CONTEST_LEAK_DETAILS_CAP = 50  # max leaker rows stored in details_j
 # the worker process. If beat is not deployed in your environment, the reapers
 # will not fire — stuck runs would have to be cleared manually.
 CELERY_BEAT_SCHEDULE = {
+    "close-expired-quiz-papers": {
+        "task": "judge.tasks.quiz_paper.close_expired_quiz_papers",
+        "schedule": 15.0,
+    },
     "reap-stale-review-runs": {
         "task": "judge.tasks.review.reap_stale_review_runs",
         "schedule": 300.0,  # every 5 minutes

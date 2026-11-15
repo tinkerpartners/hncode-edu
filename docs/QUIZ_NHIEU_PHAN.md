@@ -1,0 +1,66 @@
+# Quiz nhiều phần trong Contest
+
+Quiz nhiều phần dùng một lượt làm và một hạn nộp do máy chủ xác định. Các phần dùng chung đồng hồ. Giáo viên có thể phát hành một đề Tiếng Anh, một đề Toán hoặc đề kiểm tra môn khác từ giao diện Quiz.
+
+## Soạn và giao đề
+
+1. Vào **Quiz → Đề nhiều phần → Tạo đề**. Nhập tên và mã duy nhất. Có thể sao chép bản nháp từ một đề có quyền sửa.
+2. Chọn **Nhập đề** để tải Word `.docx`, Markdown `.md`, văn bản UTF-8 hoặc dán Markdown. Mẫu Word, Markdown và bảng đáp án có trong cửa sổ nhập.
+3. Dùng **Thêm câu độc lập** khi câu có thể di chuyển riêng. Dùng **Thêm cụm ngữ liệu** cho đoạn đọc, bảng, hình hoặc lời dẫn dùng chung với nhiều câu.
+4. Chọn cách tráo ở từng phần. Tráo câu trong phần sẽ di chuyển các cụm nguyên vẹn. Có thể khóa vị trí cụm hoặc giữ thứ tự phương án trong một câu.
+5. **Lưu nháp**, **Xem trước** và rà đáp án, công thức, hình và tổng điểm. Dùng **Chốt thang 10** nếu cần kiểm tra tổng điểm trước phát hành.
+6. **Phát hành** tạo một phiên bản chấm điểm. Trong phần **Contest**, chọn ca thi sắp tới và điểm tối đa trong bảng xếp hạng. Để cả lớp có cùng thời điểm kết thúc, đặt giờ bắt đầu và kết thúc trong Contest.
+7. Từ màn hình **Theo dõi và điểm**, xem ai chưa bắt đầu, đang làm, đã nộp hoặc chờ chấm. Sau ca thi có thể công bố điểm và tải Excel. Tùy chọn hiện đáp án và lời giải được lưu khi phát hành phiên bản đề.
+
+**Ngân hàng câu hỏi.** Giáo viên có thể lưu cả một câu độc lập hoặc một cụm kèm ngữ liệu, ghi môn và chủ đề, tìm lại, đưa vào đề khác và cập nhật mục đã lưu. Các câu trong ngân hàng Quiz cũ có thể tìm theo tên và sao chép theo quyền hiện có. Khi lưu hoặc sửa mục ngân hàng, các đề đã phát hành vẫn dùng phiên bản đã chốt.
+
+## Định dạng nhập
+
+Trong Word, đặt mỗi lệnh ở đầu một đoạn văn. Trong Markdown, dùng một lệnh mỗi dòng. Văn bản theo sau một phần là hướng dẫn. Văn bản theo sau một cụm là ngữ liệu chung. Văn bản theo sau một câu là nội dung câu hỏi.
+
+```text
+@scale10
+@section I | Đọc hiểu
+@shuffle_choices
+@group reading1 | Đọc đoạn sau
+Lan travels to school by bus.
+
+@question R01 | MC | 5
+How does Lan get to school?
+@option a | By bike
+@option b | By bus
+@answer b
+
+@section II | Đáp số
+@question M01 | NU | 5
+Tính $1/2$. Ghi một chữ số sau dấu thập phân.
+@answer 0,5
+@decimals 1
+```
+
+Nếu tải đáp án riêng, có thể bỏ dòng `@answer` trong đề. Mỗi dòng tệp đáp án dùng `mã-phần/mã-câu | giá trị`, ví dụ `I/R01 | b` và `II/M01 | 0,5`. Có thể dùng bảng Word hai cột **Mã câu** và **Đáp án**. Nếu đề đã nằm trong trình soạn, đánh dấu **Chỉ cập nhật đáp án cho đề đang mở**.
+
+| Mã | Dạng | Cách khai báo đáp án |
+| --- | --- | --- |
+| `MC` | Chọn một | Mã phương án, ví dụ `b` |
+| `MA` | Chọn nhiều | Danh sách mã `a,c` |
+| `TF` | Đúng/Sai | `Đ` hoặc `S` |
+| `TG` | Cụm đúng/sai | Bốn ý `@option` và đáp án `a=Đ,b=S,c=Đ,d=S` |
+| `SA` | Trả lời ngắn | Các cách viết tương đương cách nhau bởi ` / ` |
+| `FB` | Điền khuyết | Dùng `[[1]]`, `[[2]]` trong đề. Mỗi ô có tập đáp án, cách nhau bằng ` ; ` |
+| `NU` | Đáp số | `-0,5` hoặc `-0.5`. Có thể đặt `@decimals 1` hoặc `@tolerance 0,01` |
+| `MT` | Ghép cặp | Mục trái dùng `@option`, mục phải dùng `@target`. Ví dụ `a=x,b=y` |
+| `OR` | Sắp xếp | Danh sách mã theo thứ tự đúng `b,a,c` |
+| `ES` | Tự luận | Giáo viên chấm sau khi học sinh nộp |
+
+Word theo mẫu đọc được đoạn văn, bảng đơn giản, ảnh nhúng và các cấu trúc công thức cơ bản như phân số, căn, chỉ số. Trình soạn báo chỗ cần sửa khi gặp công thức Word phức tạp hoặc ảnh liên kết ngoài. Giáo viên có thể chỉnh bằng LaTeX hoặc chèn ảnh. Chế độ nhập này chạy bằng quy tắc. Tích hợp AI thuộc đợt sau.
+
+## Cách chấm và vận hành
+
+- Cụm đúng/sai có thể dùng thang THPT `0 / 0,10 / 0,25 / 0,50 / 1,00` cho câu tối đa một điểm. Hệ thống tính riêng các ý bỏ trống.
+- Điểm theo câu và điểm tối đa được lấy từ phiên bản đã cấp. Hệ thống lưu cấu hình tráo thực tế. Báo cáo có điểm từng phần và tổng điểm trên thang của đề, bảng xếp hạng Contest quy đổi theo trọng số.
+- Autosave gửi theo lô ngắn. Trình duyệt giữ các thay đổi chờ gửi trong bộ nhớ cục bộ của tài khoản và lượt làm. Khi máy chủ chốt ca, điểm chỉ tính từ đáp án đã đến trước hạn.
+- Worker và Celery beat chạy tác vụ chốt bài quá hạn. Thao tác chốt dùng cùng quy tắc khi thí sinh mở trang sau hạn, gửi yêu cầu nộp hoặc đóng tab.
+- Đề nhiều phần dùng trong Contest. Quiz cũ tiếp tục có luồng Lesson và Quiz độc lập.
+
+Migration `0281_quiz_paper` tạo bảng cho bản nháp, bản phát hành, lượt làm, tài sản và ngân hàng của đề nhiều phần. Giao diện dùng `collectstatic`. Cấu hình production cần worker và beat để tự chốt các lượt đã đóng tab.

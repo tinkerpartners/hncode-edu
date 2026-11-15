@@ -1,0 +1,21 @@
+{% extends "quiz/paper/base.html" %}
+{% block paper_content %}
+<header class="paper-heading"><div><a class="paper-back" href="{{ url('quiz_list') }}">← Quiz</a><h1>Đề kiểm tra</h1></div></header>
+{% if can_create %}
+  <form method="post" class="paper-card paper-form">
+    {% csrf_token %}
+    <h2>Tạo đề nhiều phần</h2>
+    <div class="paper-form-grid">
+      <label>Tên đề<input name="title" maxlength="255" required placeholder="Kiểm tra Tiếng Anh"></label>
+      <label>Mã đề<input name="code" maxlength="20" pattern="[a-z0-9_]+" required placeholder="tieng_anh_01"></label>
+      {% if papers %}
+        <label>Sao chép từ<select name="source"><option value="">Đề trống</option>{% for q in papers %}<option value="{{ q.code }}">{{ q.title }}</option>{% endfor %}</select></label>
+      {% endif %}
+    </div><button class="paper-primary" type="submit">Tạo đề</button>
+  </form>
+{% endif %}
+<section class="paper-card">
+  <div class="paper-heading"><h2>Đề của tôi</h2><form class="paper-inline" method="get"><label class="paper-sr" for="paper-search">Tìm đề</label><input id="paper-search" name="q" value="{{ search }}" placeholder="Tên hoặc mã đề"><button type="submit">Tìm</button></form></div>
+  <ul class="paper-list">{% for q in papers %}<li><div><a href="{{ url('paper_edit', q.code) }}"><strong>{{ q.title }}</strong></a><small>{{ q.code }}</small></div><a class="paper-button" href="{{ url('paper_edit', q.code) }}">Soạn đề</a></li>{% else %}<li>Chưa có đề phù hợp.</li>{% endfor %}</ul>
+</section>
+{% endblock %}

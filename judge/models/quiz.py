@@ -1,6 +1,7 @@
 import os
 import uuid
 import json
+from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator, MaxValueValidator, RegexValidator
 from django.db import models
 from django.utils.translation import gettext_lazy as _
@@ -365,6 +366,8 @@ class QuizQuestion(models.Model):
 class Quiz(models.Model):
     """Collection of questions forming a quiz"""
 
+    is_sectioned = models.BooleanField(default=False)
+
     code = models.SlugField(
         max_length=20,
         unique=True,
@@ -551,10 +554,14 @@ class Quiz(models.Model):
 
     def get_total_points(self):
         """Calculate total points for this quiz"""
+        if self.is_sectioned:
+            return self.paper_versions.values_list("total", flat=True).first() or 0
         return self.quiz_questions.aggregate(total=models.Sum("points"))["total"] or 0
 
     def get_question_count(self):
         """Get the number of questions in this quiz"""
+        if self.is_sectioned:
+            return self.paper_versions.values_list("question_count", flat=True).first() or 0
         return self.quiz_questions.count()
 
     def get_best_score(self, profile):
@@ -573,6 +580,8 @@ class Quiz(models.Model):
         Also updates contest participation scores if attempts are linked to contests.
         Returns the number of attempts regraded.
         """
+        if self.is_sectioned:
+            return 0
         attempts = QuizAttempt.objects.filter(
             quiz=self, is_submitted=True
         ).select_related("contest_participation")
@@ -754,6 +763,11 @@ class CourseLessonQuiz(ImmutableIdentityMixin, models.Model):
 
     def __str__(self):
         return f"{self.lesson.title} - {self.quiz.title}"
+
+    def clean(self):
+        super().clean()
+        if self.quiz_id and self.quiz.is_sectioned:
+            raise ValidationError({"quiz": _("Sectioned quizzes must be assigned in a contest.")})
 
     def save(self, *args, **kwargs):
         self.validate_immutable_identity()
