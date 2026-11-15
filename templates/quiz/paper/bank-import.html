@@ -1,0 +1,58 @@
+{% extends "quiz/workspace.html" %}
+{% from "quiz/paper/import-guide.html" import import_guide, label_fields with context %}
+{% set workspace_tab = 'questions' %}
+{% block workspace_actions %}<a class="paper-button" href="{{ url('question_bank_list') }}?kind=groups">Về Ngân hàng</a>{% endblock %}
+{% block workspace_content %}
+<details class="paper-card"{% if not staged %} open{% endif %}>
+  <summary>{{ 'Chọn tệp khác' if staged else 'Đọc tệp hoặc dán câu hỏi' }}</summary>
+  <form method="post" enctype="multipart/form-data" class="paper-form paper-expand">
+    {% csrf_token %}
+    {{ import_guide() }}
+    <label>Tệp câu hỏi (.docx, .md, .txt)<input type="file" name="source" accept=".docx,.md,.txt"></label>
+    <label>Hoặc dán nội dung<textarea name="markdown" rows="7" placeholder="Câu 1. Nội dung câu hỏi"></textarea></label>
+    <label>Tệp đáp án rời (tùy chọn)<input type="file" name="key" accept=".docx,.md,.txt"></label>
+    <fieldset>
+      <legend>Phân loại mặc định cho mục chưa có nhãn</legend>
+      {{ label_fields(request.POST) }}
+    </fieldset>
+    <button class="paper-primary" type="submit">Đọc và rà câu hỏi</button>
+  </form>
+</details>
+{% if staged %}
+  {% set valid = staged.rows|selectattr('data', 'defined')|list|length %}
+  <section class="paper-card paper-import-review">
+    <h2>Rà trước khi lưu</h2>
+    <p>{{ valid }} / {{ staged.rows|length }} mục hợp lệ. Chọn câu hoặc cụm muốn lưu riêng vào Ngân hàng.</p>
+    {% for warning in staged.warnings %}<p class="paper-import-invalid">{{ warning }}</p>{% endfor %}
+    <form method="post" class="paper-form">
+      {% csrf_token %}<input type="hidden" name="action" value="apply"><input type="hidden" name="batch" value="{{ staged.id }}">
+      {% for row in staged.rows %}
+        <article>
+          <label class="paper-check"><input type="checkbox" name="selected" value="{{ loop.index0 }}"{{ ' disabled' if row.error else ' checked' }}> <strong>{{ row.title }}</strong></label>
+          <div class="paper-inline"><span class="paper-chip">{{ kinds.get(row.kind, 'Cụm ' ~ row.count ~ ' câu') }}</span><span>{{ row.part }}</span></div>
+          {% if row.error %}<p class="paper-import-invalid">{{ row.error }}</p>
+          {% else %}
+            <details><summary>Xem nội dung và đáp án</summary>
+              {% set group = row.data.sections[0].groups[0] %}
+              {% if group.prompt %}<div class="paper-prompt">{{ group.prompt|markdown|safe }}</div>{% endif %}
+              {% for q in group.questions %}
+                <div><strong>Câu {{ q.id }} · {{ q.points }} điểm</strong>
+                  <div class="md-typeset">{{ q.body|markdown|safe }}</div>
+                  {% if q.options %}<ul>{% for opt in q.options %}<li>{{ opt.id|upper }}. {{ opt.text }}</li>{% endfor %}</ul>{% endif %}
+                  {% if q.kind == 'ES' %}<p>Giáo viên chấm.</p>
+                  {% elif q.kind == 'TF' %}<p>Đáp án {{ 'Đúng' if q.key[0] == 'true' else 'Sai' }}</p>
+                  {% elif q.kind in ['TG', 'MT'] %}<p>Đáp án {% for key, answer in q.key.items() %}{{ key|upper }}={{ ('Đúng' if answer else 'Sai') if q.kind == 'TG' else answer|upper }}{{ ', ' if not loop.last }}{% endfor %}</p>
+                  {% elif q.kind in ['SA', 'FB'] %}<p>Đáp án {% for blank in q.key %}{{ blank|join(' / ') }}{{ ' · ' if not loop.last }}{% endfor %}</p>
+                  {% elif q.kind == 'NU' %}<p>Đáp số {{ q.key }}</p>
+                  {% else %}<p>Đáp án {{ q.key|map('upper')|join(', ') }}</p>{% endif %}
+                </div>
+              {% endfor %}
+            </details>
+          {% endif %}
+        </article>
+      {% endfor %}
+      <button class="paper-primary" type="submit"{{ ' disabled' if not valid }}>Lưu mục đã chọn</button>
+    </form>
+  </section>
+{% endif %}
+{% endblock %}

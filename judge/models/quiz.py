@@ -244,6 +244,12 @@ class QuizQuestion(models.Model):
     )
 
     # Tags for categorization - stored as comma-separated string for simplicity and searchability
+    subject = models.CharField(
+        max_length=100, blank=True, default="", verbose_name=_("Subject")
+    )
+    topic = models.CharField(
+        max_length=100, blank=True, default="", verbose_name=_("Topic")
+    )
     tags = models.CharField(
         max_length=500,
         blank=True,
@@ -363,6 +369,15 @@ class Quiz(models.Model):
     """Collection of questions forming a quiz"""
 
     is_sectioned = models.BooleanField(default=False)
+    subject = models.CharField(
+        max_length=100, blank=True, default="", verbose_name=_("Subject")
+    )
+    topic = models.CharField(
+        max_length=100, blank=True, default="", verbose_name=_("Topic")
+    )
+    tags = models.CharField(
+        max_length=255, blank=True, default="", verbose_name=_("Tags")
+    )
 
     code = models.SlugField(
         max_length=20,

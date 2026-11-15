@@ -53,6 +53,24 @@ def text(value, limit=12000, required=False):
     return value.strip()
 
 
+def quiz_labels(values):
+    """Normalize optional subject, topic and comma-separated tags."""
+    labels = {
+        name: unicodedata.normalize("NFC", text(values.get(name, ""), 100))
+        for name in ("subject", "topic")
+    }
+    tags = []
+    seen = set()
+    for item in re.split(r"[,;\n]", text(values.get("tags", ""), 500)):
+        item = " ".join(unicodedata.normalize("NFC", item).split())
+        key = item.casefold()
+        if item and key not in seen:
+            tags.append(text(item, 60))
+            seen.add(key)
+    labels["tags"] = text(", ".join(tags), 255)
+    return labels
+
+
 def identifier(value):
     if not isinstance(value, str) or not IDENT.fullmatch(value):
         raise PaperError(
@@ -93,7 +111,10 @@ def normalize_question(q):
         "points": str(points(q.get("points", "1"))),
         "explanation": text(q.get("explanation", "")),
         "fixed": q.get("fixed") is True,
+        **{key: value for key, value in quiz_labels(q).items() if value},
     }
+    if kind != "ES" and q.get("key") in (None, "", [], {}):
+        raise PaperError("Chưa có đáp án. Thêm đáp án trước khi lưu hoặc phát hành.")
     if kind in {"MC", "MA", "TF", "TG", "MT", "OR"}:
         out["options"] = (
             [{"id": "true", "text": "Đúng"}, {"id": "false", "text": "Sai"}]

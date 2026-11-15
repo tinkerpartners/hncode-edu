@@ -332,6 +332,8 @@ class QuestionBankList(
 
     def get_queryset(self):
         search = self.request.GET.get("search", "").strip()[:150]
+        subject = self.request.GET.get("subject", "").strip()[:100]
+        question_type = self.request.GET.get("type", "")
         if self.request.GET.get("kind") == "groups" and not self.in_contest:
             groups = QuizPaperBankItem.objects.filter(owner=self.request.profile)
             if search:
@@ -339,6 +341,13 @@ class QuestionBankList(
                     Q(title__icontains=search)
                     | Q(subject__icontains=search)
                     | Q(topic__icontains=search)
+                    | Q(tags__icontains=search)
+                )
+            if subject:
+                groups = groups.filter(subject__iexact=subject)
+            if question_type:
+                groups = groups.filter(
+                    kind="" if question_type == "group" else question_type
                 )
             return groups.defer("data")
 
@@ -377,10 +386,13 @@ class QuestionBankList(
                 Q(title__icontains=search)
                 | Q(tags__icontains=search)
                 | Q(content__icontains=search)
+                | Q(subject__icontains=search)
+                | Q(topic__icontains=search)
             )
+        if subject:
+            queryset = queryset.filter(subject__iexact=subject)
 
         # Filter by question type
-        question_type = self.request.GET.get("type", "")
         if question_type:
             queryset = queryset.filter(question_type=question_type)
 
@@ -411,6 +423,7 @@ class QuestionBankList(
         context["search"] = self.request.GET.get("search", "")
         context["selected_type"] = self.request.GET.get("type", "")
         context["selected_author"] = self.request.GET.get("author", "")
+        context["selected_subject"] = self.request.GET.get("subject", "")
         context["question_types"] = QuizQuestionType.choices
         context["show_groups"] = (
             self.request.GET.get("kind") == "groups" and not self.in_contest
@@ -419,6 +432,14 @@ class QuestionBankList(
         context["in_contest"] = self.in_contest
         # Check if user can create questions (teacher/TA/admin)
         context["can_create"] = self._can_create_questions()
+        context["can_import"] = self.request.user.has_perm(
+            "judge.add_quiz"
+        ) or self.request.user.has_perm("judge.add_quizquestion")
+        from judge.utils.quiz_paper import KINDS
+
+        if context["show_groups"]:
+            context["question_types"] = [("group", "Cụm ngữ liệu"), *KINDS.items()]
+        context["paper_kinds"] = KINDS
         if self.in_contest:
             context["current_contest"] = self.request.profile.current_contest.contest
 
@@ -445,6 +466,8 @@ class QuizQuestionForm(forms.ModelForm):
             "correct_answers",
             "grading_strategy",
             "shuffle_choices",
+            "subject",
+            "topic",
             "tags",
             "is_public",
             "explanation",
@@ -790,7 +813,11 @@ class QuizList(
         search = self.request.GET.get("search", "").strip()
         if search:
             queryset = queryset.filter(
-                Q(code__icontains=search) | Q(title__icontains=search)
+                Q(code__icontains=search)
+                | Q(title__icontains=search)
+                | Q(subject__icontains=search)
+                | Q(topic__icontains=search)
+                | Q(tags__icontains=search)
             )
 
         return queryset.order_by("-created_at")
@@ -983,6 +1010,9 @@ class QuizEditForm(forms.ModelForm):
             "code",
             "title",
             "description",
+            "subject",
+            "topic",
+            "tags",
             "time_limit",
             "shuffle_questions",
             "is_shown_correctness",

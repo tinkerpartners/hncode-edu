@@ -3,16 +3,51 @@
 import io
 import posixpath
 import re
+import unicodedata
 from zipfile import BadZipFile, ZipFile
 from xml.etree import ElementTree as ET
 
-from judge.utils.quiz_paper import PaperError
+from judge.utils.quiz_paper import MAX_QUESTIONS, PaperError
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 M = "{http://schemas.openxmlformats.org/officeDocument/2006/math}"
 R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 MAX_FILE = 10 * 1024 * 1024
+QUESTION_LINE = re.compile(r"^(?:câu|question)\s+([0-9]{1,5})\s*[.)\-–:]\s*(.*)$", re.I)
+PART_LINE = re.compile(r"^phần\s+([a-z0-9]+)\s*[.)\-–:]\s*(.*)$", re.I)
+OPTION_LINE = re.compile(r"^([a-zA-Z])[.)]\s+(.+)$")
+TARGET_LINE = re.compile(r"^đích\s+([a-zA-Z])[.)\-:]\s*(.+)$", re.I)
+FIELD_LINE = re.compile(
+    r"^(loại|đáp án|answer|điểm|giải thích|lời giải|lĩnh vực|môn|kiến thức|chủ đề|thẻ|tag)\s*:\s*(.*)$",
+    re.I,
+)
+SIMPLE_TYPES = {
+    "chọn một": "MC",
+    "trắc nghiệm": "MC",
+    "chọn nhiều": "MA",
+    "đúng/sai": "TF",
+    "đúng sai": "TF",
+    "cụm đúng/sai": "TG",
+    "cụm đúng sai": "TG",
+    "trả lời ngắn": "SA",
+    "điền khuyết": "FB",
+    "điền vào chỗ trống": "FB",
+    "đáp số": "NU",
+    "ghép cặp": "MT",
+    "nối cặp": "MT",
+    "sắp xếp": "OR",
+    "tự luận": "ES",
+}
+TRUE_FALSE = {
+    "đ": "true",
+    "d": "true",
+    "đúng": "true",
+    "true": "true",
+    "s": "false",
+    "sai": "false",
+    "false": "false",
+}
 
 
 def read_key(q, raw):
@@ -26,25 +61,15 @@ def read_key(q, raw):
                     "Đáp án ghép/đúng-sai dùng dạng a=b, c=d; mỗi mã chỉ ghi một lần."
                 )
             if kind == "TG":
-                letters = {
-                    "đ": True,
-                    "d": True,
-                    "true": True,
-                    "s": False,
-                    "false": False,
-                }
-                if v.casefold() not in letters:
+                if v.casefold() not in TRUE_FALSE:
                     raise PaperError("Đáp án đúng/sai phải là Đ hoặc S.")
-                v = letters[v.casefold()]
+                v = TRUE_FALSE[v.casefold()] == "true"
             result[k] = v
         return result
     if kind in {"MC", "MA", "TF", "OR"}:
         keys = [x.strip() for x in raw.split(",") if x.strip()]
         if kind == "TF":
-            return [
-                {"đ": "true", "d": "true", "s": "false"}.get(k.casefold(), k)
-                for k in keys
-            ]
+            return [TRUE_FALSE.get(k.casefold(), k) for k in keys]
         return keys
     if kind in {"FB", "SA"}:
         return [
@@ -62,6 +87,10 @@ def apply_key(data, value):
         for q in g["questions"]
     }
     seen = set()
+    by_question = {}
+    for pair in index:
+        by_question.setdefault(pair[1].casefold(), []).append(pair)
+    by_pair = {(s.casefold(), q.casefold()): (s, q) for s, q in index}
     for n, line in enumerate(value.splitlines(), 1):
         line = line.strip().removeprefix("@answer ").strip()
         if not line or line.startswith(("#", "<!--")):
@@ -70,21 +99,211 @@ def apply_key(data, value):
         if re.fullmatch(r"[-: |]+", line) or line.casefold() in {
             "mã câu | đáp án",
             "mã câu|đáp án",
+            "câu | đáp án",
+            "câu|đáp án",
         }:
             continue
         identifier, sep, answer = line.partition("|")
-        pair = tuple(identifier.strip().split("/"))
-        if not sep or pair not in index or pair in seen:
+        if not sep:
+            numbered = re.fullmatch(r"(?:câu\s+)?(\d+)[.)\-:]?\s+(.+)", line, re.I)
+            if numbered:
+                identifier, answer = numbered.groups()
+        fields = [
+            re.sub(r"^câu\s+", "", part.strip(), flags=re.I)
+            for part in identifier.split("/")
+        ]
+        parts = [part.casefold() for part in fields]
+        if len(parts) == 1:
+            matches = by_question.get(parts[0], [])
+            if len(matches) > 1:
+                raise PaperError(
+                    f"Bảng đáp án dòng {n}: câu {identifier.strip()} xuất hiện ở nhiều phần. Thêm mã phần trước số câu."
+                )
+            pair = matches[0] if matches else None
+        else:
+            pair = (
+                tuple(fields) if tuple(fields) in index else by_pair.get(tuple(parts))
+            )
+        if not pair or not answer.strip() or pair in seen:
             raise PaperError(
                 f"Bảng đáp án dòng {n}: mã phần/câu không có trong đề hoặc bị trùng."
             )
         seen.add(pair)
-        index[pair]["key"] = read_key(index[pair], answer.strip())
+        question = index[pair]
+        value = answer.strip()
+        if question.get("_plain"):
+            value = _simple_key(question, value)
+            if question.get("_infer_choice") and "," in value:
+                question["kind"] = "MA"
+        question["key"] = read_key(question, value)
     if not seen:
         raise PaperError("Bảng đáp án chưa có hàng nào. Dùng mã-phần/mã-câu | đáp án.")
 
 
+def _simple_key(question, value):
+    if question["kind"] in {"MC", "MA", "OR"}:
+        return ",".join(
+            v.strip().rstrip(".)").lower()
+            for v in re.split(r"[,;]|\s+và\s+", value, flags=re.I)
+        )
+    if question["kind"] in {"TG", "MT"}:
+        return value.lower()
+    return value
+
+
+def parse_plain(source):
+    sections = []
+    section = group = question = target = None
+    fenced = False
+    count = 0
+
+    def add_part(part_id, title):
+        entry = {"id": part_id, "title": title, "groups": []}
+        sections.append(entry)
+        return entry
+
+    def finish():
+        if not question:
+            return
+        answer = question.pop("_answer", None)
+        kind = question.get("kind")
+        if not kind:
+            kind = "SA"
+            if question.get("options"):
+                kind = (
+                    "MA"
+                    if answer
+                    and len(re.split(r"[,;]|\s+và\s+", answer, flags=re.I)) > 1
+                    else "MC"
+                )
+                question["_infer_choice"] = True
+            question["kind"] = kind
+        if answer:
+            question["key"] = read_key(question, _simple_key(question, answer))
+
+    for lineno, line in enumerate(source.splitlines(), 1):
+        marker = re.sub(r"^#{1,6}\s+", "", unicodedata.normalize("NFC", line.strip()))
+        marker = re.sub(r"^\*\*([^*]+?[:.)])\*\*\s*", r"\1 ", marker).strip()
+        if marker.startswith("```"):
+            fenced = not fenced
+        if fenced or marker.startswith("```"):
+            if target:
+                record, field = target
+                record[field] = record[field] + "\n" + line
+            continue
+        part = PART_LINE.fullmatch(marker)
+        start = QUESTION_LINE.fullmatch(marker)
+        beginning = re.match(r"^ngữ liệu\s*:\s*(.*)$", marker, re.I)
+        try:
+            if part:
+                finish()
+                if any(s["id"].casefold() == part[1].casefold() for s in sections):
+                    raise PaperError(f"Mã phần {part[1]} bị trùng.")
+                section = add_part(part[1], part[2] or f"Phần {part[1]}")
+                group = question = target = None
+            elif beginning:
+                finish()
+                section = section or add_part("I", "Phần 1")
+                group = {
+                    "id": f"g{len(section['groups']) + 1}",
+                    "prompt": beginning[1],
+                    "questions": [],
+                }
+                section["groups"].append(group)
+                question = None
+                target = (group, "prompt")
+            elif marker.casefold() == "hết ngữ liệu":
+                finish()
+                group = question = target = None
+            elif start:
+                finish()
+                count += 1
+                if count > MAX_QUESTIONS:
+                    raise PaperError(f"Mỗi tệp nhập tối đa {MAX_QUESTIONS} câu.")
+                section = section or add_part("I", "Phần 1")
+                qid = str(int(start[1]))
+                if any(
+                    q["id"] == qid for g in section["groups"] for q in g["questions"]
+                ):
+                    raise PaperError(f"Câu {qid} bị trùng trong phần {section['id']}.")
+                question = {"id": qid, "body": start[2], "points": "1", "_plain": True}
+                if group is None:
+                    section["groups"].append(
+                        {
+                            "id": f"g{len(section['groups']) + 1}",
+                            "questions": [question],
+                        }
+                    )
+                else:
+                    group["questions"].append(question)
+                target = (question, "body")
+            elif question and (field := FIELD_LINE.fullmatch(marker)):
+                name, value = field[1].casefold(), field[2]
+                target = None
+                if name == "loại":
+                    label = re.sub(r"\s*/\s*", "/", " ".join(value.casefold().split()))
+                    kind = SIMPLE_TYPES.get(label, value.upper())
+                    if kind not in SIMPLE_TYPES.values():
+                        raise PaperError(f"Dạng câu hỏi chưa được nhận diện: {value}.")
+                    question["kind"] = kind
+                elif name in {"đáp án", "answer"}:
+                    question["_answer"] = value
+                elif name == "điểm":
+                    question["points"] = value
+                elif name in {"giải thích", "lời giải"}:
+                    question["explanation"] = value
+                    target = (question, "explanation")
+                else:
+                    key = {
+                        "lĩnh vực": "subject",
+                        "môn": "subject",
+                        "kiến thức": "topic",
+                        "chủ đề": "topic",
+                        "thẻ": "tags",
+                        "tag": "tags",
+                    }[name]
+                    question[key] = value
+            elif (
+                question
+                and (not target or target[1] != "explanation")
+                and (
+                    option := TARGET_LINE.fullmatch(marker)
+                    or OPTION_LINE.fullmatch(marker)
+                )
+            ):
+                entry = {"id": option[1].lower(), "text": option[2]}
+                key = "targets" if TARGET_LINE.fullmatch(marker) else "options"
+                question.setdefault(key, []).append(entry)
+                target = (entry, "text")
+            elif target:
+                record, field = target
+                record[field] = record[field] + "\n" + line
+        except PaperError as err:
+            raise PaperError(f"Dòng {lineno}: {err}") from err
+    finish()
+    if fenced:
+        raise PaperError("Khối Markdown ba dấu backtick chưa đóng.")
+    if not sections or not any(g["questions"] for s in sections for g in s["groups"]):
+        raise PaperError(
+            "Không tìm thấy đề theo mẫu. Bắt đầu bằng “Câu 1. Nội dung” hoặc dùng mẫu nâng cao."
+        )
+    return {"sections": sections, "scale10": False}
+
+
 def parse_markdown(source):
+    fenced = False
+    advanced = False
+    for line in source.splitlines():
+        marker = re.sub(r"^#{1,6}\s+", "", line.strip())
+        if marker.startswith("```"):
+            fenced = not fenced
+        if not fenced and re.match(r"@(?:section|question|scale10)\b", marker):
+            advanced = True
+            break
+        if not fenced and (QUESTION_LINE.match(marker) or PART_LINE.match(marker)):
+            break
+    if not advanced:
+        return parse_plain(source)
     data = {"sections": [], "scale10": False}
     section = group = q = None
     target = None

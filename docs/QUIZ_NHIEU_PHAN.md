@@ -18,6 +18,24 @@ Trong **Kho đề**, dùng **Soạn đề**, **Giao bài** hoặc **Lượt nộ
 
 ## Định dạng nhập
 
+### Mẫu dễ đọc
+
+Tải mẫu Word hoặc Markdown ngay tại **Kho đề → Nhập đề từ Word hoặc Markdown** hoặc **Ngân hàng → Nhập câu hỏi**. Đặt câu hỏi, phương án và đáp án ở các dòng riêng.
+
+```text
+Phần I. Trắc nghiệm
+Câu 1. Số nào bằng một nửa?
+A. 0,25
+B. 0,5
+Đáp án: B
+Kiến thức: Phân số
+Thẻ: lớp 6, số thập phân
+```
+
+Nếu gửi đáp án riêng, dùng `1 | B` khi số câu duy nhất. Nếu số câu lặp giữa các phần, dùng `I/1 | B`. Ghi `Loại: Đáp số`, `Loại: Ghép cặp` hoặc tên dạng câu khi cần quy tắc chấm khác. Đề tải vào Kho đề được mở dưới dạng bản nháp để rà. Ngân hàng có bước xem trước và chọn câu hoặc cụm hợp lệ để lưu riêng. Với Word có ảnh nhúng, dùng Kho đề để giữ ảnh rồi lưu câu/cụm từ trình soạn vào Ngân hàng.
+
+### Mẫu có mã phần và mã câu
+
 Trong Word, đặt mỗi lệnh ở đầu một đoạn văn. Trong Markdown, dùng một lệnh mỗi dòng. Văn bản theo sau một phần là hướng dẫn. Văn bản theo sau một cụm là ngữ liệu chung. Văn bản theo sau một câu là nội dung câu hỏi.
 
 ```text
@@ -68,4 +86,4 @@ Word theo mẫu đọc được đoạn văn, bảng đơn giản, ảnh nhúng 
 - **Bài đã làm** tập hợp các lượt làm của tài khoản trong Luyện tập, Bài học và Contest. Mỗi lượt dẫn về đúng nơi tiếp tục hoặc xem kết quả. Khi đang thi, danh sách chỉ hiện lượt của Contest hiện tại. Điểm chưa công bố và điểm đang chờ chấm được ẩn trong danh sách.
 - **Chấm bài** tập hợp các lượt đã nộp theo quyền quản lý. Giáo viên mở đề nhiều phần bằng màn hình chấm của Contest, còn Quiz cơ bản mở màn hình chấm Quiz. Bộ lọc chờ chấm áp dụng cho cả hai loại.
 
-Migration `0281_quiz_paper` tạo bảng bản nháp, bản phát hành, lượt làm, tài sản và ngân hàng. Migration `0282_quiz_paper_delivery` thêm lần giao gắn phiên bản và hỗ trợ lượt làm không giới hạn giờ. Giao diện dùng `collectstatic`. Cấu hình triển khai cần worker và beat để tự chốt các lượt có hạn đã đóng tab.
+Migration `0281_quiz_paper` tạo bảng bản nháp, bản phát hành, lượt làm, tài sản và ngân hàng. Migration `0282_quiz_paper_delivery` thêm lần giao gắn phiên bản và hỗ trợ lượt làm không giới hạn giờ. Migration `0283_quiz_classification` thêm phân loại và mã chống ghi trùng khi xác nhận cùng một lần nhập Ngân hàng. Giao diện dùng `collectstatic`. Cấu hình triển khai cần worker và beat để tự chốt các lượt có hạn đã đóng tab.

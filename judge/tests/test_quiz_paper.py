@@ -38,12 +38,98 @@ from judge.utils.quiz_paper import (
     questions,
     score,
 )
-from judge.utils.quiz_paper_examples import SAMPLE_KEY, SAMPLE_MD, word_document
+from judge.utils.quiz_paper_examples import (
+    SAMPLE_KEY,
+    SAMPLE_MD,
+    SIMPLE_KEY,
+    SIMPLE_MD,
+    word_document,
+)
 from judge.utils.quiz_paper_import import apply_key, parse_markdown, read_source
 from judge.utils.quiz_paper_sessions import finalize_due_sessions
 
 
 class PaperFormatTest(SimpleTestCase):
+    def test_plain_text_for_other_structured_question_types(self):
+        source = """Câu 1. Hai là số chẵn.
+Loại: Đúng / Sai
+Đáp án: Đúng
+
+Câu 2. Đánh giá bốn mệnh đề.
+Loại: Cụm đúng/sai
+A. Một là số lẻ.
+B. Hai là số lẻ.
+C. Ba là số lẻ.
+D. Bốn là số lẻ.
+Đáp án: a=Đúng, b=Sai, c=Đ, d=S
+
+Câu 3. Ghép từ.
+Loại: Ghép cặp
+A. Một
+B. Hai
+Đích X: One
+Đích Y: Two
+Đáp án: a=x, b=y
+
+Câu 4. Sắp xếp từ nhỏ đến lớn.
+Loại: Sắp xếp
+A. Hai
+B. Một
+Đáp án: B, A
+
+Câu 5. Thủ đô [[1]], loài vật [[2]].
+Loại: Điền khuyết
+Đáp án: Hà Nội / Hanoi ; mèo / cat
+
+Câu 6. Tên thủ đô Việt Nam?
+Loại: Trả lời ngắn
+Đáp án: Hà Nội / Hanoi
+"""
+        paper, count, total = normalize_paper(parse_markdown(source))
+        self.assertEqual((count, total), (6, Decimal("6")))
+        self.assertEqual(
+            [q["key"] for _, _, q in questions(paper)],
+            [
+                ["true"],
+                {"a": True, "b": False, "c": True, "d": False},
+                {"a": "x", "b": "y"},
+                ["b", "a"],
+                [["Hà Nội", "Hanoi"], ["mèo", "cat"]],
+                [["Hà Nội", "Hanoi"]],
+            ],
+        )
+
+    def test_plain_word_and_markdown_with_numbered_key_and_tags(self):
+        source = "\n".join(
+            line for line in SIMPLE_MD.splitlines() if not line.startswith("Đáp án:")
+        )
+        word_text, warnings = read_source(
+            "sample.docx", word_document(source), self.fail
+        )
+        self.assertFalse(warnings)
+        for content in (source, word_text):
+            paper = parse_markdown(content)
+            apply_key(paper, SIMPLE_KEY)
+            normalized, count, total = normalize_paper(paper)
+            self.assertEqual(count, 4)
+            self.assertEqual(total, Decimal("5.00"))
+            items = [q for _, _, q in questions(normalized)]
+            self.assertEqual([q["kind"] for q in items], ["MC", "MA", "NU", "ES"])
+            self.assertEqual(items[1]["key"], ["a", "c"])
+            self.assertEqual(items[0]["topic"], "Phân số")
+            self.assertEqual(items[2]["key"], "0.25")
+
+    def test_plain_group_and_reused_numbers_require_the_part_in_key(self):
+        source = "Phần I. Đọc hiểu\nNgữ liệu: Một đoạn đọc\nCâu 1. Chọn.\nA. Một\nB. Hai\nHết ngữ liệu\nPhần II. Đúng sai\nCâu 1. Một phát biểu\nLoại: Đúng/Sai\nĐáp án: Đúng"
+        paper = parse_markdown(source)
+        with self.assertRaisesRegex(PaperError, "nhiều phần"):
+            apply_key(paper, "1 | A")
+        apply_key(paper, "I/1 | A")
+        normalized, _, _ = normalize_paper(paper)
+        self.assertEqual(
+            normalized["sections"][0]["groups"][0]["prompt"], "Một đoạn đọc"
+        )
+
     def test_word_and_markdown_use_the_same_structure_and_separate_key(self):
         content, warnings = read_source(
             "demo.docx", word_document(SAMPLE_MD), self.fail
@@ -287,6 +373,66 @@ class PaperContestTest(TestCase):
             self.client.post(detail, {"action": "delete"}).status_code, 404
         )
         self.assertTrue(self.author.profile.paper_bank.filter(pk=item.pk).exists())
+
+    def test_question_import_previews_then_saves_only_selected_valid_items(self):
+        url = reverse("paper_bank_import")
+        content = SIMPLE_MD + "\n\nCâu 5. Câu còn thiếu đáp án."
+        result = self.client.post(
+            url,
+            {
+                "markdown": content,
+                "subject": "Toán",
+                "topic": "Số học",
+                "tags": "QA, qa, lớp 6",
+            },
+        )
+        self.assertContains(result, "4 / 5 mục hợp lệ")
+        self.assertContains(result, "Chưa có đáp án")
+        self.assertEqual(self.author.profile.paper_bank.count(), 0)
+        batch = self.client.session["quiz_bank_import_preview"]["id"]
+        body = {"action": "apply", "batch": batch, "selected": ["0", "2", "4"]}
+        self.assertEqual(self.client.post(url, body).status_code, 302)
+        self.assertEqual(self.author.profile.paper_bank.count(), 2)
+        self.assertEqual(self.author.profile.paper_bank.get(kind="MC").topic, "Phân số")
+        self.assertEqual(
+            self.author.profile.paper_bank.get(kind="NU").tags, "QA, lớp 6"
+        )
+        self.assertContains(
+            self.client.get(
+                reverse("question_bank_list"),
+                {"kind": "groups", "subject": "Toán", "search": "lớp 6"},
+            ),
+            "Viết phân số",
+        )
+        self.client.post(url, body)
+        self.assertEqual(self.author.profile.paper_bank.count(), 2)
+        self.client.force_login(self.outside)
+        self.assertEqual(self.client.get(url).status_code, 403)
+
+    def test_classified_quiz_is_searchable_without_exposing_drafts(self):
+        url = reverse("paper_library")
+        result = self.client.post(
+            url,
+            {
+                "action": "import",
+                "title": "Demo phân số",
+                "markdown": SIMPLE_MD,
+                "subject": "Toán",
+                "topic": "Số học",
+                "tags": "Lớp 6, lớp 6",
+            },
+        )
+        self.assertEqual(result.status_code, 302)
+        draft = Quiz.objects.get(title="Demo phân số")
+        self.assertEqual(draft.tags, "Lớp 6")
+        self.assertFalse(draft.paper_versions.exists())
+        self.assertContains(
+            self.client.get(url, {"subject": "Toán", "q": "Số học"}), draft.title
+        )
+        self.client.force_login(self.outside)
+        self.assertNotContains(
+            self.client.get(url, {"subject": "Toán", "q": "Số học"}), draft.title
+        )
 
     def test_full_attempt_keeps_order_and_reports_scores_and_only_one_attempt(self):
         session = self.start()

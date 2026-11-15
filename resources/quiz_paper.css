@@ -26,6 +26,21 @@ body:has(#paper-take) #contest-info { display:none !important; }
 .paper-page .paper-form { display:grid; gap:.8rem; align-items:start; }
 .paper-page .paper-form > button,.paper-page .paper-form > .paper-button { justify-self:start; }
 .paper-page .paper-inline { display:flex; align-items:center; gap:.5rem; flex-wrap:wrap; min-width:0; }
+.paper-import-guide { padding:.65rem; background:var(--paper-surface); border:1px solid var(--paper-line); border-radius:8px; }
+.paper-import-guide details { margin-top:.65rem; }
+.paper-import-guide p { margin:.5rem 0; }
+.paper-import-guide pre { white-space:pre-wrap; padding:.65rem; background:var(--paper-card); border:1px solid var(--paper-line); border-radius:6px; }
+.paper-tag-list { display:flex; flex-wrap:wrap; gap:.3rem; margin-top:.35rem; }
+.paper-tag-list > span { color:var(--paper-muted); background:var(--paper-surface); border:1px solid var(--paper-line); border-radius:6px; padding:.18rem .4rem; font-size:.83rem; }
+.paper-import-review article { border-top:1px solid var(--paper-line); padding:.8rem 0; }
+.paper-import-review details { margin-top:.5rem; }
+.paper-import-review .paper-import-invalid { color:var(--paper-danger); }
+.paper-choice-editor { display:grid; gap:.55rem; min-width:0; margin:0; padding:.65rem; border:1px solid var(--paper-line); border-radius:8px; }
+.paper-choice-editor legend { padding:0 .3rem; font-weight:650; }
+.paper-choice-editor > button { justify-self:start; }
+.paper-choice-row { display:flex; flex-wrap:wrap; gap:.45rem .7rem; align-items:end; }
+.paper-choice-row > label:first-child { flex:1 1 12rem; }
+.paper-choice-row .paper-check { min-height:38px; }
 .paper-page .paper-form-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr)); gap:.75rem; }
 .paper-page label { display:grid; gap:.35rem; min-width:0; font-weight:600; }
 .paper-page .paper-check { display:inline-flex; gap:.4rem; align-items:center; font-size:.91rem; }

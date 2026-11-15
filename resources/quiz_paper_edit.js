@@ -16,6 +16,8 @@
     const openGroups = new Set();
     const bankOrigins = new WeakMap();
     const questionForms = new WeakMap();
+    let choiceGroup = 0;
+    let groupToSave;
     let issues = [];
 
     function element(tag, label, cls) {
@@ -38,6 +40,7 @@
         if (settings.rows) field.rows = settings.rows;
         if (settings.type) field.type = settings.type;
         if (settings.placeholder) field.placeholder = settings.placeholder;
+        if (settings.maxLength) field.maxLength = settings.maxLength;
         if (settings.type === 'checkbox') {
             field.checked = Boolean(value);
             wrapper.prepend(field);
@@ -78,11 +81,14 @@
 
     function questionIssue(q) {
         if (!String(q.body || '').trim()) return 'chưa có nội dung';
-        if (q.kind !== 'ES' && (q.key === undefined || q.key === null || q.key === '')) return 'chưa có đáp án';
+        if (q.kind !== 'ES' && (q.key == null || q.key === '' ||
+            (Array.isArray(q.key) && (!q.key.length || q.key.some(k => Array.isArray(k) && !k.length))))) return 'chưa đủ đáp án';
         if (['MC', 'MA', 'TG', 'MT', 'OR'].includes(q.kind) &&
             ((q.options || []).length < (q.kind === 'TG' ? 4 : 2) || q.options.some(o => !o.id || !o.text.trim()))) {
             return 'chưa đủ phương án hoặc mệnh đề';
         }
+        if (['MT', 'TG'].includes(q.kind) && q.options.some(o => !Object.hasOwn(q.key, o.id))) return 'chưa chọn đáp án cho mọi mục';
+        if (q.kind === 'OR' && q.key.length !== q.options.length) return 'chưa chốt thứ tự đúng';
         return null;
     }
 
@@ -116,7 +122,12 @@
 
     function newQuestion(section, kind = 'MC') {
         const index = section.groups.flatMap(g => g.questions);
-        return {id: nextId(index, 'q'), kind: kind, points: '1', body: '', key: undefined, options: []};
+        return {id: nextId(index, 'q'), kind: kind, points: '1', body: '', key: undefined, options: initialOptions(kind)};
+    }
+
+    function initialOptions(kind) {
+        const ids = kind === 'TG' ? ['a', 'b', 'c', 'd'] : ['MC', 'MA'].includes(kind) ? ['a', 'b'] : [];
+        return ids.map(id => ({id, text: ''}));
     }
 
     function newGroup(section, withQuestion) {
@@ -131,12 +142,13 @@
         render();
     }
 
-    function orderActions(items, item, label) {
+    function orderActions(items, item, label, update = null) {
         const controls = element('div', null, 'paper-inline paper-item-actions');
         for (const [caption, dir] of [['Lên', -1], ['Xuống', 1]]) {
             const index = items.indexOf(item);
             const btn = action(caption, () => {
                 items.splice(index + dir, 0, items.splice(index, 1)[0]);
+                if (update) update();
                 renderAgain();
             }, 'paper-quiet');
             btn.setAttribute('aria-label', caption + ' · ' + label);
@@ -177,22 +189,8 @@
     }
 
     const hints = {
-        MC: 'Ví dụ B', MA: 'Ví dụ A, C', TF: 'true = Đúng, false = Sai',
-        TG: 'Ví dụ a=Đ, b=S, c=Đ, d=S', SA: 'Các cách viết cách nhau bởi dấu / có khoảng trắng',
-        FB: 'Dùng [[1]], [[2]] trong đề. Đáp án: cat / cats ; dog',
-        NU: 'Ví dụ -0,5', MT: 'Ví dụ a=x, b=y', OR: 'Ví dụ b, a, c',
+        SA: 'Ví dụ Hà Nội / Hanoi', NU: 'Ví dụ -0,5',
     };
-
-    function setOptions(q, field, raw) {
-        q[field] = raw.split('\n').filter(line => line.trim()).map(line => {
-            const sep = line.indexOf('|');
-            return sep < 0 ? {id: '', text: line} : {id: line.slice(0, sep).trim(), text: line.slice(sep + 1).trim().replace(/\u2424/g, '\n')};
-        });
-    }
-
-    function optionsText(arr) {
-        return (arr || []).map(v => v.id + ' | ' + v.text.replace(/\n/g, '\u2424')).join('\n');
-    }
 
     function mediaInput(label, object, key, rows) {
         const wrapper = element('div', null, 'paper-form');
@@ -221,6 +219,113 @@
         return wrapper;
     }
 
+    function answerSelect(label, value, choices, onChange) {
+        const wrapper = element('label', label);
+        const field = element('select');
+        field.setAttribute('aria-label', label);
+        for (const [id, caption] of [['', 'Chọn…'], ...choices]) {
+            const option = element('option', caption);
+            option.value = id;
+            field.append(option);
+        }
+        field.value = value ?? '';
+        field.addEventListener('change', () => { onChange(field.value); mark(); });
+        wrapper.append(field);
+        return wrapper;
+    }
+
+    function editOptions(q, field) {
+        const target = field === 'targets';
+        const entries = q[field] ||= [];
+        const holder = element('fieldset', null, 'paper-choice-editor');
+        const sorted = q.kind === 'OR' && Array.isArray(q.key) && q.key.length === entries.length &&
+            new Set(q.key).size === entries.length && q.key.every(id => entries.some(opt => opt.id === id));
+        if (sorted) entries.sort((left, right) => q.key.indexOf(left.id) - q.key.indexOf(right.id));
+        const choiceName = 'paper-answer-' + ++choiceGroup;
+        const storeOrder = () => { q.key = entries.map(opt => opt.id); };
+        holder.append(element('legend', target ? 'Mục ghép bên phải' : q.kind === 'OR' ? 'Thứ tự đúng từ trên xuống' : q.kind === 'TG' ? 'Các mệnh đề' : q.kind === 'MT' ? 'Mục ghép bên trái' : 'Các phương án'));
+        entries.forEach((item, index) => {
+            const label = String.fromCharCode(65 + index);
+            const row = element('div', null, 'paper-choice-row');
+            row.append(input((target ? 'Đích ' : 'Mục ') + label, item.text,
+                value => { item.text = value; }, {rows: 2, maxLength: 4000}));
+            if (!target && ['MC', 'MA'].includes(q.kind)) {
+                const choose = element('label', 'Đáp án', 'paper-check');
+                const box = element('input');
+                box.type = q.kind === 'MC' ? 'radio' : 'checkbox';
+                box.name = choiceName;
+                box.checked = Array.isArray(q.key) && q.key.includes(item.id);
+                box.setAttribute('aria-label', 'Đáp án ' + label);
+                box.addEventListener('change', () => {
+                    const keys = new Set(Array.isArray(q.key) ? q.key : []);
+                    if (q.kind === 'MC') q.key = [item.id];
+                    else { if (box.checked) keys.add(item.id); else keys.delete(item.id); q.key = [...keys]; }
+                    mark();
+                });
+                choose.prepend(box);
+                row.append(choose);
+            }
+            if (!target && q.kind === 'TG') {
+                row.append(answerSelect('Đáp án ' + label, q.key?.[item.id]?.toString(), [['true', 'Đúng'], ['false', 'Sai']], value => {
+                    q.key ||= {};
+                    if (value) q.key[item.id] = value === 'true'; else delete q.key[item.id];
+                }));
+            }
+            if (!target && q.kind === 'MT') {
+                row.append(answerSelect('Ghép với', q.key?.[item.id], (q.targets || []).map((opt, i) => [opt.id, 'Đích ' + String.fromCharCode(65 + i)]), value => {
+                    q.key ||= {};
+                    if (value) q.key[item.id] = value; else delete q.key[item.id];
+                }));
+            }
+            if (q.kind === 'OR') row.append(orderActions(entries, item, label, storeOrder));
+            row.append(action('Xóa ' + label, () => {
+                entries.splice(index, 1);
+                if (Array.isArray(q.key)) q.key = q.key.filter(id => id !== item.id);
+                else if (q.key && target) q.key = Object.fromEntries(Object.entries(q.key).filter(([, id]) => id !== item.id));
+                else if (q.key && typeof q.key === 'object') delete q.key[item.id];
+                renderAgain();
+            }, 'paper-quiet paper-danger'));
+            holder.append(row);
+        });
+        if (entries.length < (q.kind === 'TG' ? 4 : 24)) holder.append(action(target ? 'Thêm mục ghép' : 'Thêm lựa chọn', () => {
+            entries.push({id: nextId(entries, 'o'), text: ''});
+            renderAgain();
+        }));
+        if (q.kind === 'OR' && entries.length && !sorted) holder.append(action('Dùng thứ tự này làm đáp án', () => {
+            storeOrder();
+            renderAgain();
+        }));
+        return holder;
+    }
+
+    function editBlanks(q, body) {
+        const holder = element('fieldset', null, 'paper-choice-editor');
+        holder.append(element('legend', 'Đáp án theo từng ô trống'));
+        const ids = [...(q.body || '').matchAll(/\[\[([0-9]{1,2})\]\]/g)].map(match => Number(match[1]));
+        const count = Math.min(20, Math.max(1, q.key?.length || 0, ...ids));
+        for (let i = 0; i < count; i++) {
+            holder.append(input('Ô ' + (i + 1), q.key?.[i]?.join(' / '), value => {
+                q.key ||= [];
+                for (let j = q.key.length; j < count; j++) q.key.push([]);
+                q.key[i] = value.split(/\s+\/\s+/).map(v => v.trim()).filter(Boolean);
+            }, {placeholder:'Cách viết tương đương, ví dụ Hà Nội / Hanoi'}));
+        }
+        if (count < 20 || !ids.length) holder.append(action('Chèn ô vào nội dung', () => {
+            const field = body.querySelector('textarea');
+            const existing = [...field.value.matchAll(/\[\[([0-9]{1,2})\]\]/g)].map(match => Number(match[1]));
+            const id = Math.max(0, ...existing) + 1;
+            if (id > 20) return;
+            field.setRangeText('[[' + id + ']]', field.selectionStart, field.selectionEnd, 'end');
+            q.body = field.value;
+            if (q.key || id > 1) {
+                q.key ||= [];
+                while (q.key.length < id) q.key.push([]);
+            }
+            renderAgain();
+        }));
+        return holder;
+    }
+
     function questionFields(group, q) {
         const card = element('article', null, 'paper-question paper-form');
         card.tabIndex = -1;
@@ -230,6 +335,7 @@
         const grid = element('div', null, 'paper-form-grid');
         const kind = element('label', 'Dạng câu');
         const select = element('select');
+        select.setAttribute('aria-label', 'Dạng câu');
         for (const [id, label] of Object.entries(types)) {
             const option = element('option', label);
             option.value = id;
@@ -239,19 +345,19 @@
         select.addEventListener('change', () => {
             q.kind = select.value;
             q.key = undefined;
-            q.options = q.kind === 'TG' ? ['a', 'b', 'c', 'd'].map(id => ({id, text: ''})) : [];
+            q.options = initialOptions(q.kind);
             q.targets = [];
             renderAgain();
         });
         kind.append(select);
         grid.append(input('Mã câu', q.id, v => { q.id = v.trim(); }), kind, input('Điểm', q.points, v => { q.points = v; }));
-        card.append(heading, grid, mediaInput('Nội dung câu hỏi (Markdown)', q, 'body', 3));
-        if (['MC', 'MA', 'TG', 'MT', 'OR'].includes(q.kind)) {
-            const label = q.kind === 'TG' ? 'Các ý, mỗi dòng mã | mệnh đề' : 'Các lựa chọn, mỗi dòng mã | nội dung';
-            card.append(input(label, optionsText(q.options), v => setOptions(q, 'options', v), {rows: 4, placeholder: 'A | Nội dung phương án'}));
-        }
-        if (q.kind === 'MT') card.append(input('Các mục ghép, mỗi dòng mã | nội dung', optionsText(q.targets), v => setOptions(q, 'targets', v), {rows: 3}));
-        if (q.kind !== 'ES') card.append(input('Đáp án', keyText(q), v => { q.key = parseKey(q, v); }, {placeholder: hints[q.kind]}));
+        const body = mediaInput('Nội dung câu hỏi', q, 'body', 3);
+        card.append(heading, grid, body);
+        if (q.kind === 'MT') card.append(editOptions(q, 'targets'));
+        if (['MC', 'MA', 'TG', 'MT', 'OR'].includes(q.kind)) card.append(editOptions(q, 'options'));
+        if (q.kind === 'TF') card.append(answerSelect('Đáp án', q.key?.[0], [['true', 'Đúng'], ['false', 'Sai']], v => { q.key = v ? [v] : []; }));
+        if (['SA', 'NU'].includes(q.kind)) card.append(input(q.kind === 'NU' ? 'Đáp số' : 'Đáp án chấp nhận', keyText(q), v => { q.key = parseKey(q, v); }, {placeholder: hints[q.kind]}));
+        if (q.kind === 'FB') card.append(editBlanks(q, body));
         if (q.kind === 'NU') {
             const policy = element('div', null, 'paper-form-grid');
             policy.append(input('Sai số tuyệt đối', q.tolerance || '0', v => { q.tolerance = v; }),
@@ -263,24 +369,47 @@
         if (q.kind === 'FB' || q.kind === 'SA') card.append(input('Phân biệt chữ hoa và chữ thường', q.case_sensitive, v => { q.case_sensitive = v; }, {type: 'checkbox'}));
         if (['MC', 'MA', 'MT'].includes(q.kind)) card.append(input('Giữ thứ tự phương án', q.fixed, v => { q.fixed = v; }, {type: 'checkbox'}));
         card.append(input('Lời giải sau công bố', q.explanation, v => { q.explanation = v; }, {rows: 2}));
+        const labels = element('details');
+        labels.append(element('summary', 'Phân loại câu hỏi'));
+        const metadata = element('div', null, 'paper-form-grid paper-expand');
+        for (const [key, label, max] of [['subject', 'Lĩnh vực', 100], ['topic', 'Kiến thức', 100], ['tags', 'Thẻ, cách nhau bằng dấu phẩy', 255]]) {
+            metadata.append(input(label, q[key], v => { q[key] = v; }, {maxLength: max}));
+        }
+        labels.append(metadata);
+        card.append(labels);
         return card;
     }
 
-    async function storeGroup(group) {
+    function storeGroup(group) {
+        groupToSave = group;
         const current = bankOrigins.get(group);
-        const title = window.prompt('Tên để tìm trong ngân hàng', group.title || group.questions[0]?.id || '');
-        if (!title) return;
-        const subject = window.prompt('Môn học (có thể để trống)', current?.subject || '');
-        if (subject === null) return;
-        const topic = window.prompt('Chủ đề (có thể để trống)', current?.topic || '');
-        if (topic === null) return;
+        const form = byId('paper-bank-save-form');
+        const first = group.questions[0] || {};
+        form.elements.title.value = current?.title || group.title || first.body?.split('\n')[0].slice(0, 120) || first.id || '';
+        for (const field of ['subject', 'topic', 'tags']) form.elements[field].value = current?.[field] ?? (first[field] || '');
+        byId('paper-bank-save-update').hidden = !current;
+        byId('paper-bank-save-status').textContent = '';
+        byId('paper-bank-save-dialog').showModal();
+    }
+
+    async function saveBankItem(event) {
+        event.preventDefault();
+        const group = groupToSave;
+        const form = event.currentTarget;
+        const current = bankOrigins.get(group);
+        const fields = Object.fromEntries(new FormData(form));
+        const update = current && event.submitter?.id === 'paper-bank-save-update';
+        const button = event.submitter || form.querySelector('[type=submit]');
+        button.disabled = true;
         try {
-            const update = current && window.confirm('Cập nhật mục đã có trong ngân hàng? Bấm Hủy để lưu thành mục mới.');
-            const result = await api(root.dataset.bank, {action: update ? 'update' : 'store', id: current?.id, title, subject, topic, group});
-            bankOrigins.set(group, {id: result.id, subject, topic});
+            const result = await api(root.dataset.bank, {...fields, action: update ? 'update' : 'store', id: current?.id, group});
+            bankOrigins.set(group, {...fields, id: result.id});
+            byId('paper-bank-save-dialog').close();
             message('Đã lưu vào ngân hàng câu hỏi.');
         } catch (err) {
-            message(err.message, true);
+            byId('paper-bank-save-status').textContent = err.message;
+        } finally {
+            button.disabled = false;
         }
     }
 
@@ -310,10 +439,14 @@
                 detail.addEventListener('toggle', () => { if (detail.open && detail.children.length === 1) buildGroup(); });
                 function buildGroup() {
                     const content = element('div', null, 'paper-form paper-expand');
-                    content.append(input('Tên ngữ liệu hoặc cụm', g.title, v => { g.title = v; }),
+                    const contextFields = element('div', null, 'paper-form paper-expand');
+                    contextFields.append(input('Tên ngữ liệu hoặc cụm', g.title, v => { g.title = v; }),
                         mediaInput('Ngữ liệu dùng chung', g, 'prompt', 3),
-                        input('Giữ vị trí cụm khi tráo câu', g.fixed, v => { g.fixed = v; }, {type: 'checkbox'}),
-                        orderActions(s.groups, g, 'cụm ' + g.id));
+                        input('Giữ vị trí cụm khi tráo câu', g.fixed, v => { g.fixed = v; }, {type: 'checkbox'}));
+                    const passageSettings = element('details');
+                    passageSettings.open = Boolean(g.title || g.prompt || !g.questions.length);
+                    passageSettings.append(element('summary', 'Ngữ liệu và tùy chọn của cụm'), contextFields);
+                    content.append(passageSettings, orderActions(s.groups, g, 'cụm ' + g.id));
                     for (const q of g.questions) content.append(questionFields(g, q));
                     const row = element('div', null, 'paper-inline');
                     row.append(action('Thêm câu vào cụm', () => { g.questions.push(newQuestion(s)); renderAgain(); }),
@@ -371,6 +504,7 @@
             const response = await api(root.dataset.save, {
                 action: mode, revision: revision, title: byId('paper-title').value,
                 description: byId('paper-description').value,
+                labels: Object.fromEntries(['subject', 'topic', 'tags'].map(name => [name, byId('paper-label-' + name).value])),
                 settings: {answers: byId('paper-answers').checked, correctness: byId('paper-correctness').checked},
                 paper: data,
             }, mode === 'preview');
@@ -437,7 +571,7 @@
             for (const item of response.items) {
                 const row = element('li');
                 const left = element('div');
-                left.append(element('strong', item.title), element('small', [item.subject, item.topic].filter(Boolean).join(' · ')));
+                left.append(element('strong', item.title), element('small', [item.subject, item.topic, item.tags].filter(Boolean).join(' · ')));
                 const right = element('div', null, 'paper-inline');
                 right.append(action('Thêm', async () => {
                     const section = data.sections[Number(byId('paper-bank-section').value)];
@@ -478,7 +612,8 @@
     });
     byId('paper-scale').checked = data.scale10 === true;
     byId('paper-scale').addEventListener('change', () => { data.scale10 = byId('paper-scale').checked; mark(); });
-    for (const id of ['paper-title', 'paper-description', 'paper-answers', 'paper-correctness']) byId(id).addEventListener('input', mark);
+    for (const id of ['paper-title', 'paper-description', 'paper-answers', 'paper-correctness', 'paper-label-subject', 'paper-label-topic', 'paper-label-tags']) byId(id).addEventListener('input', mark);
+    byId('paper-bank-save-form').addEventListener('submit', saveBankItem);
     for (const [id, mode] of [['paper-save-draft', 'save'], ['paper-preview', 'preview'], ['paper-publish', 'publish']]) byId(id).addEventListener('click', () => save(mode));
     for (const btn of root.querySelectorAll('[data-close]')) btn.addEventListener('click', () => btn.closest('dialog').close());
     byId('paper-open-import').addEventListener('click', () => byId('paper-import-dialog').showModal());

@@ -58,3 +58,40 @@ def word_document(source):
 <w:body>""" + paragraphs + "</w:body></w:document>",
         )
     return result.getvalue()
+
+
+SIMPLE_MD = """Phần I. Trắc nghiệm
+
+Câu 1. Số nào bằng một nửa?
+A. 0,25
+B. 0,5
+C. 2
+Đáp án: B
+Điểm: 1
+Kiến thức: Phân số
+Thẻ: phân số, số thập phân
+
+Câu 2. Chọn các số chẵn.
+A. 2
+B. 3
+C. 4
+Đáp án: A, C
+
+Phần II. Trả lời
+
+Câu 3. Viết phân số một phần tư dưới dạng số thập phân.
+Loại: Đáp số
+Đáp án: 0,25
+Điểm: 1
+
+Câu 4. Giải thích cách đổi phân số thành số thập phân.
+Loại: Tự luận
+Điểm: 2
+"""
+
+SIMPLE_KEY = """Câu | Đáp án
+--- | ---
+1 | B
+2 | A, C
+3 | 0,25
+"""
