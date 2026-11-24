@@ -8,6 +8,11 @@
     const types = JSON.parse(byId('paper-kinds').textContent);
     const csrf = byId('paper-csrf').querySelector('[name=csrfmiddlewaretoken]').value;
     const status = byId('paper-status');
+    const contentMenu = root.querySelector('.paper-actions-menu');
+    const compactScreen = window.matchMedia('(max-width: 640px)');
+    const fitContentMenu = () => { contentMenu.open = !compactScreen.matches; };
+    fitContentMenu();
+    compactScreen.addEventListener('change', fitContentMenu);
     let revision = Number(root.dataset.revision);
     let dirty = false;
     let generation = 0;

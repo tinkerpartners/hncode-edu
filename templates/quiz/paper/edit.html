@@ -1,6 +1,6 @@
 {% extends "quiz/paper/base.html" %}
 {% from "quiz/paper/import-guide.html" import import_guide, label_fields with context %}
-{% block js_media %}<script defer src="{{ static('quiz_paper_edit.js') }}?v=20261124q2"></script>{% endblock %}
+{% block js_media %}<script defer src="{{ static('quiz_paper_edit.js') }}?v=20261124q3"></script>{% endblock %}
 {% block paper_content %}
   <header class="paper-heading"><div><a class="paper-back" href="{{ url('paper_library') }}">← Kho đề</a><h1>{{ quiz.title }}</h1></div><div class="paper-inline"><span id="paper-version" class="paper-chip">{% if version %}Đã phát hành v{{ version.number }}{% else %}Bản nháp{% endif %}</span></div></header>
   <div id="paper-builder" data-save="{{ url('paper_save', quiz.code) }}" data-import="{{ url('paper_import', quiz.code) }}" data-bank="{{ url('paper_bank', quiz.code) }}" data-revision="{{ draft.revision }}">
@@ -20,12 +20,15 @@
       <details><summary>Phân loại đề</summary><div class="paper-expand">{{ label_fields({'subject': quiz.subject, 'topic': quiz.topic, 'tags': quiz.tags}, 'paper-label-') }}</div></details>
     </section>
     <div class="paper-actions">
-      <div class="paper-inline">
-        <button type="button" id="paper-add-section"><i class="fa fa-plus" aria-hidden="true"></i> Thêm phần</button>
-        <button type="button" id="paper-open-import"><i class="fa fa-upload" aria-hidden="true"></i> Nhập thêm</button>
-        <a class="paper-button" href="{{ url('paper_import_review', quiz.code) }}">Bảng câu hỏi</a><button type="button" id="paper-open-source" hidden>Xem nguồn LaTeX</button>
-        <button type="button" id="paper-open-bank"><i class="fa fa-database" aria-hidden="true"></i> Ngân hàng</button>
-      </div>
+      <details class="paper-actions-menu" open>
+        <summary>Thêm và quản lý nội dung</summary>
+        <div class="paper-inline">
+          <button type="button" id="paper-add-section"><i class="fa fa-plus" aria-hidden="true"></i> Thêm phần</button>
+          <button type="button" id="paper-open-import"><i class="fa fa-upload" aria-hidden="true"></i> Nhập thêm</button>
+          <a class="paper-button" href="{{ url('paper_import_review', quiz.code) }}">Bảng câu hỏi</a><button type="button" id="paper-open-source" hidden>Xem nguồn LaTeX</button>
+          <button type="button" id="paper-open-bank"><i class="fa fa-database" aria-hidden="true"></i> Ngân hàng</button>
+        </div>
+      </details>
       <div class="paper-inline">
         <button type="button" id="paper-save-draft">Lưu</button>
         <button type="button" id="paper-preview">Xem trước</button>

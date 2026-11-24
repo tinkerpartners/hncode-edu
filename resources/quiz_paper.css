@@ -173,3 +173,11 @@ html[data-appearance="pink"] .paper-page { --paper-card:#fff8fc; --paper-surface
 .paper-page #paper-source-text { font-family:Consolas,monospace; font-size:1rem; tab-size:2; line-height:1.5; white-space:pre; min-height:250px; }
 .paper-page .paper-source-note { color:var(--paper-muted); font-size:.95rem; }
 .paper-page .paper-source-notice { padding:.65rem; background:var(--paper-surface); border:1px solid var(--paper-line); border-radius:7px; }
+.paper-page .paper-actions-menu > summary { display:none; }
+.paper-page #paper-assignments { scroll-margin-top:110px; }
+@media (max-width:640px) {
+    .paper-page .paper-actions { position:static; }
+    .paper-page .paper-actions-menu { width:100%; }
+    .paper-page .paper-actions-menu > summary { display:list-item; padding:.6rem; background:var(--paper-surface); border:1px solid var(--paper-line); border-radius:7px; cursor:pointer; }
+    .paper-page .paper-actions-menu > .paper-inline { padding-top:.6rem; }
+}
