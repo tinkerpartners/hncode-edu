@@ -389,7 +389,8 @@ class LatexProject:
                 answer = re.search(r"\\(?:shortans|answer)(?:\[[^\]]*\])?\s*", body)
                 if answer:
                     value, end = group_at(body, answer.end())
-                    q.update(kind="SA", key=[[value.strip()]])
+                    plain = value.strip().strip("$").strip().replace("{,}", ",")
+                    q.update(kind="SA", key=[[plain or value.strip()]])
                     body = body[: answer.start()] + body[end:]
                 else:
                     q.update(kind="ES", key=None)

@@ -10,24 +10,24 @@
 {% block workspace_content %}
   {% if show_upload or staged %}
     <details class="paper-card quiz-import-source"{% if show_upload %} open{% endif %}>
-      <summary>{{ 'Nhập Word, Markdown hoặc LaTeX' if show_upload else 'Đọc tệp khác' }}</summary>
-      <div class="quiz-import-source-grid paper-expand">
-        <form method="post" enctype="multipart/form-data" class="paper-form">
-          {% csrf_token %}
-          <label>Tệp nội dung (.docx, .md, .tex, ZIP)<input type="file" name="source" accept=".docx,.md,.txt,.tex,.zip" data-project-manifest="{{ url('paper_project_manifest') }}"></label>
-          <label class="quiz-project-main" hidden>File chính LaTeX<select name="main_file"></select></label>
-          <p class="quiz-project-status" role="status"></p>
-          <details{% if request.POST.get('markdown') %} open{% endif %}>
-            <summary>Dán nội dung thay cho tệp</summary>
-            <label class="paper-expand">Nội dung<textarea name="markdown" rows="7" placeholder="Câu 1. Nội dung câu hỏi">{{ request.POST.get('markdown', '') }}</textarea></label>
-          </details>
-          <label>Tệp đáp án rời (tùy chọn)<input type="file" name="key" accept=".docx,.md,.txt"></label>
+      <summary{% if show_upload %} class="paper-sr"{% endif %}>{{ 'Chọn tệp' if show_upload else 'Đọc tệp khác' }}</summary>
+      <form method="post" enctype="multipart/form-data" class="paper-form paper-expand{{ ' pe-narrow' if show_upload }}">
+        {% csrf_token %}
+        <label class="pe-drop"><strong>Chọn hoặc kéo tệp đề vào đây</strong><span>Word (.docx), Markdown, LaTeX hoặc ZIP Overleaf, tối đa 10 MB</span><input type="file" name="source" accept=".docx,.md,.txt,.tex,.zip" data-project-manifest="{{ url('paper_project_manifest') }}"></label>
+        <label class="quiz-project-main" hidden>File chính LaTeX<select name="main_file"></select></label>
+        <p class="quiz-project-status" role="status"></p>
+        <details{% if request.POST.get('markdown') %} open{% endif %}>
+          <summary>Dán nội dung thay cho tệp</summary>
+          <label class="paper-expand">Nội dung<textarea name="markdown" rows="7" placeholder="Câu 1. Nội dung câu hỏi">{{ request.POST.get('markdown', '') }}</textarea></label>
+        </details>
+        <details><summary>Tên đề, đáp án rời và phân loại</summary><div class="paper-form paper-expand">
           {% if mode == 'paper' %}<label>Tên đề<input name="title" maxlength="255" value="{{ request.POST.get('title', '') }}" placeholder="Lấy từ tên tệp nếu để trống"></label>{% endif %}
-          <details><summary>{{ 'Phân loại đề' if mode == 'paper' else 'Phân loại mặc định' }}</summary><div class="paper-expand">{{ label_fields(request.POST) }}</div></details>
-          <button class="paper-primary" type="submit">Đọc và rà danh sách</button>
-        </form>
-        <aside><h2>Mẫu nhập</h2>{{ import_guide() }}</aside>
-      </div>
+          <label>Tệp đáp án rời<input type="file" name="key" accept=".docx,.md,.txt"></label>
+          {{ label_fields(request.POST) }}
+        </div></details>
+        <details><summary>Cách viết và tệp mẫu</summary><div class="paper-expand">{{ import_guide() }}</div></details>
+        <button class="paper-primary" type="submit">Đọc đề</button>
+      </form>
     </details>
   {% endif %}
   {% if rows or quiz %}

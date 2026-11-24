@@ -156,7 +156,8 @@ Loại: Trả lời ngắn
             apply_key(draft, SAMPLE_KEY + "A/A01 | b\n")
 
     def test_all_scoring_types_and_unanswered_false(self):
-        data = parse_markdown("""@section I | Phần I
+        data = parse_markdown(
+            """@section I | Phần I
 @question tg | TG | 1
 Mệnh đề đúng/sai
 @option a | Mệnh đề a
@@ -194,7 +195,8 @@ Ghép cặp
 @answer a=x,b=y
 @question es | ES | 1
 Nêu lý do.
-""")
+"""
+        )
         paper = normalize_paper(data)[0]
         items = {qid.split("/")[1]: q for qid, _, q in questions(paper)}
         tg = items["tg"]
@@ -294,7 +296,7 @@ class PaperContestTest(TestCase):
         return QuizPaperSession.objects.get()
 
     def test_teacher_editor_upload_and_bank_permissions(self):
-        self.assertContains(self.client.get(self.route("edit")), "Nhập đề")
+        self.assertContains(self.client.get(self.route("edit")), "Nhập tệp")
         response = self.client.post(
             self.route("import"),
             {
@@ -324,6 +326,26 @@ class PaperContestTest(TestCase):
         self.assertEqual(self.client.get(self.route("edit")).status_code, 403)
         self.assertEqual(self.client.get(self.route("bank")).status_code, 403)
         self.assertEqual(self.client.post(self.route("begin")).status_code, 404)
+
+    def test_editor_render_is_sanitized_and_limited_to_editors(self):
+        body = {
+            "action": "render",
+            "texts": ["**Đậm** $x^2$ <script>alert(1)</script>"],
+        }
+        revision = self.quiz.paper_draft.revision
+        response = self.post_json("save", body)
+        self.assertEqual(response.status_code, 200)
+        (html,) = response.json()["html"]
+        self.assertIn("<strong>Đậm</strong>", html)
+        self.assertIn("arithmatex", html)
+        self.assertNotIn("<script>", html)
+        self.assertEqual(
+            self.post_json("save", {"action": "render", "texts": "x"}).status_code, 400
+        )
+        self.quiz.paper_draft.refresh_from_db()
+        self.assertEqual(self.quiz.paper_draft.revision, revision)
+        self.client.force_login(self.outside)
+        self.assertEqual(self.post_json("save", body).status_code, 403)
 
     def test_library_import_creates_an_unpublished_draft_and_generates_a_code(self):
         source = "\n".join(
@@ -438,14 +460,14 @@ class PaperContestTest(TestCase):
 
     def test_dedicated_upload_table_fixes_question_and_protects_draft_revision(self):
         url = reverse("paper_upload")
-        self.assertContains(self.client.get(url), "Đọc và rà danh sách")
+        self.assertContains(self.client.get(url), "Đọc đề")
         source = (
             "Câu 1. Một nửa?\nA. 0,5\nB. 2\nCâu 2. Giải thích.\nLoại: Tự luận\nĐiểm: 0"
         )
         response = self.client.post(url, {"title": "Bảng rà QA", "markdown": source})
         quiz = Quiz.objects.get(title="Bảng rà QA")
         review = reverse("paper_import_review", args=[quiz.code])
-        self.assertRedirects(response, review)
+        self.assertRedirects(response, reverse("paper_edit", args=[quiz.code]))
         response = self.client.get(review)
         self.assertContains(response, 'class="quiz-import-table"')
         self.assertContains(response, "1 / 2 mục hợp lệ")
@@ -699,7 +721,7 @@ class PaperContestTest(TestCase):
         lesson_delivery = QuizPaperDelivery.objects.get(lesson__lesson=lesson)
         practice_delivery = QuizPaperDelivery.objects.get(practice=self.quiz)
         self.assertEqual(lesson_delivery.version_id, practice_delivery.version_id)
-        self.assertContains(self.client.get(self.route("edit")), "Giao trong bài học")
+        self.assertContains(self.client.get(self.route("edit")), "Giao vào bài học")
         self.client.force_login(self.outside)
         self.assertEqual(
             self.client.get(self.route("delivery", lesson_delivery.pk)).status_code, 404

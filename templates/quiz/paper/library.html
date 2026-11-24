@@ -1,24 +1,36 @@
 {% extends "quiz/workspace.html" %}
 {% from "quiz/paper/import-guide.html" import label_fields with context %}
 {% set workspace_tab = 'papers' %}
-{% block workspace_actions %}{% if can_create %}<a class="paper-button paper-primary" href="{{ url('paper_upload') }}"><i class="fa fa-upload" aria-hidden="true"></i> Nhập đề</a>{% endif %}{% endblock %}
+{% block js_media %}<script>
+  document.addEventListener('DOMContentLoaded', () => {
+    const dialog = document.getElementById('paper-new-dialog');
+    if (!dialog) return;
+    document.getElementById('paper-new-open').addEventListener('click', () => dialog.showModal());
+    dialog.querySelector('[data-close]').addEventListener('click', () => dialog.close());
+    if (dialog.dataset.open) dialog.showModal();
+    document.addEventListener('click', event => {
+      for (const box of document.querySelectorAll('.pe-menu[open]')) if (!box.contains(event.target)) box.open = false;
+    });
+  });
+</script>{% endblock %}
+{% block workspace_actions %}{% if can_create %}<div class="paper-inline"><button type="button" id="paper-new-open">Soạn mới</button><a class="paper-button paper-primary" href="{{ url('paper_upload') }}"><i class="fa fa-upload" aria-hidden="true"></i> Nhập đề từ tệp</a></div>{% endif %}{% endblock %}
 {% block workspace_content %}
   {% if can_create %}
-    <div class="quiz-create-options">
-      <details class="paper-card paper-creation"{% if request.method == 'POST' or copy_from %} open{% endif %}>
-        <summary>Soạn đề hoặc sao chép</summary>
-        <form method="post" class="paper-form">
-          {% csrf_token %}
-          <label>Tên đề<input name="title" maxlength="255" required value="{{ request.POST.get('title', ('Bản sao ' ~ copy_from.title) if copy_from else '') }}"></label>
-          <label>Mã đề (tùy chọn)<input name="code" maxlength="20" pattern="[a-z0-9_]+" value="{{ request.POST.get('code', '') }}" placeholder="Tự tạo nếu để trống"></label>
+    <dialog class="paper-dialog" id="paper-new-dialog" aria-labelledby="paper-new-title"{% if request.method == 'POST' or copy_from %} data-open="1"{% endif %}>
+      <form method="post" class="paper-form">
+        {% csrf_token %}
+        <div class="paper-heading"><h2 id="paper-new-title">{{ 'Sao chép đề' if copy_from else 'Soạn đề mới' }}</h2><button type="button" data-close aria-label="Đóng">×</button></div>
+        <label>Tên đề<input name="title" maxlength="255" required value="{{ request.POST.get('title', ('Bản sao ' ~ copy_from.title) if copy_from else '') }}"></label>
+        <details{% if copy_from %} open{% endif %}><summary>Mã đề, sao chép và phân loại</summary><div class="paper-form paper-expand">
           {% if source_papers %}
             <label>Nội dung ban đầu<select name="source"><option value="">Đề trống</option>{% for q in source_papers %}<option value="{{ q.code }}"{% if request.POST.get('source', copy_from.code if copy_from else '') == q.code %} selected{% endif %}>Sao chép {{ q.title }}</option>{% endfor %}</select></label>
           {% endif %}
-          <details><summary>Phân loại đề</summary><div class="paper-expand">{{ label_fields(request.POST, 'new-') }}</div></details>
-          <button class="paper-primary" type="submit">Tạo đề</button>
-        </form>
-      </details>
-    </div>
+          <label>Mã đề<input name="code" maxlength="20" pattern="[a-z0-9_]+" value="{{ request.POST.get('code', '') }}" placeholder="Tự tạo nếu để trống"></label>
+          {{ label_fields(request.POST, 'new-') }}
+        </div></details>
+        <button class="paper-primary" type="submit">Tạo đề</button>
+      </form>
+    </dialog>
   {% endif %}
   <section class="paper-card quiz-workspace-panel">
     <form class="quiz-workspace-filters" method="get">
@@ -32,24 +44,25 @@
     <div class="quiz-table-wrap" role="region" aria-label="Danh sách đề Quiz" tabindex="0">
       <table class="quiz-management-table">
         <caption class="paper-sr">Danh sách đề. Số câu và điểm theo bản đã chốt.</caption>
-        <thead><tr><th scope="col">STT</th><th scope="col">Đề</th><th scope="col">Phân loại</th><th scope="col" class="quiz-table-number">Câu / Điểm</th><th scope="col">Trạng thái</th><th scope="col">Ngày tạo</th><th scope="col">Thao tác</th></tr></thead>
+        <thead><tr><th scope="col">STT</th><th scope="col">Đề</th><th scope="col" class="quiz-table-number">Câu / Điểm</th><th scope="col">Trạng thái</th><th scope="col">Ngày tạo</th><th scope="col">Thao tác</th></tr></thead>
         <tbody>
           {% for q in papers %}
             <tr>
               <td class="quiz-table-index" data-label="STT">{{ loop.index + page_obj.start_index() - 1 }}</td>
-              <td class="quiz-table-title" data-label="Đề"><a class="quiz-workspace-name" href="{{ url('quiz_edit', q.code) }}">{{ q.title }}</a><small class="quiz-table-meta">{{ q.code }}</small></td>
-              <td data-label="Phân loại">{{ q.subject or '—' }}{% if q.topic %}<small class="quiz-table-meta">{{ q.topic }}</small>{% endif %}{% if q.tags %}<small class="quiz-table-meta">{{ q.tags }}</small>{% endif %}</td>
+              <td class="quiz-table-title" data-label="Đề"><a class="quiz-workspace-name" href="{{ url('quiz_edit', q.code) }}">{{ q.title }}</a>{% if q.subject or q.topic %}<small class="quiz-table-meta">{{ [q.subject, q.topic]|select|join(' · ') }}</small>{% endif %}</td>
               <td class="quiz-table-number" data-label="Câu / Điểm">{% if not q.is_sectioned or q.published_number %}<strong>{{ q.question_count }}</strong> câu<small class="quiz-table-meta">{{ q.max_points }} điểm</small>{% else %}—{% endif %}</td>
               <td data-label="Trạng thái"><span class="paper-chip">{{ ('Đã giao' if q.delivery_count else ('Sẵn sàng' if q.published_number else 'Bản nháp')) if q.is_sectioned else ('Công khai' if q.is_public else 'Riêng tư') }}</span>{% if q.published_number %}<small class="quiz-table-meta">v{{ q.published_number }}{% if q.delivery_count %} · {{ q.delivery_count }} nơi giao{% endif %}</small>{% endif %}</td>
               <td class="quiz-table-date" data-label="Ngày tạo">{{ q.created_at|date('d/m/Y') }}</td>
               <td class="quiz-table-actions" data-label="Thao tác"><div class="quiz-row-actions">
-                <a class="paper-button" href="{{ url('quiz_edit', q.code) }}">Sửa</a>
-                {% if q.is_sectioned %}<a class="paper-button" href="{{ url('quiz_edit', q.code) }}#paper-assignments">Giao bài</a>{% endif %}
-                {% if q.has_attempts %}<a class="paper-button" href="{{ url('grading_dashboard') }}?quiz={{ q.code|urlencode }}">Chấm / Xem bài</a>{% endif %}
-                {% if q.is_sectioned %}<a class="paper-button paper-quiet" href="{{ url('paper_library') }}?copy={{ q.code|urlencode }}">Sao chép</a>{% endif %}
+                {% if q.is_sectioned %}<a class="paper-button" href="{{ url('quiz_edit', q.code) }}#paper-assignments">Giao bài</a>{% else %}<a class="paper-button" href="{{ url('quiz_edit', q.code) }}">Sửa</a>{% endif %}
+                {% if q.is_sectioned or q.has_attempts %}<details class="pe-menu"><summary aria-label="Thao tác khác với {{ q.title }}">⋯</summary><div class="pe-menu-list">
+                  {% if q.is_sectioned %}<a class="paper-button" href="{{ url('quiz_edit', q.code) }}">Sửa</a>{% endif %}
+                  {% if q.has_attempts %}<a class="paper-button" href="{{ url('grading_dashboard') }}?quiz={{ q.code|urlencode }}">Chấm / Xem bài</a>{% endif %}
+                  {% if q.is_sectioned %}<a class="paper-button" href="{{ url('paper_library') }}?copy={{ q.code|urlencode }}">Sao chép</a>{% endif %}
+                </div></details>{% endif %}
               </div></td>
             </tr>
-          {% else %}<tr><td colspan="7" class="quiz-empty">Không có đề phù hợp. Có thể nhập đề hoặc tạo đề mới.</td></tr>{% endfor %}
+          {% else %}<tr><td colspan="6" class="quiz-empty">Không có đề phù hợp. Có thể nhập đề hoặc tạo đề mới.</td></tr>{% endfor %}
         </tbody>
       </table>
     </div>

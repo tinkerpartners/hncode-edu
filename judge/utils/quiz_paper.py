@@ -339,6 +339,10 @@ def as_answer(q, raw):
 
 def norm_text(value, sensitive):
     phrase = " ".join(unicodedata.normalize("NFC", value).split())
+    plain = phrase.replace("−", "-")
+    if NUMBER.fullmatch(plain):
+        # 2,5 and 2.5 are the same number in a short answer.
+        return plain.replace(",", ".")
     return phrase if sensitive else phrase.casefold()
 
 

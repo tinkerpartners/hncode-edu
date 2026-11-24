@@ -84,7 +84,7 @@ Bộ nhập đọc cấu trúc cơ bản của exam và ex_test, các lệnh inp
 
 Với mẫu HNCode, quizpassage mở ngữ liệu chung và quizendpassage kết thúc nhóm. Các câu trong nhóm cùng di chuyển khi tráo. Lệnh chưa chuyển đổi hoặc ảnh còn thiếu được đánh dấu ở câu. Người soạn chỉnh nội dung, kiểm tra và xác nhận trước khi giao.
 
-Từ trình soạn, bấm **Xem nguồn LaTeX**, chọn file, sửa và **Phân tích và xem trước**. Bản phân tích là bản tạm. **Nhận nội dung vào bản nháp** có xác nhận vì thao tác này thay toàn bộ danh sách câu bằng kết quả từ nguồn. Sau đó bấm **Lưu**. Các lượt làm đã cấp tiếp tục dùng phiên bản cũ.
+Từ trình soạn, mở **⋯ → Nguồn LaTeX**, chọn file, sửa và **Phân tích và xem trước**. Bản phân tích là bản tạm. **Nhận nội dung vào bản nháp** có xác nhận vì thao tác này thay toàn bộ danh sách câu bằng kết quả từ nguồn. Bản nháp tự lưu. Các lượt làm đã cấp tiếp tục dùng phiên bản cũ.
 
 Nguồn được giữ trong bản nháp dành cho người có quyền sửa. Phiên bản phát cho học sinh chứa các trường nội dung được chuẩn hóa. Bộ nhập đọc cú pháp trong giới hạn đã hỗ trợ, có giới hạn dung lượng và mức mở rộng file/macro. Mẫu tùy biến cần đối chiếu phần cảnh báo và xem trước.
 
@@ -109,3 +109,11 @@ Migration `0281_quiz_paper` tạo bảng bản nháp, bản phát hành, lượt
 ## Rà soát quản lý và nghiệm thu local
 
 [Rà soát luồng và bảng quản lý Quiz v0.2](QUIZ_KIEM_THU_QUAN_LY_V02.md) mô tả quy tắc cập nhật lần giao, bảo vệ lượt đã làm, nhập/sửa tại bảng, phạm vi quyền và kết quả kiểm thử ngày 24/11/2026.
+
+## Trình soạn một trang
+
+Trang soạn có ba thẻ: **Câu hỏi**, **Thiết lập**, **Giao bài**. Câu hiển thị như học sinh thấy và đánh dấu đáp án; bấm **Sửa** để mở biểu mẫu tại chỗ. Bản nháp tự lưu sau khoảng hai giây; nếu cửa sổ khác đã lưu bản mới hơn, trang dừng tự lưu và yêu cầu tải lại. **Cần rà** chỉ hiện các câu chưa đủ. Xóa câu, cụm hoặc phần có **Hoàn tác**. Nhập đề xong mở thẳng trang này; bảng rà cũ vẫn mở từ **⋯ → Xem dạng bảng**.
+
+Bộ đọc Word/văn bản nhận thêm: điểm ghi sau số câu, phương án chung một dòng, đáp án gạch chân hoặc có dấu `*`/`#`, dòng HẾT và bảng đáp án cuối đề, khối Lời giải, cụm a) b) c) d) đúng/sai, ngữ liệu không ghi nhãn, đánh số tự động và chỉ số trên/dưới của Word. Dòng không xếp được vào câu nào được liệt kê trong thông báo sau khi nhập.
+
+Trả lời ngắn coi `2,5` và `2.5` là cùng một số.

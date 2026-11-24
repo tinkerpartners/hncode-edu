@@ -286,7 +286,7 @@ def _create_uploaded_paper(request):
     if not title and upload:
         title = PurePath(upload.name).stem[:255]
     if not title:
-        raise PaperError("Nhập tên đề.")
+        title = f"Đề mới {timezone.localtime():%d/%m/%Y %H:%M}"
     with transaction.atomic():
         quiz = _copy_quiz(
             request,
@@ -473,7 +473,7 @@ def paper_upload(request):
         else:
             for warning in warnings:
                 messages.warning(request, warning)
-            return redirect("paper_import_review", quiz.code)
+            return redirect("paper_edit", quiz.code)
     return page(request, "batch-import", "Nhập đề", mode="paper", show_upload=True)
 
 
@@ -833,6 +833,16 @@ def save(request, code):
     editor(request, quiz)
     try:
         data = payload(request)
+        if data.get("action") == "render":
+            # Editor cards, sanitized by the same renderer as the student page.
+            values = data.get("texts")
+            if (
+                not isinstance(values, list)
+                or len(values) > 400
+                or any(not isinstance(v, str) or len(v) > 30000 for v in values)
+            ):
+                raise PaperError("Nội dung hiển thị không hợp lệ.")
+            return private(JsonResponse({"html": [_html(quiz, v) for v in values]}))
         title = text(data.get("title", ""), 255, True)
         description = text(data.get("description", ""), 6000)
         labels = quiz_labels(data.get("labels", {})) if "labels" in data else None
@@ -922,6 +932,7 @@ def _read_paper(quiz, upload, markdown_source, key_upload, main=None):
     if len(source) > MAX_FILE:
         raise PaperError("Nội dung vượt giới hạn nhập.")
     data = source if isinstance(source, dict) else parse_markdown(source)
+    warnings = warnings + data.pop("_warnings", [])
     if sum(1 for _ in questions(data)) > MAX_QUESTIONS:
         raise PaperError(f"Mỗi tệp nhập tối đa {MAX_QUESTIONS} câu.")
     if key_upload:

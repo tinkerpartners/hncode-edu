@@ -225,7 +225,7 @@ class LatexWorkflowTests(TestCase):
         self.assertIn("_source", draft.data)
         self.assertFalse(quiz.paper_versions.exists())
         response = self.client.get(reverse("paper_edit", args=[quiz.code]))
-        self.assertContains(response, "Xem nguồn LaTeX")
+        self.assertContains(response, "Nguồn LaTeX")
         self.assertContains(response, "paper-preview-dialog")
         body = {
             "title": quiz.title,
