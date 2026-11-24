@@ -5,6 +5,15 @@
     {% if block.title or block.prompt_html %}
       <div class="paper-prompt">{% if block.title %}<h3>{{ block.title }}</h3>{% endif %}{{ block.prompt_html|safe }}</div>
     {% endif %}
+    {% if block.audio %}
+      <div class="paper-audio" data-audio="{{ block.audio.url }}" data-key="{{ block.audio.key }}" data-plays="{{ block.audio.plays }}" data-left="{{ block.audio.left }}"{% if interactive %} data-live="1"{% endif %}>
+        {% if block.audio.plays %}
+          <button type="button" class="paper-button" data-audio-play><i class="fa fa-play" aria-hidden="true"></i> Nghe bài</button>
+          <progress max="1" value="0" aria-label="Tiến độ bài nghe"></progress>
+          <span data-audio-note role="status">Còn {{ block.audio.left }} lượt, không tua lại được</span>
+        {% else %}<audio controls preload="metadata" src="{{ block.audio.url }}"></audio>{% endif %}
+      </div>
+    {% endif %}
     {% for q in block['items'] %}
       {% set key = q.key %}
       <article class="paper-question" id="question-{{ q.ordinal }}" data-key="{{ key }}" data-kind="{{ q.kind }}" data-number="{{ q.ordinal }}" tabindex="-1">
@@ -13,7 +22,7 @@
         {% if interactive %}
         {% if q.kind in ('MC', 'MA', 'TF') %}
           <div class="paper-option-list">{% for option in q.options %}
-            <label class="paper-option"><input type="{{ 'checkbox' if q.kind == 'MA' else 'radio' }}" name="{{ key }}" value="{{ option.id }}" {% if q.answer and option.id in q.answer %}checked{% endif %}>{% if q.kind != 'TF' %}<span class="paper-letter">{{ 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[loop.index0] }}</span>{% endif %}{{ option.html|safe }}</label>
+            <label class="paper-option"><input type="{{ 'checkbox' if q.kind == 'MA' else 'radio' }}" name="{{ key }}" value="{{ option.id }}" {% if q.answer and option.id in q.answer %}checked{% endif %}>{% if q.kind != 'TF' and not q.bare %}<span class="paper-letter">{{ 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[loop.index0] }}</span>{% endif %}{{ option.html|safe }}</label>
           {% endfor %}</div>
           {% if q.kind != 'MA' %}<button class="paper-quiet paper-clear" type="button">Bỏ chọn</button>{% endif %}
         {% elif q.kind in ('TG', 'MT') %}

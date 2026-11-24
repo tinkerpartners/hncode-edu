@@ -62,3 +62,6 @@
     .quiz-workspace-list .quiz-row-actions { justify-content:flex-end; }
     .quiz-workspace .quiz-workspace-pages { padding:.7rem; }
 }
+
+.quiz-workspace .quiz-filter-more { grid-column:1 / -1; order:9; }
+.quiz-workspace .quiz-filter-more summary { cursor:pointer; color:var(--paper-accent); font-size:.92rem; }

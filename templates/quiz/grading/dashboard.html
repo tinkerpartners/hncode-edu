@@ -19,13 +19,6 @@
         <option value="">Tất cả đề</option>
         {% for quiz in quizzes %}<option value="{{ quiz.code }}"{% if selected_quiz == quiz.code %} selected{% endif %}>{{ quiz.title }}</option>{% endfor %}
       </select></label>
-      <label>Người làm<select id="search-user" name="user">
-        <option value=""></option>
-        {% if selected_user_id %}<option value="{{ selected_user_id }}" selected>{{ selected_user }}</option>{% endif %}
-      </select></label>
-      <label>Nguồn bài<select name="scope">
-        {% for value, label in [('', 'Tất cả nguồn'), ('practice', 'Luyện tập'), ('lesson', 'Bài học'), ('contest', 'Contest')] %}<option value="{{ value }}"{{ ' selected' if selected_scope == value }}>{{ label }}</option>{% endfor %}
-      </select></label>
       {% if selected_scope == 'lesson' and selected_lesson %}<input type="hidden" name="lesson" value="{{ selected_lesson }}">{% endif %}
       {% if selected_scope == 'contest' and selected_contest %}<input type="hidden" name="contest" value="{{ selected_contest }}">{% endif %}
       <label>Trạng thái<select name="status" id="search-status">
@@ -33,6 +26,15 @@
         <option value="needs_grading"{% if selected_status == 'needs_grading' %} selected{% endif %}>Chờ chấm</option>
         <option value="graded"{% if selected_status == 'graded' %} selected{% endif %}>Đã chấm</option>
       </select></label>
+      <details class="quiz-filter-more"{% if selected_user_id or selected_scope %} open{% endif %}><summary>Lọc thêm</summary><div class="paper-form-grid paper-expand">
+      <label>Người làm<select id="search-user" name="user">
+        <option value=""></option>
+        {% if selected_user_id %}<option value="{{ selected_user_id }}" selected>{{ selected_user }}</option>{% endif %}
+      </select></label>
+      <label>Nguồn bài<select name="scope">
+        {% for value, label in [('', 'Tất cả nguồn'), ('practice', 'Luyện tập'), ('lesson', 'Bài học'), ('contest', 'Contest')] %}<option value="{{ value }}"{{ ' selected' if selected_scope == value }}>{{ label }}</option>{% endfor %}
+      </select></label>
+      </div></details>
       <div class="quiz-filter-actions"><button type="submit">Lọc bài</button>{% if selected_quiz or selected_user_id or selected_status or selected_scope %}<a class="paper-button" href="{{ url('grading_dashboard') }}">Xóa lọc</a>{% endif %}</div>
     </form>
     <div class="quiz-table-wrap" role="region" aria-label="Danh sách bài cần chấm" tabindex="0">

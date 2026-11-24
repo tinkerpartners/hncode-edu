@@ -1,5 +1,13 @@
 {% extends "quiz/paper/base.html" %}
 {% from "quiz/paper/_questions.html" import blocks %}
+{% block js_media %}<script>
+  document.addEventListener('DOMContentLoaded', () => {
+    for (const box of document.querySelectorAll('.paper-audio[data-plays]')) {
+      const button = box.querySelector('[data-audio-play]');
+      if (button) button.addEventListener('click', () => { box.innerHTML = ''; const sound = document.createElement('audio'); sound.controls = true; sound.src = box.dataset.audio; box.append(sound); sound.play(); });
+    }
+  });
+</script>{% endblock %}
 {% block paper_content %}
   <header class="paper-heading"><div><h1>{{ preview_title|default(quiz.title) }}</h1><p>Xem trước · {{ count }} câu · {{ total }} điểm</p></div></header>
   {% for section in sections %}<section><h2>{{ section.title }}</h2>{{ blocks(section) }}</section>{% endfor %}

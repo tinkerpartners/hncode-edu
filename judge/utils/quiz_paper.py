@@ -193,6 +193,20 @@ def normalize_question(q):
     return out
 
 
+def audio_settings(raw):
+    """One recording shared by a passage. Zero plays means no limit."""
+    if not raw:
+        return None
+    if not isinstance(raw, dict) or not re.fullmatch(
+        r"asset:[a-f0-9-]{36}", str(raw.get("asset", ""))
+    ):
+        raise PaperError("Tệp bài nghe không hợp lệ. Tải lại tệp âm thanh.")
+    plays = raw.get("plays", 0)
+    if type(plays) is not int or not 0 <= plays <= 20:
+        raise PaperError("Số lượt nghe phải từ 0 đến 20.")
+    return {"asset": raw["asset"], "plays": plays}
+
+
 def normalize_paper(raw, *, allow_zero_total=False):
     if not isinstance(raw, dict):
         raise PaperError("Dữ liệu đề không hợp lệ.")
@@ -226,6 +240,9 @@ def normalize_paper(raw, *, allow_zero_total=False):
                     "questions": questions,
                 }
             )
+            audio = audio_settings(group.get("audio"))
+            if audio:
+                groups[-1]["audio"] = audio
         unique([group["id"] for group in groups])
         sections.append(
             {
@@ -247,7 +264,11 @@ def normalize_paper(raw, *, allow_zero_total=False):
     serialized = json.dumps(normalized, ensure_ascii=False)
     if any(
         marker in serialized
-        for marker in ("[CÔNG THỨC WORD CẦN SỬA]", "[ẢNH WORD CẦN SỬA]")
+        for marker in (
+            "[CÔNG THỨC WORD CẦN SỬA]",
+            "[ẢNH WORD CẦN SỬA]",
+            "[HÌNH TIKZ CẦN THAY]",
+        )
     ):
         raise PaperError("Còn ảnh hoặc công thức Word cần sửa trước khi phát hành.")
     return normalized, len(all_ids), total
@@ -266,6 +287,7 @@ def assets_in(data):
         yield from ASSET.findall(section["instructions"])
         for group in section["groups"]:
             yield from ASSET.findall(group["prompt"])
+            yield from ASSET.findall((group.get("audio") or {}).get("asset", ""))
             for q in group["questions"]:
                 yield from ASSET.findall(q["body"])
                 for item in chain(q.get("options", []), q.get("targets", [])):

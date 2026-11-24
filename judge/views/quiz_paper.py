@@ -82,6 +82,7 @@ from judge.utils.quiz_paper import (
 )
 from judge.utils.quiz_paper_import import (
     MAX_FILE,
+    MAX_PROJECT,
     apply_key,
     parse_markdown,
     read_source,
@@ -109,6 +110,7 @@ from judge.utils.quiz_paper_sessions import (
     start_session,
     sync_attempt_score,
 )
+from judge.utils.quiz_paper_text import read_text, write_text
 from judge.utils.quiz_workspace import (
     can_grade_paper,
     editable_contests,
@@ -118,6 +120,11 @@ from judge.utils.quiz_workspace import (
 )
 
 MAX_IMAGE = 4 * 1024 * 1024
+MAX_AUDIO = 7 * 1024 * 1024
+
+
+# Never a valid section id, so it cannot collide with the stored layout.
+PLAYS = "*plays"
 
 
 def private(response):
@@ -222,6 +229,23 @@ def _save_image(quiz, raw):
     return "asset:" + str(asset.token)
 
 
+def _save_audio(quiz, raw):
+    if len(raw) > MAX_AUDIO:
+        raise PaperError("Tệp âm thanh phải nhỏ hơn 7 MB. Nén MP3 64 kbps rồi tải lại.")
+    if raw[:3] == b"ID3" or (
+        len(raw) > 2 and raw[0] == 0xFF and raw[1] & 0xE6 in {0xE2, 0xE4, 0xE6}
+    ):
+        mime = "audio/mpeg"
+    elif raw[4:8] == b"ftyp":
+        mime = "audio/mp4"
+    else:
+        raise PaperError("Chọn tệp âm thanh MP3 hoặc M4A.")
+    asset = QuizPaperAsset.objects.create(
+        quiz=quiz, content=raw, mime=mime, token=uuid4()
+    )
+    return "asset:" + str(asset.token)
+
+
 def _copy_assets(quiz, data, assets):
     replacements = {}
     for asset in assets:
@@ -282,7 +306,7 @@ def _create_uploaded_paper(request):
     markdown_source = request.POST.get("markdown", "")
     if not upload and not markdown_source.strip():
         raise PaperError("Chọn tệp đề hoặc dán Markdown.")
-    title = request.POST.get("title", "").strip()
+    title = given_title = request.POST.get("title", "").strip()
     if not title and upload:
         title = PurePath(upload.name).stem[:255]
     if not title:
@@ -302,6 +326,20 @@ def _create_uploaded_paper(request):
             request.FILES.get("key"),
             main=request.POST.get("main_file"),
         )
+        meta = data.pop("_meta", {})
+        if meta.get("title") and not given_title:
+            quiz.title = meta["title"][:255]
+            quiz.save(update_fields=["title"])
+        labels = {
+            name: meta[name][:100]
+            for name in ("subject", "topic")
+            if meta.get(name) and not request.POST.get(name, "").strip()
+        }
+        if labels:
+            Quiz.objects.filter(pk=quiz.pk).update(**labels)
+        minutes = re.search(r"\d{1,4}", meta.get("minutes", ""))
+        if minutes and 0 < int(minutes[0]) <= 1440:
+            data["minutes"] = int(minutes[0])
         draft = quiz.paper_draft
         draft.data = data
         draft.save(update_fields=["data"])
@@ -826,6 +864,19 @@ def _publish(quiz, data, count, total, settings):
     )
 
 
+def _text_view(data):
+    """Show draft sections as plain exam text, or read edited text back."""
+    old = data.get("sections")
+    if not isinstance(old, list) or len(old) > 24:
+        raise PaperError("Bản nháp không đúng cấu trúc.")
+    if data["action"] == "to_text":
+        return {"text": write_text(old)}
+    raw = data.get("text")
+    if not isinstance(raw, str) or len(raw) > 1000000:
+        raise PaperError("Nội dung vượt giới hạn dung lượng.")
+    return read_text(raw, old)
+
+
 @login_required
 @require_POST
 def save(request, code):
@@ -833,6 +884,8 @@ def save(request, code):
     editor(request, quiz)
     try:
         data = payload(request)
+        if data.get("action") in {"to_text", "from_text"}:
+            return private(JsonResponse(_text_view(data)))
         if data.get("action") == "render":
             # Editor cards, sanitized by the same renderer as the student page.
             values = data.get("texts")
@@ -910,8 +963,9 @@ def save(request, code):
 
 
 def _read_upload(upload, save_image, main=None):
-    if upload.size > MAX_FILE:
-        raise PaperError("Tệp phải nhỏ hơn 10 MB.")
+    limit = MAX_PROJECT if upload.name.lower().endswith(".zip") else MAX_FILE
+    if upload.size > limit:
+        raise PaperError(f"Tệp phải nhỏ hơn {limit // 1024 // 1024} MB.")
     return read_source(upload.name, upload.read(), save_image, main)
 
 
@@ -967,6 +1021,13 @@ def ingest(request, code):
             def save_image(raw):
                 return _save_image(quiz, raw)
 
+            audio = request.FILES.get("audio")
+            if audio:
+                if audio.size > MAX_AUDIO:
+                    raise PaperError(
+                        "Tệp âm thanh phải nhỏ hơn 7 MB. Nén MP3 64 kbps rồi tải lại."
+                    )
+                return private(JsonResponse({"audio": _save_audio(quiz, audio.read())}))
             image = request.FILES.get("image")
             if image:
                 if image.size > MAX_IMAGE:
@@ -1032,6 +1093,7 @@ def ingest(request, code):
                 key_upload,
                 main=request.POST.get("main_file"),
             )
+            data.pop("_meta", None)
             return private(
                 JsonResponse(
                     {"paper": data, "warnings": warnings + _question_warnings(data)}
@@ -1681,6 +1743,9 @@ def _html(quiz, value, review_session=None, work_session=None):
     source = ASSET.sub(
         lambda m: reverse("paper_asset", args=[quiz.code, m[1]]) + suffix, value
     )
+    source = source.replace("<u>", '<span style="text-decoration:underline">').replace(
+        "</u>", "</span>"
+    )
     return _cached_markdown(source) if len(source) <= 4096 else markdown(source)
 
 
@@ -1752,6 +1817,18 @@ def display(quiz, paper, layout, answers=None, session_results=None, work_sessio
                 "prompt_html": render(group["prompt"]),
                 "items": [],
             }
+            if group.get("audio"):
+                plays = group["audio"]["plays"]
+                used = layout.get(PLAYS, {}).get(f"{section['id']}/{gid}", 0)
+                block["audio"] = {
+                    "key": f"{section['id']}/{gid}",
+                    "plays": plays,
+                    "left": max(0, plays - used),
+                    "url": reverse(
+                        "paper_asset", args=[quiz.code, group["audio"]["asset"][6:]]
+                    )
+                    + (f"?work={work_session}" if work_session is not None else ""),
+                }
             sections[-1]["blocks"].append(block)
             for q in group["questions"]:
                 ordinal += 1
@@ -1787,6 +1864,12 @@ def display(quiz, paper, layout, answers=None, session_results=None, work_sessio
                     options=render_items(choices, option_map),
                     targets=render_items(variants["targets"], target_map),
                     blanks=len(blanks),
+                    # The picture already carries the letters; keep them single.
+                    bare=bool(choices)
+                    and all(
+                        option_map[c]["text"] == c.upper() and len(c) == 1
+                        for c in choices
+                    ),
                     touched=qid in answers and bool(previous),
                 )
                 if session_results is not None:
@@ -1848,6 +1931,28 @@ def take(request, code, pk):
     )
 
 
+def _count_play(session, key):
+    """Count a listening on the server, so that a reload does not reset it."""
+    limit = next(
+        (
+            group["audio"]["plays"]
+            for section in session.version.data["sections"]
+            for group in section["groups"]
+            if group.get("audio") and f"{section['id']}/{group['id']}" == key
+        ),
+        None,
+    )
+    if limit is None:
+        raise PaperError("Bài nghe không thuộc đề của bạn.")
+    counts = session.layout.setdefault(PLAYS, {})
+    used = counts.get(key, 0)
+    if limit and used >= limit:
+        return json_error("Bạn đã dùng hết lượt nghe.", 403)
+    counts[key] = used + 1
+    session.save(update_fields=["layout", "updated_at"])
+    return private(JsonResponse({"left": max(0, limit - used - 1) if limit else None}))
+
+
 @login_required
 @require_POST
 def work(request, code, pk):
@@ -1863,6 +1968,8 @@ def work(request, code, pk):
                 return private(JsonResponse({"result": result_url, "expired": True}))
             if not _may_work(request, quiz, session):
                 return json_error("Ca thi đang bị khóa hoặc bạn đã rời ca thi.", 403)
+            if "play" in data:
+                return _count_play(session, data["play"])
             changes = data.get("answers", {})
             if not isinstance(changes, dict):
                 raise PaperError("Dữ liệu câu trả lời không hợp lệ.")
@@ -2363,8 +2470,8 @@ def project_manifest(request):
     if request.in_contest or not request.user.has_perm("judge.add_quiz"):
         raise PermissionDenied
     upload = request.FILES.get("source")
-    if not upload or upload.size > MAX_FILE:
-        return json_error("Chọn tệp .tex hoặc ZIP dưới 10 MB.")
+    if not upload or upload.size > MAX_PROJECT:
+        return json_error("Chọn tệp .tex hoặc ZIP dưới 30 MB.")
     try:
         if PurePath(upload.name).suffix.lower() not in {".tex", ".zip"}:
             raise PaperError("Chọn tệp .tex hoặc ZIP project.")

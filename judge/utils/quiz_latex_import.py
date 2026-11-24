@@ -12,11 +12,45 @@ from zipfile import BadZipFile, ZipFile
 
 from judge.utils.quiz_paper import MAX_QUESTIONS, PaperError
 
-MAX_UPLOAD = 10 * 1024 * 1024
-MAX_EXPANDED = 16 * 1024 * 1024
+MAX_UPLOAD = 30 * 1024 * 1024
+MAX_EXPANDED = 48 * 1024 * 1024
 MAX_SOURCE = 400_000
 MAX_FILES = 120
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
+TIKZ_MARK = "[HÌNH TIKZ CẦN THAY]"
+TIKZ = re.compile(r"\\begin\{tikzpicture\}.*?\\end\{tikzpicture\}", re.S)
+SIZES = (
+    "tiny|scriptsize|footnotesize|small|normalsize|large|Large|LARGE|huge|Huge"
+    "|sffamily|bfseries|itshape|centering|noindent|smallskip|medskip|bigskip"
+    "|newpage|clearpage|par|hfill|bf|it"
+)
+
+
+def shrink_image(content, limit=1_500_000, side=1800):
+    """Scale down a large picture so that a long exam stays light to open."""
+    if len(content) <= limit:
+        return content
+    from PIL import Image
+
+    try:
+        with Image.open(io.BytesIO(content)) as picture:
+            if picture.width * picture.height > 40_000_000 or picture.format == "GIF":
+                return content
+            fmt = picture.format
+            if fmt not in {"PNG", "JPEG", "WEBP"}:
+                return content
+            picture.thumbnail((side, side))
+            for kind in (fmt, "WEBP"):
+                out = io.BytesIO()
+                frame = picture
+                if kind == "JPEG" and frame.mode not in {"RGB", "L"}:
+                    frame = frame.convert("RGB")
+                frame.save(out, kind, quality=88)
+                if len(out.getvalue()) <= limit:
+                    break
+            return min((content, out.getvalue()), key=len)
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        return content
 
 
 def strip_comments(value):
@@ -31,44 +65,54 @@ def strip_comments(value):
     return "".join(lines)
 
 
+def project_entries(raw):
+    """Return the readable files of a ZIP after checking every path and size."""
+    files = {}
+    try:
+        with ZipFile(io.BytesIO(raw)) as archive:
+            entries = archive.infolist()
+            if (
+                len(entries) > MAX_FILES
+                or sum(e.file_size for e in entries) > MAX_EXPANDED
+            ):
+                raise PaperError("Project tối đa 120 tệp và 48 MB sau giải nén.")
+            for entry in entries:
+                name = entry.filename.replace("\\", "/")
+                if (
+                    name.startswith("/")
+                    or ".." in PurePosixPath(name).parts
+                    or ":" in name
+                    or stat.S_ISLNK(entry.external_attr >> 16)
+                    or entry.flag_bits & 1
+                ):
+                    raise PaperError(
+                        "Project có đường dẫn, liên kết hoặc tệp mã hóa không hợp lệ."
+                    )
+                if entry.is_dir():
+                    continue
+                if name in files:
+                    raise PaperError(f"Project có đường dẫn trùng: {name}.")
+                suffix = PurePosixPath(name).suffix.lower()
+                if suffix in IMAGE_EXTENSIONS | {".tex", ".md", ".txt"}:
+                    files[name] = archive.read(entry)
+    except (BadZipFile, RuntimeError, NotImplementedError) as error:
+        raise PaperError(
+            "Không đọc được ZIP project. Hãy xuất lại nguồn từ Overleaf."
+        ) from error
+    return files
+
+
 def project_files(filename, raw):
     if len(raw) > MAX_UPLOAD:
-        raise PaperError("Tệp phải nhỏ hơn 10 MB.")
+        raise PaperError("Tệp phải nhỏ hơn 30 MB.")
     if filename.lower().endswith(".tex"):
         files = {PurePosixPath(filename.replace("\\", "/")).name: raw}
     else:
-        files = {}
-        try:
-            with ZipFile(io.BytesIO(raw)) as archive:
-                entries = archive.infolist()
-                if (
-                    len(entries) > MAX_FILES
-                    or sum(e.file_size for e in entries) > MAX_EXPANDED
-                ):
-                    raise PaperError("Project tối đa 120 tệp và 16 MB sau giải nén.")
-                for entry in entries:
-                    name = entry.filename.replace("\\", "/")
-                    if (
-                        name.startswith("/")
-                        or ".." in PurePosixPath(name).parts
-                        or ":" in name
-                        or stat.S_ISLNK(entry.external_attr >> 16)
-                        or entry.flag_bits & 1
-                    ):
-                        raise PaperError(
-                            "Project có đường dẫn, liên kết hoặc tệp mã hóa không hợp lệ."
-                        )
-                    if entry.is_dir():
-                        continue
-                    if name in files:
-                        raise PaperError(f"Project có đường dẫn trùng: {name}.")
-                    suffix = PurePosixPath(name).suffix.lower()
-                    if suffix == ".tex" or suffix in IMAGE_EXTENSIONS:
-                        files[name] = archive.read(entry)
-        except (BadZipFile, RuntimeError, NotImplementedError) as error:
-            raise PaperError(
-                "Không đọc được ZIP project. Hãy xuất lại nguồn từ Overleaf."
-            ) from error
+        files = {
+            name: content
+            for name, content in project_entries(raw).items()
+            if PurePosixPath(name).suffix.lower() in IMAGE_EXTENSIONS | {".tex"}
+        }
     sources = {}
     for name, content in files.items():
         if name.lower().endswith(".tex"):
@@ -135,6 +179,8 @@ class LatexProject:
         self.warnings = []
         self.macros = {}
         self.image_dirs = []
+        self.drawings = set()
+        self.points = None
         self.expanded_chars = 0
 
     def collect_macros(self, source):
@@ -149,7 +195,13 @@ class LatexProject:
         for match in pattern.finditer(source):
             if match[1] in reserved:
                 continue
-            content, _ = group_at(source, match.end())
+            try:
+                content, _ = group_at(source, match.end())
+            except PaperError:
+                continue
+            if re.search(r"\\(?:tikz|pgf|def|draw|node|pic|path)", content):
+                self.drawings.add(match[1])
+                continue
             self.macros[match[1]] = (int(match[2] or 0), content)
 
     def expand_macros(self, value):
@@ -240,8 +292,43 @@ class LatexProject:
     def clean_markers(source):
         return re.sub(r"\x01\d+\x02", "", source)
 
+    def drop_drawings(self, raw, issues):
+        """Replace TikZ with a visible mark. No TeX is executed here."""
+        raw, found = TIKZ.subn(TIKZ_MARK, raw)
+        output, position = [], 0
+        for match in re.finditer(r"\\tikz(?![A-Za-z])", raw):
+            if match.start() < position:
+                continue
+            end = match.end()
+            try:
+                while end < len(raw) and raw[end].isspace():
+                    end += 1
+                if end < len(raw) and raw[end] == "[":
+                    _, end = group_at(raw, end, "[", "]")
+                while end < len(raw) and raw[end].isspace():
+                    end += 1
+                if end < len(raw) and raw[end] == "{":
+                    _, end = group_at(raw, end)
+                else:
+                    end = raw.index(";", end) + 1
+            except (PaperError, ValueError):
+                end = match.end()
+            output.append(raw[position : match.start()] + TIKZ_MARK)
+            position = end
+            found += 1
+        raw = "".join(output) + raw[position:]
+        for name in self.drawings:
+            raw, used = re.subn(r"\\" + name + r"(?![A-Za-z])", "", raw)
+            found += used
+        raw = re.sub(r"(?:" + re.escape(TIKZ_MARK) + r"\s*){2,}", TIKZ_MARK + "\n", raw)
+        if found:
+            issues.append(
+                "Câu có hình vẽ bằng TikZ. Chụp hình từ PDF và chèn thay vào chỗ đánh dấu."
+            )
+        return raw.strip()
+
     def convert(self, raw, location, issues):
-        raw = self.expand_macros(self.clean_markers(raw).strip())
+        raw = self.expand_macros(self.drop_drawings(self.clean_markers(raw), issues))
         maths = []
         math_pattern = re.compile(
             r"\$\$.*?\$\$|(?<!\\)\$(?:\\.|[^$])*?(?<!\\)\$|\\\[.*?\\\]|\\\(.*?\\\)",
@@ -279,29 +366,41 @@ class LatexProject:
             return f"[Cần bổ sung ảnh {name}]"
 
         raw = re.sub(r"\\includegraphics(?:\[[^\]]*\])?\s*\{([^{}]+)\}", image, raw)
-        wrappers = re.compile(r"\\(textbf|emph|textit|underline|text|mbox)\s*")
-        for _ in range(8):
+        raw = re.sub(r"\\begin\{(?:center|flushleft|flushright)\}\s*", "\n", raw)
+        raw = re.sub(
+            r"\\(?:rule|hspace|vspace)\*?(?:\[[^\]]*\])?(?:\{[^{}]*\}){1,2}", "", raw
+        )
+        raw = re.sub(r"\\\\\[[^\]]*\]", "\n", raw)
+        wrappers = re.compile(
+            r"\\(textbf|emph|textit|underline|text|mbox|texttt|textrm|textsf)\s*(?=\{)|\\textcolor\s*\{[^{}]*\}\s*(?=\{)"
+        )
+        for _ in range(400):
             match = wrappers.search(raw)
             if not match:
                 break
             content, end = group_at(raw, match.end())
-            marker = (
-                "**"
-                if match[1] == "textbf"
-                else "*" if match[1] in {"emph", "textit"} else ""
-            )
-            raw = raw[: match.start()] + marker + content + marker + raw[end:]
+            content = content.strip() if match[1] else content
+            opening, closing = {
+                "textbf": ("**", "**"),
+                "emph": ("*", "*"),
+                "textit": ("*", "*"),
+                "underline": ("<u>", "</u>"),
+            }.get(match[1], ("", ""))
+            if not content.strip():
+                opening = closing = ""
+            raw = raw[: match.start()] + opening + content + closing + raw[end:]
         raw = re.sub(
             r"\\(?:begin|end)\{(?:center|flushleft|flushright|itemize|enumerate)\}",
             "",
             raw,
         )
         raw = re.sub(r"\\item(?:\[[^\]]*\])?\s*", "\n- ", raw)
-        raw = re.sub(
-            r"\\(?:noindent|centering|smallskip|medskip|bigskip|newpage|clearpage)\b",
-            "",
-            raw,
-        )
+        raw = re.sub(r"\\(?:" + SIZES + r")(?![A-Za-z])\s?", "", raw)
+        raw = re.sub(r"\\qquad|\\quad", "   ", raw)
+        raw = raw.replace("``", "“").replace("''", "”")
+        raw = re.sub(r"(?<!\\)~", " ", raw)
+        # Grouping braces carry no text of their own.
+        raw = re.sub(r"(?<!\\)[{}]", "", raw)
         raw = (
             raw.replace("\\\\", "\n")
             .replace(r"\%", "%")
@@ -312,7 +411,106 @@ class LatexProject:
         if unknown:
             issues.append("Rà các lệnh chưa chuyển đổi: " + ", ".join(unknown[:8]))
         raw = re.sub(r"\x03(\d+)\x04", lambda m: maths[int(m[1])], raw)
-        return raw.strip()
+        raw = "\n".join(line.strip() for line in raw.splitlines())
+        return re.sub(r"\n{3,}", "\n\n", raw).strip()
+
+    def boxed_question(self, content, qid, points, location):
+        """problem / proof / solution, with the answer inside {{{ }}}."""
+        from judge.utils.quiz_paper_import import _split_inline_options, OPTION_LINE
+
+        issues, notes = [], []
+        stem, _, after = content.partition(r"\end{problem}")
+        proof = re.search(
+            r"\\begin\{proof\}(?:\[[^\]]*\])?(.*?)\\end\{proof\}", after, re.S
+        )
+        box = re.search(
+            r"\\begin\{solution\}\s*(?:\{[^{}]*\})?(.*?)\\end\{solution\}", after, re.S
+        )
+        stem = self.clean_markers(stem).strip()
+        if stem.startswith("{"):
+            try:
+                inner, end = group_at(stem, 0)
+                if not stem[end:].strip():
+                    stem = inner
+            except PaperError:
+                pass
+        body = self.convert(stem, location, issues)
+        explanation = self.convert(proof[1], location, notes) if proof else ""
+        explanation = explanation.replace(TIKZ_MARK, "[Hình trong lời giải chưa dựng]")
+        if notes:
+            self.warnings.append(f"Câu {qid}: lời giải có nội dung cần xem lại.")
+        answer, full = "", ""
+        if box:
+            raw = self.clean_markers(box[1]).strip()
+            found = re.search(r"\{\{\{(.*?)\}\}\}", raw, re.S)
+            answer = re.sub(r"\s+", " ", found[1] if found else raw).strip().strip("$")
+            answer = answer.replace("{,}", ",").strip()
+            full = re.sub(r"\s+", " ", raw.replace("{", "").replace("}", "")).strip()
+        q = {"id": qid, "points": points or "1", "source": location}
+        rows = [
+            piece
+            for line in body.split("\n")
+            for piece in (_split_inline_options(line) if line.strip() else [line])
+        ]
+        marks = [OPTION_LINE.fullmatch(row.strip()) for row in rows]
+        first = next((i for i, m in enumerate(marks) if m and m[2] == "A"), None)
+        options = []
+        if first is not None:
+            for row, mark in zip(rows[first:], marks[first:]):
+                if mark and mark[2] == chr(65 + len(options)):
+                    options.append({"id": mark[2].lower(), "text": mark[4].strip()})
+                elif row.strip() and options:
+                    options[-1]["text"] += "\n" + row.strip()
+        if len(options) >= 2:
+            body = "\n".join(rows[:first]).strip()
+            key = [o["id"] for o in options if o["id"] == answer.lower()]
+            same = [o["id"] for o in options if o["text"].strip("$ ") == answer]
+            if len(same) == 1 and key and same != key:
+                issues.append("Đáp án vừa là chữ cái vừa là giá trị phương án khác.")
+                key = []
+            q.update(kind="MC", options=options, key=key or same)
+        elif re.fullmatch("[A-H]", answer):
+            last = max("D", answer)
+            q.update(
+                kind="MC",
+                fixed=True,
+                key=[answer.lower()],
+                options=[
+                    {"id": chr(c).lower(), "text": chr(c)}
+                    for c in range(65, ord(last) + 1)
+                ],
+            )
+        elif re.fullmatch(r"-?(?:0|[1-9]\d{0,8})(?:[.,]\d{1,8})?", answer):
+            q.update(kind="NU", key=answer.replace(",", "."))
+        elif answer:
+            q.update(kind="SA", key=[[answer]])
+        else:
+            q.update(kind="SA", key=None)
+            issues.append("Chưa đọc được đáp án trong khối solution.")
+        if answer and full and full != answer:
+            explanation = f"Đáp án: {full}\n\n{explanation}".strip()
+        q.update(body=body, explanation=explanation)
+        if issues:
+            q["import_issues"] = list(dict.fromkeys(issues))
+        return q
+
+    def safe_question(self, builder, content, qid, points, location):
+        """One unreadable question must not stop the rest of the project."""
+        try:
+            return builder(content, qid, points, location)
+        except (PaperError, RecursionError) as error:
+            if str(error).startswith("Macro LaTeX"):
+                raise  # expansion limits protect the server, not one question
+            return {
+                "id": qid,
+                "kind": "ES",
+                "key": None,
+                "points": points or "1",
+                "source": location,
+                "body": self.clean_markers(content).strip()[:4000],
+                "explanation": "",
+                "import_issues": [f"Chưa chuyển đổi được câu này: {error}"],
+            }
 
     def question(self, body, qid, points, location):
         issues = []
@@ -411,17 +609,28 @@ class LatexProject:
         body = source[start:end]
         # Keep offsets into the expanded source for source navigation.
         marker = re.compile(
-            r"\\section\*?\s*\{([^{}]+)\}|\\question(?:\[([^\]]+)\])?\s*|\\begin\{ex\}(?:\[([^\]]*)\])?|\\(quizpassage|quizendpassage)\b"
+            r"\\section\*?\s*\{([^{}]+)\}|\\question(?:\[([^\]]+)\])?\s*|\\begin\{ex\}(?:\[([^\]]*)\])?|\\(quizpassage|quizendpassage)\b|\\begin\{(problem)\}(?:\[[^\]]*\])?\s*(?:\{[^{}]*\})?|\\subsection\*?\s*\{([^{}]+)\}"
         )
-        matches = list(marker.finditer(body))
+        boxed = bool(re.search(r"\\begin\{problem\}", body))
+        each = re.search(
+            r"mỗi câu (?:trả lời )?đúng được ([0-9]+(?:[.,][0-9]+)?) điểm",
+            self.clean_markers(body),
+            re.I,
+        )
+        self.points = each[1].replace(",", ".") if each else None
+        matches = [
+            m
+            for m in marker.finditer(body)
+            if (boxed and (m[5] or m[6] or m[1])) or (not boxed and not m[6])
+        ]
         sections, section, passage = [], None, None
         count = 0
         covered = []
         for index, match in enumerate(matches):
-            if match[1] is not None:
+            if match[1] is not None or match[6] is not None:
                 section = {
                     "id": f"S{len(sections) + 1}",
-                    "title": self.clean_markers(match[1]),
+                    "title": self.clean_markers(match[1] or match[6]).strip()[:255],
                     "groups": [],
                 }
                 sections.append(section)
@@ -458,7 +667,13 @@ class LatexProject:
             content = re.sub(r"\\end\{(?:ex|questions)\}", "", content)
             location = self.location(source, start + match.start())
             qid = str(sum(len(g["questions"]) for g in section["groups"]) + 1)
-            question = self.question(content, qid, match[2], location)
+            question = self.safe_question(
+                self.boxed_question if match[5] else self.question,
+                content,
+                qid,
+                match[2] or self.points,
+                location,
+            )
             if passage is not None:
                 passage["questions"].append(question)
             else:
@@ -477,6 +692,10 @@ class LatexProject:
         outside = marker.sub("", outside)
         outside = self.clean_markers(outside)
         outside = re.sub(r"\\(?:begin|end)\{questions\}", "", outside).strip()
+        if boxed:
+            # Page headings around a boxed exam are not part of any question.
+            outside = ""
+        sections = [s for s in sections if s["groups"]]
         if outside:
             self.warnings.append(
                 "Có nội dung ngoài câu hỏi. Rà lời dẫn/ngữ liệu trong nguồn và bổ sung vào đề nếu cần."
@@ -501,8 +720,15 @@ class LatexProject:
 def read_latex(filename, raw, save_image, main=None):
     files, sources = project_files(filename, raw)
     project = LatexProject(sources, main)
+    used = [strip_comments(source) for source in sources.values()]
     for name, content in files.items():
-        if PurePosixPath(name).suffix.lower() in IMAGE_EXTENSIONS:
-            project.image_refs[name] = save_image(content)
+        path = PurePosixPath(name)
+        if path.suffix.lower() in IMAGE_EXTENSIONS and any(
+            path.stem in source for source in used
+        ):
+            try:
+                project.image_refs[name] = save_image(shrink_image(content))
+            except PaperError as error:
+                project.warnings.append(f"{name}: {error}")
     data = project.parse()
     return data, project.warnings

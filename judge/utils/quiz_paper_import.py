@@ -14,11 +14,17 @@ M = "{http://schemas.openxmlformats.org/officeDocument/2006/math}"
 R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 MAX_FILE = 10 * 1024 * 1024
+MAX_PROJECT = 30 * 1024 * 1024
 QUESTION_LINE = re.compile(
-    r"^(?:câu|question)\s+([0-9]{1,5})\s*(?:[(\[]([^()\[\]]{1,40})[)\]]\s*)?[.)\-–:]\s*(.*)$",
+    r"^#?(?:câu|question)\s+([0-9]{1,5})\s*(?:[(\[]([^()\[\]]{1,40})[)\]]\s*)?[.)\-–:]\s*(.*)$",
     re.I,
 )
 # "Câu 1 (0,25 điểm) nội dung" has no separator after the score.
+# The text editor also shows drafts whose ids are not plain numbers.
+CODE_LINE = re.compile(
+    r"^(?:câu)\s+((?=[A-Za-z0-9_-]*[0-9])[A-Za-z0-9_-]{1,64})\s*(?:[(\[]([^()\[\]]{1,40})[)\]]\s*)?[.:]\s*(.*)$",
+    re.I,
+)
 SCORED_LINE = re.compile(
     r"^(?:câu|question)\s+([0-9]{1,5})\s*[(\[]\s*([0-9.,]+\s*(?:điểm|đ|points?|pts?))\s*[)\]]\s*(.*)$",
     re.I,
@@ -49,10 +55,11 @@ PASSAGE_RANGE = re.compile(
 )
 PASSAGE_LINE = re.compile(
     r"^(?:đọc\s+(?:đoạn|văn bản|ngữ liệu|bài|kĩ|kỹ|các)|read\s+the|dựa vào|sử dụng"
-    r"|cho (?:đoạn|thông tin|biết).{0,60}trả lời|mark the letter)",
+    r"|cho (?:đoạn|thông tin|biết).{0,60}trả lời|mark the letter|listen\s+to|you will hear|nghe\s+(?:đoạn|bài)"
+    r"|choose the)",
     re.I,
 )
-PART_LINE = re.compile(r"^phần\s+([a-z0-9]+)\s*[.)\-–:]\s*(.*)$", re.I)
+PART_LINE = re.compile(r"^phần\s+([a-z0-9_-]+)\s*[.)\-–:]\s*(.*)$", re.I)
 OPTION_LINE = re.compile(r"^([*#\ue000]?)(?:([A-H])[.)]\s*|([a-zA-Z])[.)]\s+)(\S.*)$")
 TARGET_LINE = re.compile(r"^đích\s+([a-zA-Z])[.)\-:]\s*(.+)$", re.I)
 FIELD_LINE = re.compile(
@@ -85,6 +92,62 @@ TRUE_FALSE = {
     "sai": "false",
     "false": "false",
 }
+
+
+EACH_POINTS = re.compile(r"^điểm mỗi câu\s*:\s*([0-9]+(?:[.,][0-9]+)?)$", re.I)
+EACH_SENTENCE = re.compile(
+    r"mỗi câu (?:trả lời )?đúng được ([0-9]+(?:[.,][0-9]+)?) điểm", re.I
+)
+PICTURE_LINE = re.compile(r"^phương án trong hình\s*:\s*A\s*[-–]\s*([B-H])$", re.I)
+SOLUTIONS_HEADING = re.compile(
+    r"^(?:lời giải|hướng dẫn giải|đáp án và lời giải|đáp án chi tiết)(?:\s+(?:chi tiết|tham khảo))?\s*:?$",
+    re.I,
+)
+SOLVED_LINE = re.compile(r"^(?:câu|question)\s+(\d{1,5})\s*[.:)]\s*(.*)$", re.I)
+SMART_TAG = re.compile(r"</?#?(?:g[0-4r]?|pr|mpr|dvt|ud|qg)>", re.I)
+META_FIELDS = {
+    "tên đề": "title",
+    "môn": "subject",
+    "kiến thức": "topic",
+    "chủ đề": "topic",
+    "thời gian": "minutes",
+    "điểm mỗi câu": "points",
+}
+META_LINE = re.compile(
+    r"^\|?\s*(tên đề|môn|kiến thức|chủ đề|thời gian|điểm mỗi câu)\s*[:|]\s*(.+?)\s*\|?$",
+    re.I,
+)
+PAIR_LINE = re.compile(r"^(.+?\S)\s+=\s+(\S.*)$")
+STEP_LINE = re.compile(r"^(\d{1,2})[.)]\s+(\S.*)$")
+INLINE_FILL = re.compile(r"\[\[([^\[\]]+)\]\]")
+TAGS = re.compile(r"</?[ui]>|\*\*")
+
+
+def is_marker(line, prompt=False):
+    """True when a line of ordinary content would be read as structure."""
+    plain = re.sub(r"^#{1,6}\s+", "", line.strip())
+    patterns = (
+        PART_LINE,
+        QUESTION_LINE,
+        CODE_LINE,
+        SCORED_LINE,
+        BARE_LINE,
+        OPTION_LINE,
+        TARGET_LINE,
+        FIELD_LINE,
+        END_LINE,
+        SOLUTION_LINE,
+        CHOSEN_LINE,
+        KEY_HEADING,
+        SOLUTIONS_HEADING,
+        EACH_POINTS,
+        PICTURE_LINE,
+    )
+    return bool(
+        any(p.fullmatch(plain) for p in patterns)
+        or re.match(r"^(?:ngữ liệu\s*:|hết ngữ liệu|hướng dẫn\s*:)", plain, re.I)
+        or (not prompt and PASSAGE_LINE.match(plain))
+    )
 
 
 def read_key(q, raw):
@@ -250,7 +313,9 @@ def _split_inline_options(line):
         return [line]
     if not starts_option:
         # Options after the question text must be a run of at least three.
-        if len(cuts) < 3 or not re.match(r"^[\s*#]*(?:câu|question)\s+\d", line, re.I):
+        label = re.match(r"^[\s*#]*(?:câu|question)\s+\d+\s*[.:)]?", line, re.I)
+        empty = label and not line[label.end() : cuts[0]].strip()
+        if not label or (len(cuts) < 3 and not empty):
             return [line]
         cuts.insert(0, 0)
     return [line[a:b].strip() for a, b in zip(cuts, cuts[1:] + [len(line)])]
@@ -305,40 +370,105 @@ def _key_table(lines):
     return pairs, leftovers
 
 
-def _attach_key_table(sections, tail):
-    pairs, leftovers = _key_table(tail)
-    by_id, unmatched, warnings = {}, [], []
+def _attach_tail(sections, tail):
+    """Join the answer table and the worked solutions that follow the exam."""
+    chunks, solved, current, part = [(None, [])], [], None, None
+    solving = False
+    for raw in tail:
+        line = TAGS.sub("", raw).strip()
+        heading = PART_LINE.fullmatch(line) or re.fullmatch(
+            r"phần\s+([a-z0-9_-]+)", line, re.I
+        )
+        if heading:
+            part = heading[1].casefold()
+            chunks.append((part, []))
+            current = None
+            continue
+        if SOLUTIONS_HEADING.fullmatch(line) and not line.casefold().startswith(
+            "đáp án"
+        ):
+            solving = True
+            continue
+        start = SOLVED_LINE.fullmatch(line)
+        rest = start[2] if start else ""
+        letter = re.match(
+            r"(?:chọn|đáp án(?: đúng)?(?: là)?)\s*:?\s*(?:đáp án\s+)?([A-H])\b",
+            rest,
+            re.I,
+        )
+        if start and (solving or letter):
+            current = [part, start[1], letter[1].lower() if letter else None, [rest]]
+            solved.append(current)
+        elif current is not None:
+            current[3].append(raw)
+        else:
+            chunks[-1][1].append(raw)
+    by_id, unmatched, warnings, leftovers = {}, [], [], []
     for s in sections:
         for g in s["groups"]:
             for q in g["questions"]:
-                by_id.setdefault(q["id"], []).append(q)
-    for qid, letter in pairs:
-        choices = [q for q in by_id.get(str(int(qid)), []) if q["kind"] == "MC"]
-        value = letter.lower()
-        if len(choices) != 1 or value not in {o["id"] for o in choices[0]["options"]}:
-            unmatched.append(qid + letter)
-        elif not choices[0].get("key"):
-            choices[0]["key"] = [value]
-        elif choices[0]["key"] != [value]:
-            choices[0].setdefault("import_issues", []).append(
-                f"Đáp án trong câu khác bảng đáp án cuối đề ({letter}). Chọn lại đáp án đúng."
-            )
+                by_id.setdefault(q["id"], []).append((s["id"].casefold(), q))
+
+    def find(where, qid, kinds=None):
+        found = [
+            q
+            for sid, q in by_id.get(str(int(qid)), [])
+            if (where is None or sid == where) and (kinds is None or q["kind"] in kinds)
+        ]
+        return found[0] if len(found) == 1 else None
+
+    def settle(question, value, origin):
+        if not question.get("key"):
+            question["key"] = [value]
+        elif question["key"] != [value]:
+            issue = f"Đáp án trong câu khác {origin} ({value.upper()}). Chọn lại đáp án đúng."
+            if issue not in question.setdefault("import_issues", []):
+                question["import_issues"].append(issue)
+
+    for where, rows in chunks:
+        pairs, rest = _key_table(rows)
+        leftovers += rest
+        for qid, letter in pairs:
+            question = find(where, qid, {"MC"})
+            value = letter.lower()
+            if not question or value not in {o["id"] for o in question["options"]}:
+                unmatched.append(qid + letter)
+            else:
+                settle(question, value, "bảng đáp án cuối đề")
+    lost = []
+    for where, qid, letter, body in solved:
+        question = find(where, qid)
+        if question is None:
+            lost.append(qid)
+            continue
+        text_body = "\n".join(body).strip()
+        if text_body and not question.get("explanation", "").strip():
+            question["explanation"] = text_body
+        if letter and question["kind"] == "MC":
+            if letter in {o["id"] for o in question["options"]}:
+                settle(question, letter, "lời giải cuối đề")
     if unmatched:
         warnings.append(
             "Bảng đáp án cuối đề có mục chưa ghép được: "
             + ", ".join(unmatched[:12])
             + "."
         )
+    if lost:
+        warnings.append(
+            "Lời giải cuối đề chưa ghép được với câu: " + ", ".join(lost[:12]) + "."
+        )
     return warnings, leftovers
 
 
-def parse_plain(source):
+def parse_plain(source, editing=False):
     sections = []
     section = group = question = target = None
     fenced = False
     count = 0
     pending, dropped, tail = [], [], None
     passage_end = None
+    meta = {}
+    each_by_part = {}
 
     def add_part(part_id, title):
         entry = {"id": part_id, "title": title, "groups": []}
@@ -351,18 +481,93 @@ def parse_plain(source):
         answer = question.pop("_answer", None)
         marked = question.pop("_marked", [])
         style = question.pop("_style", None)
+        picture = question.pop("_picture", None)
         kind = question.get("kind")
         items = question.get("options", [])
-        title = section["title"].casefold()
+        # Sentences a. b. c. above the choices A. B. C. belong to the question.
+        upper = [o for o in items if o.get("_upper")]
+        if upper and len(upper) < len(items):
+            kept = [o for o in items if not o.get("_upper")]
+            question["body"] = "\n".join(
+                [question["body"]] + [o["_lead"] + o["text"] for o in kept]
+            )
+            items = question["options"] = upper
+        for option in items:
+            option.pop("_upper", None)
+            option.pop("_lead", None)
+        marked = [m for m in marked if any(o["id"] == m for o in items)]
+        for record, fields in [(question, ("body", "explanation"))] + [
+            (o, ("text",)) for o in items + question.get("targets", [])
+        ]:
+            for field in fields:
+                if field in record:
+                    record[field] = record[field].strip()
+        body_lines = question["body"].split("\n")
+        if kind == "MT" and not items:
+            pairs = [PAIR_LINE.fullmatch(line.strip()) for line in body_lines]
+            if any(pairs):
+                question["body"] = "\n".join(
+                    line for line, pair in zip(body_lines, pairs) if not pair
+                ).strip()
+                right = list(dict.fromkeys(p[2] for p in pairs if p))
+                question["targets"] = [
+                    {"id": chr(97 + i), "text": value} for i, value in enumerate(right)
+                ]
+                left = [p for p in pairs if p]
+                question["options"] = [
+                    {"id": chr(97 + i), "text": p[1]} for i, p in enumerate(left)
+                ]
+                question["key"] = {
+                    chr(97 + i): chr(97 + right.index(p[2])) for i, p in enumerate(left)
+                }
+                return
+        if kind == "OR" and not items:
+            steps = [STEP_LINE.fullmatch(line.strip()) for line in body_lines]
+            if any(steps):
+                question["body"] = "\n".join(
+                    line for line, step in zip(body_lines, steps) if not step
+                ).strip()
+                question["options"] = [
+                    {"id": chr(97 + i), "text": step[2]}
+                    for i, step in enumerate(step for step in steps if step)
+                ]
+                ids = [o["id"] for o in question["options"]]
+                order = [v for v in re.findall(r"\d+", answer or "")]
+                if order and sorted(order) == sorted(
+                    str(i + 1) for i in range(len(ids))
+                ):
+                    ids = [ids[int(v) - 1] for v in order]
+                question["key"] = ids
+                return
+        if picture and not items:
+            letters = "abcdefgh"[: "ABCDEFGH".index(picture) + 1]
+            items = question["options"] = [
+                {"id": c, "text": c.upper()} for c in letters
+            ]
+            question["fixed"] = True
+            question["kind"] = kind = kind or "MC"
+        fills = INLINE_FILL.findall(question["body"])
+        if fills and not items and kind in {None, "FB"}:
+            numbered = fills == [str(i + 1) for i in range(len(fills))]
+            question["kind"] = kind = "FB"
+            if not numbered:
+                counter = iter(range(1, len(fills) + 1))
+                question["body"] = INLINE_FILL.sub(
+                    lambda m: f"[[{next(counter)}]]", question["body"]
+                )
+                question["key"] = [
+                    [v.strip() for v in value.split(" / ") if v.strip()]
+                    for value in fills
+                ]
+                return
         grouped = _group_answer(items, answer) if answer and len(items) == 4 else None
         if not kind:
             kind = "SA"
             if items:
                 kind = "MC"
-                if (
-                    len(items) == 4
-                    and not marked
-                    and (grouped or (style == "lower" and not answer))
+                if len(items) == 4 and (
+                    (grouped and not (marked and style != "lower"))
+                    or (style == "lower" and not answer)
                 ):
                     kind = "TG"
                 elif len(marked) > 1 or (
@@ -371,15 +576,35 @@ def parse_plain(source):
                     kind = "MA"
                 if kind != "TG":
                     question["_infer_choice"] = True
-            elif "tự luận" in title and not answer:
+            elif answer and "±" in answer:
+                kind = "NU"
+            elif answer and answer.strip().casefold() in {"đúng", "sai"}:
+                kind = "TF"
+            elif "tự luận" in section["title"].casefold() and not answer:
                 kind = "ES"
             question["kind"] = kind
+        if answer and kind == "NU" and "±" in answer:
+            answer, tolerance = (v.strip() for v in answer.split("±", 1))
+            question["tolerance"] = tolerance
         if answer and kind == "TG" and grouped:
             question["key"] = read_key(question, grouped)
         elif answer and kind != "ES":
             question["key"] = read_key(question, _simple_key(question, answer))
+        elif marked and kind == "TG":
+            question["key"] = {o["id"]: o["id"] in marked for o in items}
         elif marked and kind in {"MC", "MA"}:
             question["key"] = marked
+        if answer and marked:
+            expected = (
+                {o["id"]: o["id"] in marked for o in items} if kind == "TG" else marked
+            )
+            found = question.get("key")
+            if (sorted(found) if isinstance(found, list) else found) != (
+                sorted(expected) if isinstance(expected, list) else expected
+            ):
+                question.setdefault("import_issues", []).append(
+                    "Dòng Đáp án khác phương án được đánh dấu. Chọn lại đáp án đúng."
+                )
 
     def lines():
         in_code = False
@@ -390,12 +615,48 @@ def parse_plain(source):
             for piece in pieces:
                 yield number, piece
 
-    for lineno, line in lines():
+    stream = list(lines())
+    upcoming = [
+        next(
+            (
+                re.sub(r"^#{1,6}\s+", "", TAGS.sub("", later).strip())
+                for _, later in stream[i + 1 : i + 6]
+                if later.strip()
+            ),
+            "",
+        )
+        for i in range(len(stream))
+    ]
+    front = None
+    for position, (lineno, line) in enumerate(stream):
+        line = SMART_TAG.sub("", line)
+        if (
+            not editing
+            and not sections
+            and line.strip() == "---"
+            and front is not False
+        ):
+            front = False if front else True
+            continue
+        literal = line.lstrip().startswith(chr(92)) and is_marker(line.lstrip()[1:])
+        if literal and tail is None:
+            line = line.lstrip()[1:]
+            if target:
+                record, field = target
+                record[field] = record[field] + "\n" + line
+                continue
         marker = re.sub(r"^#{1,6}\s+", "", unicodedata.normalize("NFC", line.strip()))
         marker = re.sub(r"^\*\*([^*]+?[:.)])\*\*\s*", r"\1 ", marker).strip()
-        plain = marker.replace(MARKED, "").strip()
+        marker = re.sub(
+            r"^(?:\*\*)?(#?(?:câu|question|phần)\s+[^*<]{1,60}?[.:)])(?:\*\*)\s*",
+            r"\1 ",
+            marker,
+            flags=re.I,
+        ).strip()
+        plain = TAGS.sub("", marker.replace(MARKED, "")).strip()
         if not OPTION_LINE.match(marker):
-            line, marker = line.replace(MARKED, ""), plain
+            line = line.replace(MARKED, "")
+            marker = marker.replace(MARKED, "").strip()
         if tail is not None:
             tail.append(line.replace(MARKED, ""))
             continue
@@ -406,9 +667,24 @@ def parse_plain(source):
                 record, field = target
                 record[field] = record[field] + "\n" + line
             continue
-        part = PART_LINE.fullmatch(marker)
+        if not editing and not sections and (info := META_LINE.fullmatch(plain)):
+            meta[META_FIELDS[info[1].casefold()]] = info[2]
+            continue
+        if not editing and not sections and re.fullmatch(r"\|[-:| ]+\|", plain):
+            continue
+        share = EACH_POINTS.fullmatch(plain) or (
+            EACH_SENTENCE.search(plain) if not question else None
+        )
+        if share and not question and not (group and group.get("prompt")):
+            each_by_part[section["id"] if section else None] = share[1].replace(
+                ",", "."
+            )
+            if EACH_POINTS.fullmatch(plain):
+                continue
+        part = PART_LINE.fullmatch(plain)
         start = (
             QUESTION_LINE.fullmatch(marker)
+            or (CODE_LINE.fullmatch(marker) if editing else None)
             or SCORED_LINE.fullmatch(marker)
             or BARE_LINE.fullmatch(marker)
         )
@@ -419,6 +695,7 @@ def parse_plain(source):
                 and (
                     PASSAGE_LINE.match(plain)
                     or re.match(r"^(?:từ|from|questions?)\b", plain, re.I)
+                    or re.match(r"^(?:mark|choose|complete)\b", plain, re.I)
                 )
             )
             or (PASSAGE_LINE.match(plain) and (complete or not question))
@@ -431,12 +708,29 @@ def parse_plain(source):
                 finish()
                 if any(s["id"].casefold() == part[1].casefold() for s in sections):
                     raise PaperError(f"Mã phần {part[1]} bị trùng.")
-                section = add_part(part[1], part[2] or f"Phần {part[1]}")
+                heading, extra = part[2].strip(), ""
+                if len(heading) > 90 and ". " in heading:
+                    heading, _, extra = heading.partition(". ")
+                section = add_part(part[1], heading or f"Phần {part[1]}")
+                section["instructions"] = extra
                 dropped += pending
                 pending.clear()
+
                 passage_end = group = question = target = None
+                target = (section, "instructions")
             elif question and (
                 END_LINE.fullmatch(plain)
+                or (
+                    SOLUTIONS_HEADING.fullmatch(plain)
+                    and SOLVED_LINE.fullmatch(upcoming[position])
+                    and any(
+                        q["id"]
+                        == str(int(SOLVED_LINE.fullmatch(upcoming[position])[1]))
+                        for s in sections
+                        for g in s["groups"]
+                        for q in g["questions"]
+                    )
+                )
                 or (
                     KEY_HEADING.fullmatch(plain)
                     and (plain.casefold().startswith("bảng") or plain.isupper())
@@ -444,7 +738,17 @@ def parse_plain(source):
             ):
                 finish()
                 group = question = target = None
-                tail = []
+                tail = [line] if SOLUTIONS_HEADING.fullmatch(plain) else []
+            elif (
+                section
+                and not section["groups"]
+                and re.match(r"^hướng dẫn\s*:", plain, re.I)
+            ):
+                value = plain.split(":", 1)[1].strip()
+                section["instructions"] = "\n".join(
+                    v for v in (section.get("instructions", ""), value) if v
+                )
+                target = (section, "instructions")
             elif passage:
                 finish()
                 section = section or add_part("I", "Phần 1")
@@ -480,10 +784,11 @@ def parse_plain(source):
                 if count > MAX_QUESTIONS:
                     raise PaperError(f"Mỗi tệp nhập tối đa {MAX_QUESTIONS} câu.")
                 section = section or add_part("I", "Phần 1")
-                qid = str(int(start[1]))
-                if passage_end is not None and int(qid) > passage_end:
+                qid = str(int(start[1])) if start[1].isdigit() else start[1]
+                if passage_end is not None and qid.isdigit() and int(qid) > passage_end:
                     passage_end = group = None
                 note, body = (start[2] or "").strip(), start[3]
+                pinned = marker.startswith("#")
                 score = SCORE_LABEL.fullmatch(note)
                 early = LEADING_SCORE.match(body)
                 if early:
@@ -498,7 +803,7 @@ def parse_plain(source):
                 question = {
                     "id": qid,
                     "body": body,
-                    "points": value[1].replace(",", ".") if value else "1",
+                    "points": value[1].replace(",", ".") if value else None,
                     "_plain": True,
                     "_open": True,
                 }
@@ -509,11 +814,15 @@ def parse_plain(source):
                         {
                             "id": f"g{len(section['groups']) + 1}",
                             "questions": [question],
+                            **({"fixed": True} if pinned else {}),
                         }
                     )
                 else:
                     group["questions"].append(question)
                 target = (question, "body")
+            elif question and (shown := PICTURE_LINE.fullmatch(plain)):
+                question["_picture"] = shown[1].upper()
+                target = None
             elif question and SOLUTION_LINE.fullmatch(plain):
                 question.setdefault("explanation", "")
                 target = (question, "explanation")
@@ -532,6 +841,8 @@ def parse_plain(source):
                     if kind not in SIMPLE_TYPES.values():
                         raise PaperError(f"Dạng câu hỏi chưa được nhận diện: {value}.")
                     question["kind"] = kind
+                    if kind in {"MT", "OR"} and not question.get("options"):
+                        target = (question, "body")
                 elif name in {"đáp án", "answer"}:
                     question["_answer"] = value
                 elif name == "điểm":
@@ -563,19 +874,28 @@ def parse_plain(source):
                 else:
                     key = "options"
                     letter = option[2] or option[3]
-                    if re.match(r"[a-d]\)", plain):
+                    if re.match(r"[*#]?[a-d]\)", plain):
                         question["_style"] = "lower"
                     entry = {
                         "id": letter.lower(),
                         "text": option[4].replace(MARKED, ""),
+                        "_upper": letter.isupper(),
+                        "_lead": plain.lstrip("*#")[:2] + " ",
                     }
-                    if option[1]:
+                    if option[1] == "#":
+                        # SmartTest: keep this option in place when mixing.
+                        question["fixed"] = True
+                    elif option[1]:
                         question.setdefault("_marked", []).append(entry["id"])
                 question.setdefault(key, []).append(entry)
                 target = (entry, "text")
             elif target:
                 record, field = target
-                record[field] = record[field] + "\n" + line
+                if field == "instructions":
+                    if plain:
+                        record[field] = (record.get(field, "") + "\n" + line).strip()
+                else:
+                    record[field] = record[field] + "\n" + line
             elif plain:
                 pending.append(line)
         except PaperError as err:
@@ -590,9 +910,32 @@ def parse_plain(source):
     dropped += pending
     warnings = []
     if tail:
-        warnings, leftovers = _attach_key_table(sections, tail)
+        warnings, leftovers = _attach_tail(sections, tail)
         dropped += leftovers
+    for s in sections:
+        share = (
+            each_by_part.get(s["id"]) or each_by_part.get(None) or meta.get("points")
+        )
+        s.setdefault("instructions", "")
+        for g in s["groups"]:
+            if "prompt" in g:
+                g["prompt"] = g["prompt"].strip()
+            for q in g["questions"]:
+                if q["points"] is None:
+                    q["points"] = (share or "1").replace(",", ".")
+                if not q["body"] and re.search(
+                    rf"\(\s*{re.escape(q['id'])}\s*\)", g.get("prompt", "")
+                ):
+                    q["body"] = f"Chỗ trống ({q['id']})"
+                if not editing and re.search(
+                    r"\[nghe\s*:", q["body"] + g.get("prompt", ""), re.I
+                ):
+                    notice = "Có bài nghe cần gắn tệp âm thanh."
+                    if notice not in warnings:
+                        warnings.append(notice)
     dropped = [re.sub(r"\s+", " ", item).strip() for item in dropped if item.strip()]
+    if editing and dropped:
+        raise PaperError(f"Dòng chưa thuộc câu nào: “{dropped[0][:80]}”.")
     if dropped:
         warnings.append(
             f"{len(dropped)} dòng ngoài câu hỏi chưa đưa vào đề: "
@@ -600,6 +943,8 @@ def parse_plain(source):
             + ("…" if len(dropped) > 4 else "")
         )
     result = {"sections": sections, "scale10": False}
+    if meta:
+        result["_meta"] = meta
     if warnings:
         result["_warnings"] = warnings
     return result
@@ -912,32 +1257,95 @@ def read_docx(raw, save_image):
             number = _numbering(archive, names)
 
             def run(node):
-                value = "".join(walk(child) for child in node)
+                return "".join(walk(child) for child in node)
+
+            def shape(node):
                 props = node.find(W + "rPr")
-                if props is None or not value.strip() or "![" in value:
-                    return value
-                align = props.find(W + "vertAlign")
-                place = align.get(W + "val") if align is not None else ""
-                if place in {"superscript", "subscript"}:
-                    raw = value.strip().replace("−", "-").replace("$", "")
-                    if not re.fullmatch(r"[A-Za-z0-9+\-=()]+", raw):
-                        raw = chr(92) + "text{" + raw + "}"
-                    return (
-                        "$"
-                        + ("^" if place == "superscript" else "_")
-                        + "{"
-                        + raw
-                        + "}$"
-                    )
-                line = props.find(W + "u")
-                if (
-                    line is not None
-                    and line.get(W + "val") not in {None, "none"}
-                    and re.match(r"\s*[A-H](?:\s*$|\s*[.)])", value)
-                ):
-                    lead = len(value) - len(value.lstrip())
-                    return value[:lead] + MARKED + value[lead:]
-                return value
+
+                def on(name):
+                    found = props.find(W + name) if props is not None else None
+                    return found is not None and found.get(W + "val") not in {
+                        "none",
+                        "0",
+                        "false",
+                    }
+
+                align = props.find(W + "vertAlign") if props is not None else None
+                return (
+                    on("u"),
+                    on("b"),
+                    on("i"),
+                    align.get(W + "val") if align is not None else "",
+                )
+
+            def flow(node, inherited=None):
+                """Yield (text, shape) for every run of a paragraph."""
+                for child in node:
+                    if child.tag == W + "r":
+                        yield walk(child), shape(child)
+                    elif child.tag in {
+                        W + "hyperlink",
+                        W + "ins",
+                        W + "smartTag",
+                        W + "sdt",
+                        W + "sdtContent",
+                    }:
+                        yield from flow(child)
+                    elif child.tag != W + "pPr":
+                        yield walk(child), None
+
+            def paragraph(node):
+                lead = number(node)
+                runs = []
+                for value, look in flow(node):
+                    if not value:
+                        continue
+                    if runs and runs[-1][1] == look and look is not None:
+                        runs[-1] = (runs[-1][0] + value, look)
+                    else:
+                        runs.append((value, look))
+                whole = lead + "".join(value for value, _ in runs)
+                label = re.match(
+                    r"\s*(?:(?:câu|question|phần|bài)\s+\w+\s*(?:[(\[][^()\[\]]{1,40}[)\]])?\s*[.:)]|[A-Ha-h][.)]|[^:]{1,20}:)",
+                    whole,
+                    re.I,
+                )
+                skip = label.end() - len(lead) if label else 0
+                solid = runs and all(
+                    look and look[1] for value, look in runs if value.strip()
+                )
+                structural = is_marker(whole) and not OPTION_LINE.match(whole.strip())
+                out, seen = [], 0
+                for value, look in runs:
+                    start, seen = seen, seen + len(value)
+                    core = value.strip()
+                    if look is None or not core or "![" in value:
+                        out.append(value)
+                        continue
+                    before = value[: len(value) - len(value.lstrip())]
+                    after = value[len(value.rstrip()) :]
+                    underline, bold, italic, place = look
+                    if place in {"superscript", "subscript"}:
+                        raw = core.replace("−", "-").replace("$", "")
+                        if not re.fullmatch(r"[A-Za-z0-9+\-=()]+", raw):
+                            raw = chr(92) + "text{" + raw + "}"
+                        sign = "^" if place == "superscript" else "_"
+                        out.append(before + f"${sign}{{{raw}}}$" + after)
+                        continue
+                    opening = re.match(r"[A-H](?:$|[.)])|[a-d](?:$|\))", core)
+                    if underline and opening:
+                        out.append(before + MARKED + core + after)
+                        continue
+                    inside = start >= skip and not structural
+                    if inside and underline and not opening:
+                        core = f"<u>{core}</u>"
+                    if inside and bold and not solid and not underline:
+                        if not re.fullmatch(r"[A-H]\s*[.)]?", core):
+                            core = f"**{core}**"
+                    if inside and italic and not bold and not underline:
+                        core = f"<i>{core}</i>"
+                    out.append(before + core + after)
+                return lead + "".join(out)
 
             def walk(node):
                 if node.tag == W + "r":
@@ -983,7 +1391,7 @@ def read_docx(raw, save_image):
             lines = []
             for item in doc.find(W + "body"):
                 if item.tag == W + "p":
-                    lines.append(number(item) + walk(item))
+                    lines.append(paragraph(item))
                 elif item.tag == W + "tbl":
                     rows = [
                         [
@@ -1003,10 +1411,41 @@ def read_docx(raw, save_image):
         ) from err
 
 
+def _markdown_bundle(raw, save_image):
+    """Read a ZIP holding one Markdown exam and the pictures it links to."""
+    from judge.utils.quiz_latex_import import project_entries, shrink_image
+
+    entries = project_entries(raw)
+    papers = [n for n in entries if n.lower().endswith((".md", ".txt"))]
+    if len(papers) != 1 or any(n.lower().endswith(".tex") for n in entries):
+        return None
+    warnings, saved = [], {}
+    try:
+        source = entries[papers[0]].decode("utf-8-sig")
+    except UnicodeDecodeError as err:
+        raise PaperError("Tệp văn bản cần dùng mã hóa UTF-8.") from err
+    folder = posixpath.dirname(papers[0])
+
+    def picture(match):
+        path = posixpath.normpath(posixpath.join(folder, match[2].strip()))
+        if path not in entries:
+            warnings.append(f"Chưa có ảnh {match[2].strip()} trong ZIP.")
+            return "[ẢNH WORD CẦN SỬA]"
+        if path not in saved:
+            saved[path] = save_image(shrink_image(entries[path]))
+        return f"![{match[1]}]({saved[path]})"
+
+    source = re.sub(r"!\[([^\]]*)\]\((?!asset:|https?:)([^)\s]+)\)", picture, source)
+    return source, list(dict.fromkeys(warnings))
+
+
 def read_source(name, raw, save_image, main=None):
-    if len(raw) > MAX_FILE:
-        raise PaperError("Tệp phải nhỏ hơn 10 MB.")
+    limit = MAX_PROJECT if name.lower().endswith(".zip") else MAX_FILE
+    if len(raw) > limit:
+        raise PaperError(f"Tệp phải nhỏ hơn {limit // 1024 // 1024} MB.")
     ext = posixpath.splitext(name.lower())[1]
+    if ext == ".zip" and (bundle := _markdown_bundle(raw, save_image)):
+        return bundle
     if ext in {".tex", ".zip"}:
         from judge.utils.quiz_latex_import import read_latex
 

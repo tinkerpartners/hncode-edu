@@ -1,6 +1,6 @@
 {% extends "quiz/paper/base.html" %}
 {% from "quiz/paper/_questions.html" import blocks %}
-{% block js_media %}<script defer src="{{ static('quiz_paper_take.js') }}?v=6"></script>{% endblock %}
+{% block js_media %}<script defer src="{{ static('quiz_paper_take.js') }}?v=20261125a"></script>{% endblock %}
 {% block paper_content %}
 <div id="paper-take" data-endpoint="{{ url('paper_work', quiz.code, session.id) }}" data-seconds="{{ seconds if seconds is not none else '' }}" data-revision="{{ session.revision }}" data-session="{{ session.id }}" data-user="{{ request.user.id }}">
   <form id="paper-csrf" hidden>{% csrf_token %}</form>

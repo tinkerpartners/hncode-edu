@@ -110,10 +110,31 @@ Migration `0281_quiz_paper` tạo bảng bản nháp, bản phát hành, lượt
 
 [Rà soát luồng và bảng quản lý Quiz v0.2](QUIZ_KIEM_THU_QUAN_LY_V02.md) mô tả quy tắc cập nhật lần giao, bảo vệ lượt đã làm, nhập/sửa tại bảng, phạm vi quyền và kết quả kiểm thử ngày 24/11/2026.
 
-## Trình soạn một trang
+## Trình soạn hai khung
 
-Trang soạn có ba thẻ: **Câu hỏi**, **Thiết lập**, **Giao bài**. Câu hiển thị như học sinh thấy và đánh dấu đáp án; bấm **Sửa** để mở biểu mẫu tại chỗ. Bản nháp tự lưu sau khoảng hai giây; nếu cửa sổ khác đã lưu bản mới hơn, trang dừng tự lưu và yêu cầu tải lại. **Cần rà** chỉ hiện các câu chưa đủ. Xóa câu, cụm hoặc phần có **Hoàn tác**. Nhập đề xong mở thẳng trang này; bảng rà cũ vẫn mở từ **⋯ → Xem dạng bảng**.
+Thẻ **Câu hỏi** chia hai khung kéo được: trái sửa, phải xem trước. Điện thoại chuyển bằng nút **Sửa / Xem**. Phạm vi sửa:
 
-Bộ đọc Word/văn bản nhận thêm: điểm ghi sau số câu, phương án chung một dòng, đáp án gạch chân hoặc có dấu `*`/`#`, dòng HẾT và bảng đáp án cuối đề, khối Lời giải, cụm a) b) c) d) đúng/sai, ngữ liệu không ghi nhãn, đánh số tự động và chỉ số trên/dưới của Word. Dòng không xếp được vào câu nào được liệt kê trong thông báo sau khi nhập.
+- **Câu**: ô nhập từng phần.
+- **Phần**, **Cả đề**: văn bản liền cùng cú pháp tệp nhập. Câu không đổi chữ giữ nguyên dữ liệu đã lưu (mã phương án, cách tráo, thẻ). Văn bản chưa đọc được không ghi đè bản trước. Khi số câu giảm, hệ thống hỏi trước và có **Hoàn tác**. Câu văn bản không biểu diễn được hiện `[giữ nguyên câu này]`.
+
+Bấm câu ở khung xem để tới đúng chỗ sửa. Dán hoặc kéo ảnh vào ô; ảnh dán thay chỗ `[HÌNH TIKZ CẦN THAY]` đầu tiên. Bản nháp tự lưu.
+
+## Cú pháp Word, Markdown và khung văn bản
+
+- `Câu 1 (0,5 điểm) [TH].`, `Điểm mỗi câu: 0,25` dưới tên phần, khối `---` hoặc bảng đầu tệp cho tên đề, môn, thời gian.
+- Đáp án: Word gạch chân chữ cái, Markdown `*B.`, hoặc `Đáp án: B`, hoặc bảng sau `HẾT`. Các cách mâu thuẫn thì câu được đánh dấu cần rà.
+- Đúng/sai: `*a)` là ý đúng. `#D.` giữ vị trí phương án khi tráo.
+- `Đáp án: 3,14 ± 0,01`, `[[Hà Nội / Hanoi]]`, `Phương án trong hình: A-D`, `Loại: Ghép cặp` với `trái = phải`, `Loại: Sắp xếp` với các dòng `1.` `2.`.
+- Ngữ liệu theo khoảng câu, chỗ trống đánh số, câu sắp xếp có ý a. b. c., mục `LỜI GIẢI` cuối đề. `\` đầu dòng để giữ nguyên dòng giống cấu trúc.
+- ZIP gồm một tệp `.md` và ảnh; ZIP LaTeX tối đa 30 MB, ảnh lớn tự thu nhỏ.
+- LaTeX: thêm mẫu `problem` / `proof` / `solution` với đáp án `{{{...}}}`. TikZ không được chạy trên máy chủ, hiện chỗ cần thay ảnh. Một câu lỗi không dừng cả tệp.
 
 Trả lời ngắn coi `2,5` và `2.5` là cùng một số.
+
+## Bài nghe
+
+Gắn MP3/M4A (tối đa 7 MB) vào ngữ liệu, chọn số lượt nghe. Lượt được đếm trong lượt làm trên máy chủ nên tải lại trang không thêm lượt. Giới hạn này chặn thao tác thông thường, không chống ghi âm lại. Không thêm migration.
+
+## Khung đề tốt nghiệp
+
+Trong **Thiết lập**, khung đặt thời lượng và điểm mỗi câu theo phần, hiện số câu còn thiếu cạnh tên phần.

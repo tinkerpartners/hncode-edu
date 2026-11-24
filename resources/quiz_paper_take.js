@@ -443,4 +443,49 @@
         tick();
         setInterval(tick, 350);
     }
+
+    for (const box of root.querySelectorAll('.paper-audio[data-plays]')) {
+        const button = box.querySelector('[data-audio-play]');
+        if (!button) continue;
+        const note = box.querySelector('[data-audio-note]');
+        const bar = box.querySelector('progress');
+        let left = Number(box.dataset.left);
+        let sound = null;
+        const show = text => { note.textContent = text; };
+        button.disabled = left < 1;
+        if (left < 1) show('Đã hết lượt nghe');
+        button.addEventListener('click', async () => {
+            button.disabled = true;
+            try {
+                if (!sound) {
+                    show('Đang tải bài nghe…');
+                    const response = await fetch(box.dataset.audio, {credentials: 'same-origin'});
+                    if (!response.ok) throw new Error('Chưa tải được bài nghe. Bấm nghe để thử lại.');
+                    sound = new Audio(URL.createObjectURL(await response.blob()));
+                    sound.addEventListener('timeupdate', () => { if (sound.duration) bar.value = sound.currentTime / sound.duration; });
+                    sound.addEventListener('ended', () => {
+                        bar.value = 0;
+                        button.disabled = left < 1;
+                        show(left < 1 ? 'Đã hết lượt nghe' : 'Còn ' + left + ' lượt');
+                    });
+                }
+                // The turn is counted only once the recording is ready to play.
+                const response = await fetch(root.dataset.endpoint, {
+                    method: 'POST', credentials: 'same-origin',
+                    headers: {'Content-Type': 'application/json', 'X-CSRFToken': form.querySelector('[name=csrfmiddlewaretoken]').value},
+                    body: JSON.stringify({play: box.dataset.key}),
+                });
+                const result = await response.json();
+                if (result.result) { window.location.assign(result.result); return; }
+                if (!response.ok) { left = 0; throw new Error(result.error); }
+                left = result.left;
+                sound.currentTime = 0;
+                await sound.play();
+                show('Đang phát · còn ' + left + ' lượt');
+            } catch (error) {
+                show(error.message || 'Chưa phát được bài nghe.');
+                button.disabled = left < 1;
+            }
+        });
+    }
 })();

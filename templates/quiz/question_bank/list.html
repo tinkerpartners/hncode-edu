@@ -16,20 +16,24 @@
     {% endif %}
     <form class="quiz-workspace-filters{% if not show_groups %} quiz-compact-filters{% endif %}" id="filter-form" method="get">
       <label>{{ 'Tìm mục đã lưu' if show_groups else 'Tìm câu hỏi' }}<input type="search" id="search-question" name="search" value="{{ search or '' }}" placeholder="Tên, kiến thức hoặc thẻ"></label>
-      <label>Lĩnh vực<input name="subject" value="{{ selected_subject }}" maxlength="100" placeholder="Ví dụ Toán"></label>
       {% if show_groups %}<input type="hidden" name="kind" value="groups">{% endif %}
       <label>Dạng câu hỏi<select name="type" id="question-type">
         <option value="">Tất cả dạng</option>
         {% for value, label in question_types %}<option value="{{ value }}"{% if selected_type == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
       </select></label>
       {% if not show_groups %}
+        {% if selected_author %}<input type="hidden" name="author" value="{{ selected_author }}">{% endif %}
+      {% endif %}
+      <details class="quiz-filter-more"{% if selected_subject or request.GET.get('public') %} open{% endif %}><summary>Lọc thêm</summary><div class="paper-form-grid paper-expand">
+      <label>Lĩnh vực<input name="subject" value="{{ selected_subject }}" maxlength="100" placeholder="Ví dụ Toán"></label>
+      {% if not show_groups %}
         <label>Hiển thị<select name="public" id="question-public">
           <option value="">Tất cả</option>
           <option value="true"{% if request.GET.get('public') == 'true' %} selected{% endif %}>Công khai</option>
           <option value="false"{% if request.GET.get('public') == 'false' %} selected{% endif %}>Riêng tư</option>
         </select></label>
-        {% if selected_author %}<input type="hidden" name="author" value="{{ selected_author }}">{% endif %}
       {% endif %}
+      </div></details>
       <div class="quiz-filter-actions"><button type="submit">Lọc</button>{% if search or selected_type or selected_subject or selected_author or request.GET.get('public') %}<a class="paper-button" href="{{ url('question_bank_list') }}{{ '?kind=groups' if show_groups }}">Xóa lọc</a>{% endif %}</div>
     </form>
     <div class="quiz-table-wrap" role="region" aria-label="Ngân hàng câu hỏi" tabindex="0">

@@ -15,12 +15,28 @@
     let editing = null;
     let editingSection = null;
     let onlyIssues = false;
+    let onlyCurrent = false;
+    let scope = 'q';
+    let selected = null;
+    let textBase = null;
+    let textTimer = 0;
+    let textRun = 0;
+    let textPending = false;
+    let previewTimer = 0;
+    const frames = {
+        toan: ['Toán', 90, [12, '0.25'], [4, '1'], [6, '0.5']],
+        khtn: ['Vật lí, Hóa học, Sinh học, Địa lí', 50, [18, '0.25'], [4, '1'], [6, '0.25']],
+        khxh: ['Lịch sử, GDKT và PL, Công nghệ, Tin học', 50, [24, '0.25'], [4, '1']],
+        anh: ['Ngoại ngữ', 50, [40, '0.25']],
+    };
+    const frameTitles = ['Trắc nghiệm nhiều lựa chọn', 'Trắc nghiệm đúng sai', 'Trả lời ngắn'];
     let autosave = 0;
     let saveBlocked = false;
     let undo = null;
     const rendered = new Map();
     const bankOrigins = new WeakMap();
     const questionForms = new WeakMap();
+    const cards = new Map();
     let choiceGroup = 0;
     let groupToSave;
     let issues = [];
@@ -108,20 +124,54 @@
         message('Câu này ' + item.issue + '.', true);
     }
 
-    function openQuestion(q) {
+    function place(q) {
+        for (const section of data.sections) for (const group of section.groups) if (group.questions.includes(q)) return {section, group};
+        return null;
+    }
+
+    function reveal(node, container) {
+        if (!node) return;
+        const box = container.getBoundingClientRect();
+        const at = node.getBoundingClientRect();
+        if (at.top < box.top + 8 || at.bottom > box.bottom - 8) container.scrollTop += at.top - box.top - 12;
+    }
+
+    function select(q) {
+        selected = q;
+        for (const [other, card] of cards) card.classList.toggle('is-current', other === q);
+        for (const button of byId('paper-outline').querySelectorAll('button')) button.setAttribute('aria-current', button.peQuestion === q);
+        if (onlyCurrent) renderPreview();
+        reveal(cards.get(q), byId('paper-sections'));
+    }
+
+    function openQuestion(q, focus = true) {
+        if (scope !== 'q') {
+            const spot = place(q);
+            if (scope === 'p' && spot && textBase && spot.section.id !== textBase.id) loadText(spot.section).then(() => jumpText(q));
+            else jumpText(q);
+            select(q);
+            return;
+        }
         editing = q;
         editingSection = null;
-        render();
-        const card = questionForms.get(q);
-        if (!card) return;
-        card.scrollIntoView({block: 'start'});
-        card.querySelector('textarea')?.focus({preventScroll: true});
+        selected = q;
+        showPane('edit');
+        renderPane();
+        select(q);
+        if (focus) byId('paper-pane').querySelector('textarea')?.focus({preventScroll: true});
+    }
+
+    function showPane(name) {
+        byId('paper-split').dataset.show = name;
+        for (const button of root.querySelectorAll('[data-pane]')) button.setAttribute('aria-pressed', button.dataset.pane === name);
     }
 
     function mark() {
         dirty = true;
         generation += 1;
         updateTotals();
+        clearTimeout(previewTimer);
+        previewTimer = setTimeout(renderPreview, 350);
         clearTimeout(autosave);
         if (saveBlocked) return;
         message('Đang soạn…');
@@ -159,6 +209,7 @@
 
     function renderAgain() {
         mark();
+        clearTimeout(previewTimer);
         render();
     }
 
@@ -207,31 +258,102 @@
         SA: 'Ví dụ Hà Nội / Hanoi', NU: 'Ví dụ -0,5',
     };
 
-    function mediaInput(label, object, key, rows) {
-        const wrapper = element('div', null, 'paper-form');
-        const field = input(label, object[key], val => { object[key] = val; }, {rows});
+    function replaceMark(value, image) {
+        const marks = ['[HÌNH TIKZ CẦN THAY]', '[ẢNH WORD CẦN SỬA]'];
+        const mark = marks.find(m => value.includes(m));
+        return mark ? value.replace(mark, image) : null;
+    }
+
+    async function uploadImage(file) {
+        const fd = new FormData();
+        fd.append('image', file);
+        return (await api(root.dataset.import, fd)).image;
+    }
+
+    function acceptImages(field, store) {
+        const take = async file => {
+            message('Đang tải ảnh…');
+            try {
+                const image = await uploadImage(file);
+                const swapped = replaceMark(field.value, image);
+                if (swapped !== null) field.value = swapped;
+                else field.setRangeText('\n\n' + image + '\n', field.selectionStart, field.selectionEnd, 'end');
+                store(field.value);
+                message('Đã chèn ảnh.');
+            } catch (err) { message(err.message, true); }
+        };
+        const image = list => [...(list || [])].find(item => item.type.startsWith('image/'));
+        field.addEventListener('paste', event => {
+            const file = image(event.clipboardData?.files);
+            if (file) { event.preventDefault(); take(file); }
+        });
+        field.addEventListener('drop', event => {
+            const file = image(event.dataTransfer?.files);
+            if (file) { event.preventDefault(); take(file); }
+        });
+        return take;
+    }
+
+    function picker(accept, take) {
         const upload = element('input');
         upload.type = 'file';
-        upload.accept = 'image/png,image/jpeg,image/webp,image/gif';
+        upload.accept = accept;
         upload.hidden = true;
         upload.addEventListener('change', async () => {
-            if (!upload.files[0]) return;
-            const fd = new FormData();
-            fd.append('image', upload.files[0]);
-            try {
-                const result = await api(root.dataset.import, fd);
-                object[key] = (object[key] || '') + '\n\n' + result.image + '\n';
-                field.querySelector('textarea').value = object[key];
-                mark();
-                message('Đã chèn ảnh riêng tư vào đề.');
-            } catch (err) {
-                message(err.message, true);
-            } finally {
-                upload.value = '';
-            }
+            if (upload.files[0]) await take(upload.files[0]);
+            upload.value = '';
         });
-        wrapper.append(field, action('Chèn ảnh', () => upload.click(), 'paper-quiet'), upload);
+        return upload;
+    }
+
+    function mediaInput(label, object, key, rows) {
+        const wrapper = element('div', null, 'paper-form');
+        const set = value => {
+            object[key] = value;
+            if (object.import_issues && !value.includes('[HÌNH TIKZ CẦN THAY]')) {
+                object.import_issues = object.import_issues.filter(text => !text.startsWith('Câu có hình vẽ bằng TikZ'));
+                if (!object.import_issues.length) delete object.import_issues;
+            }
+        };
+        const field = input(label, object[key], set, {rows});
+        const textarea = field.querySelector('textarea');
+        const take = acceptImages(textarea, value => { set(value); renderAgain(); });
+        const upload = picker('image/png,image/jpeg,image/webp,image/gif', take);
+        const bar = element('div', null, 'paper-inline');
+        bar.append(action('Chèn ảnh', () => upload.click(), 'paper-quiet'), element('small', 'hoặc dán ảnh vào ô', 'pe-meta'));
+        wrapper.append(field, bar, upload);
         return wrapper;
+    }
+
+    function audioInput(group) {
+        const box = element('fieldset', null, 'pe-fieldset');
+        box.append(element('legend', 'Bài nghe'));
+        const upload = picker('.mp3,.m4a,audio/mpeg,audio/mp4', async file => {
+            message('Đang tải bài nghe…');
+            try {
+                const fd = new FormData();
+                fd.append('audio', file);
+                const result = await api(root.dataset.import, fd);
+                const note = /\[nghe\s*:[^\]]*?(\d+)\s*lượt[^\]]*\]/i.exec(group.prompt || '');
+                group.audio = {asset: result.audio, plays: group.audio?.plays ?? (note ? Number(note[1]) : 2)};
+                group.prompt = (group.prompt || '').replace(/\[nghe\s*:[^\]]*\]/ig, '').trim();
+                renderAgain();
+            } catch (err) { message(err.message, true); }
+        });
+        const bar = element('div', null, 'paper-inline');
+        bar.append(action(group.audio ? 'Đổi tệp' : 'Tải MP3 hoặc M4A', () => upload.click()), upload);
+        if (group.audio) {
+            bar.append(action('Gỡ bài nghe', () => { delete group.audio; renderAgain(); }, 'paper-quiet paper-danger'));
+            const sound = element('audio');
+            sound.controls = true;
+            sound.preload = 'none';
+            sound.src = root.dataset.save.replace(/save\/$/, 'asset/' + group.audio.asset.slice(6) + '/');
+            box.append(sound);
+            box.append(answerSelect('Số lượt nghe', String(group.audio.plays), [['0', 'Không giới hạn'], ['1', '1 lượt'], ['2', '2 lượt'], ['3', '3 lượt']],
+                value => { group.audio.plays = Number(value || 0); }));
+        }
+        box.append(bar, element('small', 'Tối đa 7 MB. Khi có giới hạn, học sinh không tua được và tải lại trang không thêm lượt.', 'pe-meta'));
+        return box;
     }
 
     function answerSelect(label, value, choices, onChange) {
@@ -434,7 +556,8 @@
     function questionCard(section, group, q, number) {
         const card = element('article', null, 'pe-card');
         card.tabIndex = -1;
-        questionForms.set(q, card);
+        cards.set(q, card);
+        card.classList.toggle('is-current', selected === q);
         const issue = questionIssue(q);
         card.classList.toggle('has-issue', Boolean(issue));
         const head = element('header');
@@ -468,7 +591,8 @@
                 const row = element('li');
                 const right = ['MC', 'MA'].includes(q.kind) && Array.isArray(q.key) && q.key.includes(option.id);
                 row.classList.toggle('is-key', right);
-                row.append(element('b', String.fromCharCode(65 + index)), paint(element('div'), option.text || '…'));
+                const letter = String.fromCharCode(65 + index);
+                row.append(element('b', letter), paint(element('div'), option.text === letter ? '(trong hình)' : option.text || '…'));
                 if (right) row.append(element('span', '✓ Đáp án', 'pe-key'));
                 if (q.kind === 'TG' && typeof q.key?.[option.id] === 'boolean') row.append(element('span', q.key[option.id] ? 'Đúng' : 'Sai', 'pe-key'));
                 if (q.kind === 'MT' && q.key?.[option.id]) {
@@ -481,8 +605,8 @@
             card.append(element('p', 'Đáp án: ' + (answerLine(q) || 'chưa có'), 'pe-answer'));
         }
         if (q.explanation?.trim()) card.append(element('p', 'Có lời giải', 'pe-answer'));
-        card.addEventListener('dblclick', event => {
-            if (!event.target.closest('button,summary,a')) openQuestion(q);
+        card.addEventListener('click', event => {
+            if (!event.target.closest('button,summary,a,details,audio') && !String(window.getSelection())) openQuestion(q, false);
         });
         return card;
     }
@@ -492,7 +616,7 @@
         card.tabIndex = -1;
         questionForms.set(q, card);
         const heading = element('header', null, 'paper-heading');
-        heading.append(element('strong', 'Câu ' + number), action('Xong', () => { editing = null; render(); questionForms.get(q)?.focus({preventScroll: true}); }, 'paper-primary'));
+        heading.append(element('strong', 'Câu ' + number), stepper(q));
         const grid = element('div', null, 'pe-basics');
         const kind = element('label', 'Dạng câu');
         const select = element('select');
@@ -572,15 +696,26 @@
         return card;
     }
 
+    function stepper(q) {
+        const all = data.sections.flatMap(s => s.groups.flatMap(g => g.questions));
+        const at = all.indexOf(q);
+        const bar = element('div', null, 'paper-inline');
+        for (const [caption, label, dir] of [['←', 'Câu trước', -1], ['→', 'Câu sau', 1]]) {
+            const button = action(caption, () => openQuestion(all[at + dir]));
+            button.setAttribute('aria-label', label);
+            button.disabled = !all[at + dir];
+            bar.append(button);
+        }
+        return bar;
+    }
+
     function passageBlock(section, group) {
         const box = element('div', null, 'pe-passage');
         const head = element('header');
-        head.append(element('strong', group.title || 'Ngữ liệu chung'), element('span', group.questions.length + ' câu', 'pe-meta'));
+        head.append(element('strong', group.title || (group.audio ? 'Bài nghe' : 'Ngữ liệu chung')), element('span', group.questions.length + ' câu', 'pe-meta'));
         const tools = element('div', null, 'pe-tools');
         const at = section.groups.indexOf(group);
-        tools.append(editing === group
-            ? action('Xong', () => { editing = null; render(); }, 'paper-primary')
-            : action('Sửa ngữ liệu', () => { editing = group; render(); }));
+        tools.append(action('Sửa', () => openGroup(group)));
         tools.append(menu('Thao tác khác với ngữ liệu', [
             ['Thêm câu vào ngữ liệu', () => { const q = newQuestion(section); group.questions.push(q); mark(); openQuestion(q); }],
             ['Đưa lên', () => move(section.groups, group, -1), {disabled: at <= 0}],
@@ -590,10 +725,24 @@
         ]));
         head.append(tools);
         box.append(head);
-        if (editing === group) {
-            box.append(input('Tên (tùy chọn)', group.title, v => { group.title = v; }), mediaInput('Nội dung ngữ liệu', group, 'prompt', 6),
-                input('Giữ vị trí khi tráo câu', group.fixed, v => { group.fixed = v; }, {type: 'checkbox'}));
-        } else if (group.prompt) box.append(paint(element('div'), group.prompt));
+        if (group.audio) box.append(element('p', group.audio.plays ? 'Bài nghe · ' + group.audio.plays + ' lượt' : 'Bài nghe · không giới hạn lượt', 'pe-answer'));
+        if (group.prompt) box.append(paint(element('div'), group.prompt));
+        return box;
+    }
+
+    function openGroup(group) {
+        if (scope !== 'q') setScope('q');
+        editing = group;
+        editingSection = null;
+        showPane('edit');
+        renderPane();
+    }
+
+    function groupFields(group) {
+        const box = element('div', null, 'paper-form pe-editing');
+        box.append(element('strong', 'Ngữ liệu chung'), input('Tên (tùy chọn)', group.title, v => { group.title = v; }),
+            mediaInput('Nội dung ngữ liệu', group, 'prompt', 10), audioInput(group),
+            input('Giữ vị trí khi tráo câu', group.fixed, v => { group.fixed = v; }, {type: 'checkbox'}));
         return box;
     }
 
@@ -611,12 +760,13 @@
             if (!/^\d+(\.\d{1,2})?$/.test(value)) { message('Nhập điểm, ví dụ 0,25.', true); return; }
             for (const group of section.groups) for (const q of group.questions) q.points = value;
             renderAgain();
+            message('Đã đặt điểm cho cả phần.');
         }));
         const choices = element('div', null, 'paper-inline');
         choices.append(input('Tráo thứ tự câu', section.shuffle, v => { section.shuffle = v; }, {type: 'checkbox'}),
             input('Tráo phương án', section.shuffle_choices, v => { section.shuffle_choices = v; }, {type: 'checkbox'}));
         box.append(grid, input('Hướng dẫn của phần', section.instructions, v => { section.instructions = v; }, {rows: 2}), each, choices,
-            action('Xong', () => { editingSection = null; render(); }, 'paper-primary'));
+            element('span'));
         return box;
     }
 
@@ -626,25 +776,184 @@
         outline.replaceChildren();
         let number = 0;
         for (const section of data.sections) {
-            const block = element('div');
-            block.append(element('strong', section.title || 'Phần'));
             const row = element('div', null, 'pe-numbers');
+            row.append(element('strong', section.title || 'Phần'));
             for (const group of section.groups) for (const q of group.questions) {
                 number++;
-                const jump = action(String(number), () => {
-                    if (onlyIssues) { onlyIssues = false; render(); }
-                    const card = questionForms.get(q);
-                    card?.scrollIntoView({block: 'center', behavior: 'smooth'});
-                    card?.focus({preventScroll: true});
-                });
+                const jump = action(String(number), () => openQuestion(q));
                 const issue = questionIssue(q);
+                jump.peQuestion = q;
                 jump.classList.toggle('has-issue', Boolean(issue));
+                jump.setAttribute('aria-current', selected === q);
                 jump.setAttribute('aria-label', 'Tới câu ' + number + (issue ? ', ' + issue : ''));
                 row.append(jump);
             }
-            block.append(row);
-            outline.append(block);
+            outline.append(row);
         }
+    }
+
+    function setScope(name) {
+        if (textPending && !window.confirm('Văn bản đang có thay đổi chưa nhận được. Bỏ phần chưa nhận?')) return;
+        textPending = false;
+        clearTimeout(textTimer);
+        textRun++;
+        scope = name;
+        for (const button of root.querySelectorAll('[data-scope]')) button.setAttribute('aria-pressed', button.dataset.scope === name);
+        if (name === 'q') {
+            textBase = null;
+            if (selected && place(selected)) editing = selected;
+            render();
+            return;
+        }
+        editing = editingSection = null;
+        loadText((selected && place(selected)?.section) || data.sections[0]);
+    }
+
+    async function loadText(section) {
+        const run = ++textRun;
+        textBase = scope === 'a' ? {id: null} : {id: section?.id};
+        const pane = byId('paper-pane');
+        pane.replaceChildren(element('p', 'Đang mở văn bản…', 'pe-meta'));
+        const sections = scope === 'a' ? data.sections : [section];
+        try {
+            const result = await api(root.dataset.save, {action: 'to_text', sections});
+            if (run !== textRun) return;
+            buildText(result.text);
+        } catch (err) { if (run === textRun) pane.replaceChildren(element('p', err.message, 'paper-error')); }
+    }
+
+    function buildText(text) {
+        const pane = byId('paper-pane');
+        pane.replaceChildren();
+        const head = element('div', null, 'paper-heading');
+        if (scope === 'p' && data.sections.length > 1) {
+            const pick = element('select');
+            pick.setAttribute('aria-label', 'Phần đang sửa');
+            data.sections.forEach(s => { const o = element('option', s.title || s.id); o.value = s.id; o.selected = s.id === textBase.id; pick.append(o); });
+            pick.addEventListener('change', () => {
+                if (textPending && !window.confirm('Bỏ phần văn bản chưa nhận được?')) { pick.value = textBase.id; return; }
+                textPending = false;
+                clearTimeout(textTimer);
+                loadText(data.sections.find(s => s.id === pick.value));
+            });
+            head.append(pick);
+        } else head.append(element('strong', scope === 'a' ? 'Cả đề' : 'Phần này'));
+        const help = element('details', null, 'pe-help');
+        help.append(element('summary', 'Cách viết'));
+        help.append(element('pre', 'Câu 1 (0,5 điểm). Nội dung\n*A. Phương án đúng\nB. Phương án khác\n\nCâu 2. Xét các mệnh đề\n*a) Ý đúng\nb) Ý sai\n\nCâu 3. Tính\nĐáp án: 2,5\n\nCâu 4. Thủ đô là [[Hà Nội / Hanoi]].\n\nLời giải\nNội dung lời giải\n\nNgữ liệu: đoạn văn chung\nHết ngữ liệu'));
+        head.append(help);
+        const area = element('textarea', null, 'pe-text');
+        area.id = 'paper-text';
+        area.spellcheck = false;
+        area.setAttribute('aria-label', 'Văn bản đề');
+        area.value = text;
+        const bar = element('div', null, 'paper-inline');
+        const upload = picker('image/png,image/jpeg,image/webp,image/gif', acceptImages(area, () => queueText()));
+        bar.append(action('Chèn ảnh', () => upload.click(), 'paper-quiet'), upload);
+        const state = element('div', null, 'pe-text-state');
+        state.id = 'paper-text-state';
+        state.setAttribute('role', 'status');
+        state.textContent = 'Dấu * đánh dấu đáp án. Bấm một câu bên phải để tới đúng chỗ.';
+        area.addEventListener('input', queueText);
+        for (const type of ['click', 'keyup']) area.addEventListener(type, () => { const q = textQuestion(area); if (q && q !== selected) select(q); });
+        pane.append(head, area, bar, state);
+        if (selected) jumpText(selected, false);
+    }
+
+    function queueText() {
+        textPending = true;
+        clearTimeout(autosave);
+        byId('paper-text-state').classList.remove('paper-error');
+        byId('paper-text-state').textContent = 'Đang gõ…';
+        clearTimeout(textTimer);
+        textTimer = setTimeout(applyText, 700);
+    }
+
+    async function applyText(accept = false) {
+        const run = ++textRun;
+        const area = byId('paper-text');
+        const state = byId('paper-text-state');
+        if (!area) return false;
+        const index = textBase.id === null ? -1 : data.sections.findIndex(s => s.id === textBase.id);
+        const old = index < 0 ? data.sections : [data.sections[index]];
+        let result;
+        try { result = await api(root.dataset.save, {action: 'from_text', text: area.value, sections: old}); }
+        catch (err) {
+            if (run !== textRun) return false;
+            state.classList.add('paper-error');
+            state.textContent = err.message + ' Bản trước đó vẫn được giữ.';
+            return false;
+        }
+        if (run !== textRun) return false;
+        if (result.removed.length && accept !== true) {
+            state.classList.add('paper-error');
+            state.replaceChildren(element('span', 'Văn bản mới bỏ ' + result.removed.length + ' câu: ' + result.removed.slice(0, 8).join(', ') + '. '),
+                action('Bỏ các câu này', () => applyText(true), 'paper-danger'),
+                action('Khôi phục văn bản', () => { textPending = false; loadText(data.sections[index]); }));
+            return false;
+        }
+        const key = selected && place(selected) ? place(selected).section.id + '/' + selected.id : null;
+        const before = data.sections;
+        if (index < 0) data.sections = result.sections;
+        else {
+            const others = data.sections.filter((_, i) => i !== index).map(s => s.id.toLowerCase());
+            if (result.sections.some(s => others.includes(s.id.toLowerCase()))) {
+                state.classList.add('paper-error');
+                state.textContent = 'Mã phần trùng với phần khác của đề.';
+                return false;
+            }
+            data.sections = [...before.slice(0, index), ...result.sections, ...before.slice(index + 1)];
+            textBase = {id: result.sections[0].id};
+        }
+        textPending = false;
+        selected = null;
+        for (const s of data.sections) for (const g of s.groups) for (const q of g.questions) if (s.id + '/' + q.id === key) selected = q;
+        state.classList.remove('paper-error');
+        state.textContent = 'Đã nhận' + (result.added ? ' · thêm ' + result.added + ' câu' : '') + (result.removed.length ? ' · bỏ ' + result.removed.length + ' câu' : '');
+        mark();
+        if (result.removed.length) {
+            undo = () => { data.sections = before; loadText(data.sections.find(s => s.id === textBase.id) || data.sections[0]); };
+            byId('paper-undo').hidden = false;
+            byId('paper-undo-text').textContent = 'Đã bỏ ' + result.removed.length + ' câu.';
+        }
+        return true;
+    }
+
+    function textMarks(area) {
+        const marks = [];
+        const pattern = /^(?:#{1,6}\s+)?(?:(phần)\s+([\w-]+)\s*[.)\-–:]|#?câu\s+([\w-]+)\s*(?:[([][^()[\]]{1,40}[)\]])?\s*[.:])/gimu;
+        let part = textBase.id;
+        for (const match of area.value.matchAll(pattern)) {
+            if (match[1]) part = match[2];
+            else marks.push({at: match.index, part, id: match[3]});
+        }
+        return marks;
+    }
+
+    function textQuestion(area) {
+        const found = textMarks(area).filter(m => m.at <= area.selectionStart).at(-1);
+        if (!found) return null;
+        for (const s of data.sections) if (!found.part || s.id.toLowerCase() === String(found.part).toLowerCase()) for (const g of s.groups) for (const q of g.questions) if (q.id === found.id) return q;
+        return null;
+    }
+
+    function jumpText(q, focus = true) {
+        const area = byId('paper-text');
+        const spot = place(q);
+        if (!area || !spot) return;
+        const found = textMarks(area).find(m => m.id === q.id && (!m.part || String(m.part).toLowerCase() === spot.section.id.toLowerCase()));
+        if (!found) return;
+        showPane('edit');
+        area.setSelectionRange(found.at, found.at);
+        // A hidden copy measures wrapped lines, which scrollTop needs.
+        const copy = element('div', area.value.slice(0, found.at), 'pe-text pe-measure');
+        const look = getComputedStyle(area);
+        for (const name of ['fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft']) copy.style[name] = look[name];
+        copy.style.width = area.clientWidth + 'px';
+        area.after(copy);
+        area.scrollTop = Math.max(0, copy.scrollHeight - 40);
+        copy.remove();
+        if (focus) area.focus({preventScroll: true});
     }
 
     function showTab(name) {
@@ -688,62 +997,103 @@
         }
     }
 
+    function frameCount(index) {
+        const frame = frames[data.frame];
+        return frame && frame[index + 2] ? frame[index + 2][0] : null;
+    }
+
     function render() {
+        renderPreview();
+        renderPane();
+    }
+
+    function renderPane() {
+        if (scope !== 'q') return;
+        const pane = byId('paper-pane');
+        const top = pane.scrollTop;
+        const same = pane.peShown === (editingSection || editing);
+        pane.replaceChildren();
+        const questions = data.sections.flatMap(s => s.groups.flatMap(g => g.questions));
+        if (editing && editing.questions ? !data.sections.some(s => s.groups.includes(editing)) : editing && !questions.includes(editing)) editing = null;
+        if (editingSection && !data.sections.includes(editingSection)) editingSection = null;
+        if (editingSection) pane.append(sectionSettings(editingSection));
+        else if (editing?.questions) pane.append(groupFields(editing));
+        else if (editing) {
+            const spot = place(editing);
+            pane.append(questionFields(spot.group, editing, questions.indexOf(editing) + 1));
+        } else pane.append(element('p', questions.length ? 'Chọn một câu ở khung xem để sửa, hoặc chuyển sang Phần, Cả đề để sửa bằng văn bản.' : 'Nhập tệp, lấy từ ngân hàng, thêm câu, hoặc chuyển sang Cả đề để dán đề vào.', 'pe-empty'));
+        pane.peShown = editingSection || editing;
+        pane.scrollTop = same ? top : 0;
+    }
+
+    function renderPreview() {
         const area = byId('paper-sections');
+        const top = area.scrollTop;
+        const active = document.activeElement;
+        const menuOpen = area.contains(active) && active.closest('.pe-menu[open]');
+        if (menuOpen) { previewTimer = setTimeout(renderPreview, 800); return; }
         area.replaceChildren();
-        if (!data.sections.some(s => s.groups.length)) {
-            area.append(element('p', 'Đề chưa có câu nào. Nhập tệp Word, dán nội dung, lấy từ ngân hàng hoặc thêm câu bên dưới.', 'pe-empty'));
-            ensureSection();
-        }
-        if (onlyIssues && !editing && !data.sections.some(s => s.groups.some(g => g.questions.some(questionIssue)))) onlyIssues = false;
+        cards.clear();
+        if (!data.sections.length) ensureSection();
+        if (!data.sections.some(s => s.groups.length)) area.append(element('p', 'Đề chưa có câu nào.', 'pe-empty'));
+        if (onlyIssues && !data.sections.some(s => s.groups.some(g => g.questions.some(questionIssue)))) onlyIssues = false;
+        const only = onlyCurrent && selected ? place(selected) : null;
         let number = 0;
         data.sections.forEach((section, index) => {
             const box = element('section', null, 'pe-section');
             const list = section.groups.flatMap(g => g.questions);
             const sum = list.reduce((n, q) => n + (Number(String(q.points).replace(',', '.')) || 0), 0);
             const head = element('header', null, 'pe-section-head');
-            head.append(element('h2', section.title || 'Phần ' + (index + 1)),
-                element('span', list.length + ' câu · ' + sum.toLocaleString('vi-VN', {maximumFractionDigits: 2}) + ' điểm', 'pe-meta'));
+            const expected = frameCount(index);
+            const count = element('span', (expected ? list.length + '/' + expected : list.length) + ' câu · ' + sum.toLocaleString('vi-VN', {maximumFractionDigits: 2}) + ' điểm', 'pe-meta');
+            if (expected && expected !== list.length) count.classList.add('pe-issue');
+            head.append(element('h2', section.title || 'Phần ' + (index + 1)), count);
             head.append(menu('Thao tác với ' + (section.title || 'phần'), [
-                ['Tên, điểm và cách tráo', () => { editingSection = section; render(); }],
+                ['Tên, điểm và cách tráo', () => { if (scope !== 'q') setScope('q'); editingSection = section; showPane('edit'); renderPane(); }],
                 ['Đưa phần lên', () => move(data.sections, section, -1), {disabled: index === 0}],
                 ['Đưa phần xuống', () => move(data.sections, section, 1), {disabled: index === data.sections.length - 1}],
                 ['Xóa phần', () => removeFrom(data, 'sections', section, 'Đã xóa phần.'), {danger: true}],
             ]));
-            box.append(head);
-            if (editingSection === section) box.append(sectionSettings(section));
+            if (!only) {
+                box.append(head);
+                if (section.instructions) box.append(paint(element('div', null, 'pe-answer'), section.instructions));
+            }
             for (const group of section.groups) {
-                const cluster = group.prompt || group.title || group.questions.length !== 1 || editing === group;
+                const cluster = group.prompt || group.title || group.audio || group.questions.length !== 1;
                 const holder = cluster ? element('div', null, 'pe-cluster') : box;
-                const cards = [];
+                const shown = [];
                 for (const q of group.questions) {
                     number++;
-                    if (onlyIssues && !questionIssue(q) && editing !== q) continue;
-                    cards.push(editing === q ? questionFields(group, q, number) : questionCard(section, group, q, number));
+                    if (only && q !== selected) continue;
+                    if (onlyIssues && !questionIssue(q) && selected !== q) continue;
+                    shown.push(questionCard(section, group, q, number));
                 }
-                if (onlyIssues && !cards.length) continue;
+                if ((onlyIssues || only) && !shown.length) continue;
                 if (cluster) { holder.append(passageBlock(section, group)); box.append(holder); }
-                holder.append(...cards);
+                holder.append(...shown);
             }
-            if (!onlyIssues) {
+            if (!onlyIssues && !only) {
                 const add = element('div', null, 'pe-add');
                 add.append(action('+ Thêm câu', () => {
-                    const last = list.at(-1);
-                    const q = newQuestion(section, last?.kind || 'MC');
+                    const q = newQuestion(section, list.at(-1)?.kind || 'MC');
                     newGroup(section, [q]);
+                    if (scope !== 'q') setScope('q');
                     mark();
+                    renderPreview();
                     openQuestion(q);
-                }), action('+ Ngữ liệu chung', () => {
-                    const q = newQuestion(section);
-                    editing = newGroup(section, [q]);
-                    renderAgain();
+                }), action('+ Ngữ liệu, bài nghe', () => {
+                    const group = newGroup(section, [newQuestion(section)]);
+                    mark();
+                    renderPreview();
+                    openGroup(group);
                 }, 'paper-quiet'));
                 box.append(add);
             }
-            area.append(box);
+            if (box.childElementCount) area.append(box);
         });
         updateTotals();
         paintAll();
+        area.scrollTop = top;
     }
 
     async function api(url, data, html = false) {
@@ -767,6 +1117,10 @@
 
     async function save(mode, quiet = false) {
         clearTimeout(autosave);
+        if (textPending && mode !== 'save') {
+            clearTimeout(textTimer);
+            if (!await applyText()) { message('Văn bản chưa được nhận. Xem thông báo dưới khung sửa.', true); return false; }
+        }
         if (busy) {
             if (!quiet) return new Promise(done => setTimeout(() => done(save(mode)), 300));
             autosave = setTimeout(() => save('save', true), 1000);
@@ -890,8 +1244,7 @@
 
     byId('paper-open-issue').addEventListener('click', () => {
         onlyIssues = !onlyIssues;
-        editing = null;
-        render();
+        renderPreview();
     });
     byId('paper-undo-action').addEventListener('click', () => {
         undo?.();
@@ -903,6 +1256,7 @@
         event.target.closest('details').open = false;
         const section = {id: nextId(data.sections, 'P'), title: 'Phần ' + (data.sections.length + 1), groups: []};
         data.sections.push(section);
+        if (scope !== 'q') setScope('q');
         editingSection = section;
         renderAgain();
     });
@@ -922,6 +1276,58 @@
     }
     document.addEventListener('click', event => {
         for (const box of root.querySelectorAll('.pe-menu[open]')) if (!box.contains(event.target)) box.open = false;
+    });
+    for (const button of root.querySelectorAll('[data-scope]')) button.addEventListener('click', () => setScope(button.dataset.scope));
+    for (const button of root.querySelectorAll('[data-pane]')) button.addEventListener('click', () => showPane(button.dataset.pane));
+    byId('paper-only-current').addEventListener('change', event => {
+        onlyCurrent = event.target.checked;
+        renderPreview();
+    });
+    const split = byId('paper-split');
+    const fitSplit = () => {
+        if (split.offsetParent) split.style.setProperty('--pe-height', Math.max(440, window.innerHeight - split.getBoundingClientRect().top - window.scrollY - 14) + 'px');
+    };
+    window.addEventListener('resize', fitSplit, {passive: true});
+    if (window.ResizeObserver) new ResizeObserver(fitSplit).observe(byId('paper-outline'));
+    const divider = byId('paper-divider');
+    function setWidth(value) {
+        const width = Math.round(Math.min(75, Math.max(25, value)));
+        split.style.setProperty('--pe-left', width + '%');
+        divider.setAttribute('aria-valuenow', width);
+        try { localStorage.setItem('hncode-quiz-split', width); } catch { /* optional */ }
+    }
+    try { const saved = Number(localStorage.getItem('hncode-quiz-split')); if (saved) setWidth(saved); } catch { /* optional */ }
+    divider.addEventListener('pointerdown', event => { divider.setPointerCapture(event.pointerId); });
+    divider.addEventListener('pointermove', event => {
+        if (!divider.hasPointerCapture(event.pointerId)) return;
+        const box = split.getBoundingClientRect();
+        setWidth((event.clientX - box.left) / box.width * 100);
+    });
+    divider.addEventListener('keydown', event => {
+        const step = {ArrowLeft: -3, ArrowRight: 3}[event.key];
+        if (step) { event.preventDefault(); setWidth(Number(divider.getAttribute('aria-valuenow')) + step); }
+    });
+    for (const [key, frame] of Object.entries(frames)) {
+        const option = element('option', frame[0] + ' · ' + frame[1] + ' phút · ' + frame.slice(2).map(f => f[0]).join(' + ') + ' câu');
+        option.value = key;
+        byId('paper-frame').append(option);
+    }
+    byId('paper-frame').value = data.frame || '';
+    byId('paper-apply-frame').addEventListener('click', () => {
+        const key = byId('paper-frame').value;
+        if (!key) { delete data.frame; renderAgain(); byId('paper-frame-note').textContent = 'Đã bỏ khung đề.'; return; }
+        const frame = frames[key];
+        if (data.sections.some(s => s.groups.length) && !window.confirm('Đặt lại điểm từng câu theo khung ' + frame[0] + '?')) return;
+        data.frame = key;
+        data.minutes = frame[1];
+        data.scale10 = byId('paper-scale').checked = true;
+        frame.slice(2).forEach(([, points], i) => {
+            if (!data.sections[i]) data.sections.push({id: nextId(data.sections, 'P'), title: frameTitles[i], groups: []});
+            for (const group of data.sections[i].groups) for (const q of group.questions) q.points = points;
+        });
+        for (const field of document.querySelectorAll('[data-assignment-target] [name=time_limit]')) field.value = frame[1];
+        renderAgain();
+        byId('paper-frame-note').textContent = 'Đã áp dụng khung ' + frame[0] + '. Số câu còn thiếu hiện cạnh tên phần.';
     });
     byId('paper-split-ten').addEventListener('click', () => {
         const list = data.sections.flatMap(s => s.groups.flatMap(g => g.questions));
@@ -959,6 +1365,7 @@
                 data.sections = result.paper.sections;
             }
             else mergeImported(result.paper);
+            if (scope !== 'q') { textPending = false; setScope('q'); }
             renderAgain();
             form.reset();
             byId('paper-import-dialog').close();
@@ -1154,6 +1561,7 @@
         if (!sourceParsed || !window.confirm('Thay toàn bộ nội dung câu trong bản nháp bằng kết quả vừa phân tích? Các chỉnh sửa câu hiện tại chỉ được giữ nếu đã có trong nguồn.')) return;
         data.sections = sourceParsed.sections;
         data._source = sourceParsed._source;
+        if (scope !== 'q') { textPending = false; setScope('q'); }
         byId('paper-source-dialog').close();
         renderAgain();
         message('Đã nhận nội dung từ nguồn.');
@@ -1172,9 +1580,11 @@
         const question = group?.questions[qi];
         if (question) {
             showTab('questions');
+            render();
             openQuestion(question);
             return;
         }
     }
+    selected = editing = data.sections.flatMap(s => s.groups.flatMap(g => g.questions))[0] || null;
     render();
 })();
