@@ -837,14 +837,10 @@ class ProblemList(QueryStringSortMixin, TitleMixin, SolvedProblemMixin, ListView
             if participation.contest.is_editable_by(self.request.user):
                 context["can_edit_contest"] = True
 
-            # Get contest quizzes
-            contest_quiz_entries = (
-                participation.contest.contest_problems.filter(quiz__isnull=False)
-                .select_related("quiz")
-                .order_by("order")
-            )
-            context["contest_quizzes"] = contest_quiz_entries
-            context["has_contest_quizzes"] = contest_quiz_entries.exists()
+            from judge.utils.contest_quizzes import quiz_listing
+
+            context.update(quiz_listing(self.request, participation.contest))
+            context["has_contest_quizzes"] = bool(context["contest_quizzes"])
 
         context["has_show_editorial_option"] = True
 

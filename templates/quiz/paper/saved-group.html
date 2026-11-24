@@ -1,0 +1,22 @@
+{% extends "quiz/workspace.html" %}
+{% from "quiz/paper/import-guide.html" import label_fields with context %}
+{% set workspace_tab = 'questions' %}
+{% block workspace_actions %}<a class="paper-button" href="{{ url('question_bank_list') }}?kind=groups">Về danh sách đã lưu</a>{% endblock %}
+{% block workspace_content %}
+<section class="paper-card">
+  <form method="post" class="paper-form">
+    {% csrf_token %}
+    <label>Tên mục<input name="title" maxlength="255" value="{{ item.title }}" required></label>
+    {{ label_fields({'subject': item.subject, 'topic': item.topic, 'tags': item.tags}) }}
+    <button class="paper-primary" type="submit">Lưu thông tin</button>
+  </form>
+</section>
+<details class="paper-card">
+  <summary>Xóa mục khỏi ngân hàng</summary>
+  <form method="post" class="paper-form paper-expand">
+    {% csrf_token %}
+    <p>Các đề đã dùng cụm vẫn giữ nội dung đã sao chép.</p>
+    <button name="action" value="delete" class="paper-danger" type="submit">Xác nhận xóa mục</button>
+  </form>
+</details>
+{% endblock %}

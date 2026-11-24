@@ -1,0 +1,2138 @@
+import io
+import json
+import re
+from copy import deepcopy
+from decimal import Decimal
+from functools import lru_cache
+from pathlib import PurePath
+from secrets import token_hex
+from uuid import UUID, uuid4, uuid5
+
+from bs4 import BeautifulSoup, NavigableString
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.paginator import Paginator
+from django.db import IntegrityError, transaction
+from django.db.models import Count, OuterRef, Q, Subquery
+from django.http import Http404, HttpResponse, JsonResponse
+from django.shortcuts import get_object_or_404, redirect
+from django.template.response import TemplateResponse
+from django.urls import path, reverse
+from django.utils import timezone
+from django.utils.cache import add_never_cache_headers
+from django.utils.html import strip_tags
+from django.utils.text import slugify
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
+from PIL import Image, UnidentifiedImageError
+
+from judge.markdown import markdown
+from judge.models import (
+    Contest,
+    ContestParticipation,
+    ContestProblem,
+    Course,
+    CourseLesson,
+    CourseLessonQuiz,
+    CourseRole,
+    Profile,
+    Quiz,
+    QuizPaperAsset,
+    QuizPaperBankItem,
+    QuizPaperDelivery,
+    QuizPaperDraft,
+    QuizPaperSession,
+    QuizPaperVersion,
+    QuizAttempt,
+    QuizQuestion,
+)
+from judge.models.quiz import get_fill_blanks
+from judge.models.course import EDITABLE_ROLES
+from judge.utils.contest_strict import strict_quiz_gate, strict_session_ok
+from judge.utils.course_prerequisites import get_lesson_lock_status
+from judge.utils.grades_export import grades_workbook
+from judge.utils.quiz_paper import (
+    ASSET,
+    KINDS,
+    MAX_QUESTIONS,
+    PaperError,
+    as_answer,
+    assets_in,
+    make_layout,
+    normalize_paper,
+    normalize_question,
+    points,
+    questions,
+    quiz_labels,
+    text,
+)
+from judge.utils.quiz_paper_import import (
+    MAX_FILE,
+    apply_key,
+    parse_markdown,
+    read_source,
+)
+from judge.utils.quiz_paper_examples import (
+    SAMPLE_KEY,
+    SAMPLE_MD,
+    SIMPLE_KEY,
+    SIMPLE_MD,
+    word_document,
+)
+from judge.utils.quiz_import_review import (
+    review_rows,
+    review_totals,
+    update_import_question,
+)
+from judge.utils.quiz_paper_sessions import (
+    finalize_locked,
+    grade_session,
+    start_session,
+    sync_attempt_score,
+)
+from judge.utils.quiz_workspace import (
+    can_grade_paper,
+    editable_contests,
+    editable_quizzes,
+    reusable_questions,
+    with_grading_state,
+)
+
+MAX_IMAGE = 4 * 1024 * 1024
+
+
+def private(response):
+    add_never_cache_headers(response)
+    return response
+
+
+def page(request, template, title, **context):
+    return private(
+        TemplateResponse(
+            request, "quiz/paper/" + template + ".html", {"title": title, **context}
+        )
+    )
+
+
+def json_error(error, status=400):
+    return private(JsonResponse({"error": str(error)}, status=status))
+
+
+def payload(request):
+    try:
+        data = json.loads(request.body)
+    except (ValueError, UnicodeError) as err:
+        raise PaperError("Dữ liệu gửi lên không hợp lệ.") from err
+    if not isinstance(data, dict):
+        raise PaperError("Dữ liệu gửi lên không hợp lệ.")
+    return data
+
+
+def get_paper(code):
+    return get_object_or_404(Quiz, code=code, is_sectioned=True)
+
+
+def editor(request, quiz):
+    if not quiz.is_editable_by(request.user):
+        raise PermissionDenied
+
+
+def contest_editors(request, quiz):
+    choices = Contest.objects.filter(contest_problems__quiz=quiz).order_by(
+        "-start_time"
+    )
+    return [contest for contest in choices if contest.is_editable_by(request.user)]
+
+
+def _normalize(data):
+    try:
+        return normalize_paper(data)
+    except (AttributeError, TypeError) as err:
+        raise PaperError("Một phần hoặc câu hỏi có cấu trúc không hợp lệ.") from err
+
+
+def _asset_ids(data, include_explanations=True):
+    result = set()
+    try:
+        for token in assets_in(data):
+            result.add(UUID(token))
+        if include_explanations:
+            for _, _, question in questions(data):
+                result.update(
+                    UUID(token) for token in ASSET.findall(question["explanation"])
+                )
+    except ValueError as err:
+        raise PaperError("Mã ảnh trong đề không hợp lệ.") from err
+    return result
+
+
+def _check_assets(quiz, data):
+    ids = _asset_ids(data)
+    if len(ids) != QuizPaperAsset.objects.filter(quiz=quiz, token__in=ids).count():
+        raise PaperError(
+            "Có ảnh không thuộc đề này. Hãy tải ảnh lên lại hoặc dùng chức năng sao chép đề."
+        )
+
+
+def _save_image(quiz, raw):
+    if len(raw) > MAX_IMAGE:
+        raise PaperError("Mỗi ảnh phải nhỏ hơn 4 MB.")
+    try:
+        with Image.open(io.BytesIO(raw)) as img:
+            mime = {
+                "PNG": "image/png",
+                "JPEG": "image/jpeg",
+                "WEBP": "image/webp",
+                "GIF": "image/gif",
+            }.get(img.format)
+            if not mime or img.width * img.height > 16000000:
+                raise PaperError(
+                    "Chọn ảnh PNG, JPG, WebP hoặc GIF tối đa 16 triệu điểm ảnh."
+                )
+            img.verify()
+    except (
+        UnidentifiedImageError,
+        OSError,
+        Image.DecompressionBombError,
+        SyntaxError,
+    ) as err:
+        raise PaperError("Không đọc được ảnh. Hãy chuyển sang PNG hoặc JPG.") from err
+    asset = QuizPaperAsset.objects.create(
+        quiz=quiz, content=raw, mime=mime, token=uuid4()
+    )
+    return "asset:" + str(asset.token)
+
+
+def _copy_assets(quiz, data, assets):
+    replacements = {}
+    for asset in assets:
+        if asset.quiz_id != quiz.id:
+            new_asset = QuizPaperAsset.objects.create(
+                quiz=quiz,
+                content=asset.content,
+                mime=asset.mime,
+                token=uuid4(),
+            )
+            replacements[str(asset.token)] = str(new_asset.token)
+    return json.loads(
+        ASSET.sub(
+            lambda m: "asset:" + replacements.get(m[1], m[1]),
+            json.dumps(data, ensure_ascii=False),
+        )
+    )
+
+
+def _copy_quiz(request, title, code, source):
+    quiz = Quiz(
+        title=title,
+        code=code,
+        is_sectioned=True,
+        is_public=False,
+        is_shown_correctness=False,
+        is_shown_answer=False,
+    )
+    quiz.full_clean()
+    quiz.save()
+    quiz.authors.add(request.profile)
+    data = {
+        "sections": [{"id": "A", "title": "Phần 1", "instructions": "", "groups": []}],
+        "scale10": False,
+    }
+    if source is not None:
+        data = source.paper_draft.data
+        tokens = {UUID(v) for v in ASSET.findall(json.dumps(data))}
+        data = _copy_assets(quiz, data, source.paper_assets.filter(token__in=tokens))
+        data["info"] = {
+            "title": title,
+            "description": data.get("info", {}).get("description", source.description),
+        }
+    QuizPaperDraft.objects.create(quiz=quiz, data=data)
+    return quiz
+
+
+def _generated_code(title):
+    prefix = (
+        slugify(title.lower().replace("đ", "d")).replace("-", "_")[:13].rstrip("_")
+        or "quiz"
+    )
+    return f"{prefix}_{token_hex(3)}"
+
+
+def _create_uploaded_paper(request):
+    upload = request.FILES.get("source")
+    markdown_source = request.POST.get("markdown", "")
+    if not upload and not markdown_source.strip():
+        raise PaperError("Chọn tệp đề hoặc dán Markdown.")
+    title = request.POST.get("title", "").strip()
+    if not title and upload:
+        title = PurePath(upload.name).stem[:255]
+    if not title:
+        raise PaperError("Nhập tên đề.")
+    with transaction.atomic():
+        quiz = _copy_quiz(
+            request,
+            title,
+            request.POST.get("code", "").strip() or _generated_code(title),
+            None,
+        )
+        Quiz.objects.filter(pk=quiz.pk).update(**quiz_labels(request.POST))
+        data, warnings = _read_paper(
+            quiz, upload, markdown_source, request.FILES.get("key")
+        )
+        draft = quiz.paper_draft
+        draft.data = data
+        draft.save(update_fields=["data"])
+    return quiz, warnings
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def library(request):
+    can_create = request.user.has_perm("judge.add_quiz")
+    import_mode = request.method == "POST" and request.POST.get("action") == "import"
+    if request.method == "POST":
+        if not can_create:
+            raise PermissionDenied
+        try:
+            if import_mode:
+                quiz, warnings = _create_uploaded_paper(request)
+                messages.success(
+                    request,
+                    "Đã nhập vào bản nháp. Kiểm tra nội dung và đáp án trước khi phát hành.",
+                )
+                for warning in warnings + _question_warnings(quiz.paper_draft.data):
+                    messages.warning(request, warning)
+                return redirect("paper_edit", quiz.code)
+            title = request.POST.get("title", "").strip()
+            code = request.POST.get("code", "").strip()
+            source_code = request.POST.get("source")
+            source = get_paper(source_code) if source_code else None
+            if source:
+                editor(request, source)
+            with transaction.atomic():
+                if not title:
+                    raise PaperError("Nhập tên đề.")
+                quiz = _copy_quiz(
+                    request,
+                    title,
+                    code or _generated_code(title),
+                    source,
+                )
+                Quiz.objects.filter(pk=quiz.pk).update(**quiz_labels(request.POST))
+            return redirect("paper_edit", quiz.code)
+        except (ValidationError, IntegrityError, PaperError) as err:
+            messages.error(
+                request,
+                (
+                    " ".join(err.messages)
+                    if isinstance(err, ValidationError)
+                    else (
+                        str(err) if isinstance(err, PaperError) else "Mã đề đã tồn tại."
+                    )
+                ),
+            )
+    own = editable_quizzes(request.user)
+    source_papers = (
+        own.filter(is_sectioned=True).order_by("-id").only("code", "title")[:100]
+    )
+    search = request.GET.get("q", "").strip()[:100]
+    kind = request.GET.get("kind", "")
+    if kind in {"basic", "sectioned"}:
+        own = own.filter(is_sectioned=kind == "sectioned")
+    if search:
+        own = own.filter(
+            Q(title__icontains=search)
+            | Q(code__icontains=search)
+            | Q(subject__icontains=search)
+            | Q(topic__icontains=search)
+            | Q(tags__icontains=search)
+        )
+    subject = request.GET.get("subject", "").strip()[:100]
+    if subject:
+        own = own.filter(subject__iexact=subject)
+    subjects = (
+        editable_quizzes(request.user)
+        .exclude(subject="")
+        .order_by("subject")
+        .values_list("subject", flat=True)
+        .distinct()
+    )
+    published = QuizPaperVersion.objects.filter(quiz_id=OuterRef("pk")).values(
+        "number"
+    )[:1]
+    assigned = (
+        QuizPaperDelivery.objects.filter(version__quiz_id=OuterRef("pk"))
+        .order_by()
+        .values("version__quiz_id")
+        .annotate(total=Count("pk"))
+        .values("total")
+    )
+    page_obj = Paginator(
+        own.annotate(
+            published_number=Subquery(published), delivery_count=Subquery(assigned)
+        ).order_by("-id"),
+        25,
+    ).get_page(request.GET.get("page"))
+    return page(
+        request,
+        "library",
+        "Kho đề Quiz",
+        papers=page_obj,
+        source_papers=source_papers,
+        search=search,
+        kind=kind,
+        page_obj=page_obj,
+        can_create=can_create,
+        subject=subject,
+        subjects=subjects,
+    )
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def paper_upload(request):
+    if getattr(request, "in_contest", False) or not request.user.has_perm(
+        "judge.add_quiz"
+    ):
+        raise PermissionDenied
+    if request.method == "POST":
+        try:
+            quiz, warnings = _create_uploaded_paper(request)
+        except (ValidationError, PaperError, IntegrityError) as err:
+            messages.error(
+                request,
+                (
+                    " ".join(err.messages)
+                    if isinstance(err, ValidationError)
+                    else (
+                        str(err) if isinstance(err, PaperError) else "Mã đề đã tồn tại."
+                    )
+                ),
+            )
+        else:
+            for warning in warnings:
+                messages.warning(request, warning)
+            return redirect("paper_import_review", quiz.code)
+    return page(request, "batch-import", "Nhập đề", mode="paper", show_upload=True)
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def paper_import_review(request, code):
+    quiz = get_paper(code)
+    editor(request, quiz)
+    if request.method == "POST":
+        try:
+            with transaction.atomic():
+                draft = QuizPaperDraft.objects.select_for_update().get(quiz=quiz)
+                if request.POST.get("revision") != str(draft.revision):
+                    raise PaperError(
+                        "Bản nháp vừa thay đổi. Kiểm tra bảng mới rồi sửa lại."
+                    )
+                if request.POST.get("action") == "keys":
+                    _apply_review_key(draft.data, request.FILES.get("key"))
+                else:
+                    _update_review_question(request, draft.data)
+                draft.revision += 1
+                draft.save(update_fields=["data", "revision"])
+            messages.success(request, "Đã cập nhật bảng rà của bản nháp.")
+        except PaperError as err:
+            messages.error(request, str(err))
+        return redirect("paper_import_review", code)
+    draft = quiz.paper_draft
+    rows, structure = [], ""
+    try:
+        rows = review_rows(draft.data, {})
+        if rows and not any(row["error"] for row in rows):
+            normalized, _, _ = _normalize(draft.data)
+            _check_assets(quiz, normalized)
+    except (PaperError, KeyError, TypeError, AttributeError) as err:
+        structure = (
+            str(err)
+            if isinstance(err, PaperError)
+            else "Bản nháp có phần bị lỗi cấu trúc. Mở trình soạn để rà lại."
+        )
+    return page(
+        request,
+        "batch-import",
+        "Rà danh sách câu hỏi",
+        quiz=quiz,
+        mode="paper",
+        rows=rows,
+        structure=structure,
+        revision=draft.revision,
+        totals=review_totals(rows),
+        kinds=KINDS,
+    )
+
+
+@login_required
+@require_GET
+def history(request):
+    attempt_query = (
+        QuizAttempt.objects.filter(user=request.profile)
+        .select_related(
+            "quiz",
+            "contest_participation__contest",
+            "lesson_quiz__lesson__course",
+            "paper_session",
+        )
+        .defer(
+            "paper_session__layout", "paper_session__answers", "paper_session__results"
+        )
+    )
+    scope = request.GET.get("scope", "")
+    current = getattr(request, "participation", None)
+    in_contest = bool(current and getattr(request, "in_contest", False))
+    if in_contest:
+        scope = "contest"
+        attempt_query = attempt_query.filter(
+            contest_participation__contest_id=current.contest_id
+        )
+    elif scope == "contest":
+        attempt_query = attempt_query.filter(contest_participation__isnull=False)
+    elif scope == "lesson":
+        attempt_query = attempt_query.filter(lesson_quiz__isnull=False)
+    elif scope == "practice":
+        attempt_query = attempt_query.filter(
+            contest_participation__isnull=True, lesson_quiz__isnull=True
+        )
+    page_obj = Paginator(
+        with_grading_state(attempt_query).order_by("-start_time", "-pk"), 25
+    ).get_page(request.GET.get("page"))
+    attempts = list(page_obj)
+    contest_ids = {
+        a.contest_participation.contest_id
+        for a in attempts
+        if a.contest_participation_id
+    }
+    quiz_ids = {a.quiz_id for a in attempts}
+    slots = {
+        (slot.contest_id, slot.quiz_id): slot
+        for slot in ContestProblem.objects.filter(
+            contest_id__in=contest_ids, quiz_id__in=quiz_ids
+        ).select_related("contest")
+    }
+    can_continue_contest = in_contest
+    rows = []
+    for attempt in attempts:
+        quiz = attempt.quiz
+        visible = False
+        target = ""
+        source = "Luyện tập"
+        state = "Đang làm"
+        session = getattr(attempt, "paper_session", None)
+        if attempt.lesson_quiz_id:
+            link = attempt.lesson_quiz
+            lesson = link.lesson
+            source = lesson.course.name + " / " + lesson.title
+            visible = not quiz.should_hide_result(request.user, lesson_quiz=link)
+            if link.is_visible:
+                target = reverse(
+                    (
+                        "lesson_quiz_result"
+                        if attempt.is_submitted
+                        else "lesson_quiz_take"
+                    ),
+                    args=[lesson.course.slug, lesson.pk, quiz.code, attempt.pk],
+                )
+        elif attempt.contest_participation_id:
+            participation = attempt.contest_participation
+            source = participation.contest.name
+            slot = slots.get((participation.contest_id, quiz.pk))
+            if quiz.is_sectioned:
+                session = getattr(attempt, "paper_session", None)
+                visible = session and _visible(request, quiz, session, slot=slot)
+                if session and (
+                    attempt.is_submitted
+                    or (can_continue_contest and current.pk == participation.pk)
+                ):
+                    target = reverse(
+                        "paper_result" if attempt.is_submitted else "paper_take",
+                        args=[quiz.code, session.pk],
+                    )
+            else:
+                visible = slot is not None and not quiz.should_hide_result(
+                    request.user, contest_problem=slot
+                )
+                if attempt.is_submitted or (
+                    can_continue_contest and current.pk == participation.pk
+                ):
+                    target = reverse(
+                        "quiz_result" if attempt.is_submitted else "quiz_take",
+                        args=[quiz.code, attempt.pk],
+                    )
+        else:
+            visible = True
+            target = reverse(
+                "quiz_result" if attempt.is_submitted else "quiz_take",
+                args=[quiz.code, attempt.pk],
+            )
+        if session and not attempt.contest_participation_id:
+            visible = _visible(request, quiz, session)
+            target = reverse(
+                "paper_result" if attempt.is_submitted else "paper_take",
+                args=[quiz.code, session.pk],
+            )
+        if attempt.is_submitted:
+            if not visible:
+                state = "Đã nộp · Chưa công bố"
+            elif attempt.needs_review:
+                state = "Chờ chấm"
+            else:
+                state = "Đã nộp"
+        rows.append(
+            {
+                "attempt": attempt,
+                "source": source,
+                "state": state,
+                "target": target,
+                "show_score": bool(
+                    attempt.is_submitted
+                    and visible
+                    and not attempt.needs_review
+                    and attempt.score is not None
+                ),
+            }
+        )
+    return page(
+        request,
+        "history",
+        "Bài đã làm",
+        rows=rows,
+        scope=scope,
+        page_obj=page_obj,
+        current_contest=current.contest if in_contest else None,
+    )
+
+
+@login_required
+@require_GET
+def edit(request, code):
+    quiz = get_paper(code)
+    editor(request, quiz)
+    draft = quiz.paper_draft
+    version = quiz.paper_versions.defer("data").first()
+    managed_contests = editable_contests(request.user)
+    upcoming = managed_contests.filter(start_time__gt=timezone.now()).order_by(
+        "start_time"
+    )[:100]
+    managed_courses = Course.objects.all()
+    if not request.user.is_superuser:
+        managed_courses = managed_courses.filter(
+            pk__in=CourseRole.objects.filter(
+                user=request.profile,
+                role__in=EDITABLE_ROLES,
+            ).values("course_id")
+        )
+    lessons = CourseLesson.objects.filter(
+        is_visible=True, course__in=managed_courses
+    ).select_related("course")
+    deliveries = (
+        QuizPaperDelivery.objects.filter(version__quiz=quiz)
+        .filter(
+            Q(practice=quiz)
+            | Q(lesson__lesson__course__in=managed_courses)
+            | Q(contest__contest__in=managed_contests)
+        )
+        .select_related(
+            "version",
+            "lesson__lesson__course",
+            "contest__contest",
+        )
+        .defer("version__data")
+    )
+    return page(
+        request,
+        "edit",
+        quiz.title,
+        quiz=quiz,
+        draft=draft,
+        version=version,
+        kinds=KINDS,
+        contests=contest_editors(request, quiz),
+        upcoming=upcoming,
+        lessons=lessons.order_by("course__name", "order", "pk")[:100],
+        deliveries=deliveries,
+    )
+
+
+def _publish(quiz, data, count, total, settings):
+    # Locking the Quiz serializes publishing against attaching a new version.
+    if quiz.contest_quizzes.filter(
+        contest__start_time__lte=timezone.now(), contest__end_time__gt=timezone.now()
+    ).exists():
+        raise PaperError(
+            "Đề đang được dùng trong ca thi. Có thể lưu nháp và phát hành sau khi ca kết thúc."
+        )
+    number = (quiz.paper_versions.values_list("number", flat=True).first() or 0) + 1
+    quiz.is_shown_answer = settings.get("answers") is True
+    quiz.is_shown_correctness = settings.get("correctness") is True
+    data["review"] = {
+        "answers": quiz.is_shown_answer,
+        "correctness": quiz.is_shown_correctness,
+    }
+    data["assets"] = sorted(
+        str(token) for token in _asset_ids(data, include_explanations=False)
+    )
+    data["title"] = quiz.title
+    data["description"] = quiz.description
+    quiz.save(
+        update_fields=[
+            "title",
+            "description",
+            "is_shown_answer",
+            "is_shown_correctness",
+        ]
+    )
+    return QuizPaperVersion.objects.create(
+        quiz=quiz, data=data, number=number, question_count=count, total=total
+    )
+
+
+@login_required
+@require_POST
+def save(request, code):
+    quiz = get_paper(code)
+    editor(request, quiz)
+    try:
+        data = payload(request)
+        title = text(data.get("title", ""), 255, True)
+        description = text(data.get("description", ""), 6000)
+        labels = quiz_labels(data.get("labels", {})) if "labels" in data else None
+        raw = data.get("paper")
+        if not isinstance(raw, dict) or not isinstance(raw.get("sections"), list):
+            raise PaperError("Bản nháp không đúng cấu trúc.")
+        if len(json.dumps(raw)) > 1400000:
+            raise PaperError(
+                "Nội dung đề vượt giới hạn dung lượng. Tải hình qua nút chèn ảnh."
+            )
+        action = data.get("action")
+        if action in {"publish", "preview"}:
+            normalized, count, total = _normalize(raw)
+            _check_assets(quiz, normalized)
+        if action == "preview":
+            # Keep preview answer-free and use the exact same renderer as the student route.
+            return page(
+                request,
+                "preview",
+                "Xem trước",
+                quiz=quiz,
+                sections=display(quiz, normalized, make_layout(normalized, 42)),
+                count=count,
+                total=total,
+            )
+        if action not in {"save", "publish"}:
+            raise PaperError("Thao tác không hợp lệ.")
+        with transaction.atomic():
+            quiz = Quiz.objects.select_for_update().get(pk=quiz.pk)
+            draft = QuizPaperDraft.objects.select_for_update().get(quiz=quiz)
+            if data.get("revision") != draft.revision:
+                return json_error(
+                    "Đề đã được lưu ở một cửa sổ khác. Tải lại trang trước khi lưu.",
+                    409,
+                )
+            if labels is not None:
+                Quiz.objects.filter(pk=quiz.pk).update(**labels)
+            settings = data.get("settings", {})
+            raw["info"] = {"title": title, "description": description}
+            raw["review"] = {
+                "answers": settings.get("answers") is True,
+                "correctness": settings.get("correctness") is True,
+            }
+            if action == "publish":
+                quiz.title = title
+                quiz.description = description
+                version = _publish(quiz, normalized, count, total, settings)
+            else:
+                version = None
+            draft.data = raw
+            draft.revision += 1
+            draft.save(update_fields=["data", "revision"])
+        return private(
+            JsonResponse(
+                {
+                    "revision": draft.revision,
+                    "version": version.number if version else None,
+                }
+            )
+        )
+    except (PaperError, AttributeError) as err:
+        return json_error(err)
+
+
+def _read_upload(upload, save_image):
+    if upload.size > MAX_FILE:
+        raise PaperError("Tệp phải nhỏ hơn 10 MB.")
+    return read_source(upload.name, upload.read(), save_image)
+
+
+def _read_paper(quiz, upload, markdown_source, key_upload):
+    if upload and markdown_source.strip():
+        raise PaperError("Chọn một nguồn nội dung: tệp đề hoặc phần đã dán.")
+
+    def save_image(raw):
+        if quiz is None:
+            raise PaperError(
+                "Để giữ ảnh nhúng, nhập tệp qua Kho đề rồi lưu câu hoặc cụm vào Ngân hàng từ trình soạn."
+            )
+        return _save_image(quiz, raw)
+
+    source, warnings = (
+        _read_upload(upload, save_image) if upload else (markdown_source, [])
+    )
+    if len(source) > MAX_FILE:
+        raise PaperError("Nội dung vượt giới hạn nhập.")
+    data = parse_markdown(source)
+    if sum(1 for _ in questions(data)) > MAX_QUESTIONS:
+        raise PaperError(f"Mỗi tệp nhập tối đa {MAX_QUESTIONS} câu.")
+    if key_upload:
+        key, key_warnings = _read_upload(key_upload, save_image)
+        warnings += key_warnings
+        apply_key(data, key)
+    return data, warnings
+
+
+def _question_warnings(data):
+    issues = []
+    for qid, _, question in questions(data):
+        try:
+            normalize_question(question)
+        except PaperError as err:
+            issues.append(f"Câu {qid}: {err}")
+    if issues:
+        return [f"{len(issues)} câu cần rà lại. " + " ".join(issues[:3])]
+    return []
+
+
+@login_required
+@require_POST
+def ingest(request, code):
+    quiz = get_paper(code)
+    editor(request, quiz)
+    try:
+        with transaction.atomic():
+
+            def save_image(raw):
+                return _save_image(quiz, raw)
+
+            image = request.FILES.get("image")
+            if image:
+                if image.size > MAX_IMAGE:
+                    raise PaperError("Mỗi ảnh phải nhỏ hơn 4 MB.")
+                return private(
+                    JsonResponse(
+                        {"image": f"![Hình minh họa]({save_image(image.read())})"}
+                    )
+                )
+            upload, key_upload = request.FILES.get("source"), request.FILES.get("key")
+            if request.POST.get("key_only") == "1":
+                raw = json.loads(request.POST.get("paper", "{}"))
+                # Validate the structural schema before indexing IDs in the key file.
+                if not key_upload:
+                    raise PaperError("Chưa chọn tệp đáp án.")
+                key, warnings = _read_upload(key_upload, save_image)
+                apply_key(raw, key)
+                return private(JsonResponse({"paper": raw, "warnings": warnings}))
+            data, warnings = _read_paper(
+                quiz, upload, request.POST.get("markdown", ""), key_upload
+            )
+            return private(
+                JsonResponse(
+                    {"paper": data, "warnings": warnings + _question_warnings(data)}
+                )
+            )
+    except (PaperError, ValueError, KeyError, TypeError, AttributeError) as err:
+        return json_error(err)
+
+
+def _bank(request):
+    return QuizPaperBankItem.objects.filter(owner=request.profile)
+
+
+def _apply_review_key(paper, upload):
+    if not upload:
+        raise PaperError("Chọn tệp đáp án.")
+
+    def reject_image(raw):
+        raise PaperError("Tệp đáp án cần dùng bảng chữ hoặc văn bản.")
+
+    key, _ = _read_upload(upload, reject_image)
+    apply_key(paper, key)
+
+
+def _update_review_question(request, paper):
+    update_import_question(
+        paper,
+        request.POST.get("reference", ""),
+        request.POST.get("points", ""),
+        request.POST.get("answer", ""),
+        request.POST.get("kind", ""),
+    )
+
+
+def _bank_import_rows(paper, labels):
+    rows = review_rows(paper, labels)
+    for row in rows:
+        if row["error"]:
+            continue
+        try:
+            if _asset_ids(row["data"]):
+                raise PaperError(
+                    "Nhập câu có ảnh vào Kho đề rồi lưu mục từ trình soạn."
+                )
+        except PaperError as err:
+            row["error"] = str(err)
+            row["points"] = None
+    return rows
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def bank_import(request):
+    if getattr(request, "in_contest", False) or not (
+        request.user.has_perm("judge.add_quiz")
+        or request.user.has_perm("judge.add_quizquestion")
+    ):
+        raise PermissionDenied
+    key = "quiz_bank_import_preview"
+    staged = request.session.get(key)
+    if staged and (
+        "paper" not in staged
+        or staged["owner"] != request.profile.pk
+        or (timezone.now().timestamp() - staged["created"]) > 1800
+    ):
+        request.session.pop(key, None)
+        staged = None
+    if request.method == "POST":
+        try:
+            action = request.POST.get("action")
+            if action in {"apply", "update", "keys"}:
+                if not staged or request.POST.get("batch") != staged["id"]:
+                    raise PaperError(
+                        "Bản xem trước đã hết hạn hoặc đã được lưu. Hãy xem lại Ngân hàng hoặc chọn lại tệp."
+                    )
+                if request.POST.get("revision", str(staged["revision"])) != str(
+                    staged["revision"]
+                ):
+                    raise PaperError(
+                        "Bảng rà vừa thay đổi. Hãy kiểm tra lại nội dung đang hiển thị."
+                    )
+            if action in {"update", "keys"}:
+                if action == "keys":
+                    paper = deepcopy(staged["paper"])
+                    _apply_review_key(paper, request.FILES.get("key"))
+                    staged["paper"] = paper
+                else:
+                    _update_review_question(request, staged["paper"])
+                staged["revision"] += 1
+                if request.POST.get("has_selection") == "1":
+                    staged["selected"] = request.POST.getlist("selected")
+                request.session[key] = staged
+                messages.success(request, "Đã cập nhật nội dung trong bảng rà.")
+                return redirect("paper_bank_import")
+            if action == "apply":
+                chosen = set(request.POST.getlist("selected"))
+                items = []
+                for index, row in enumerate(
+                    _bank_import_rows(staged["paper"], staged["labels"])
+                ):
+                    if str(index) in chosen and not row["error"]:
+                        items.append(
+                            QuizPaperBankItem(
+                                owner=request.profile,
+                                import_key=uuid5(UUID(staged["id"]), str(index)),
+                                title=row["title"],
+                                kind=row["kind"],
+                                data=row["data"],
+                                **row["labels"],
+                            )
+                        )
+                if not items:
+                    raise PaperError("Chọn ít nhất một câu hoặc cụm hợp lệ.")
+                with transaction.atomic():
+                    Profile.objects.select_for_update().get(pk=request.profile.pk)
+                    keys = set(
+                        _bank(request)
+                        .filter(import_key__in=[item.import_key for item in items])
+                        .values_list("import_key", flat=True)
+                    )
+                    QuizPaperBankItem.objects.bulk_create(
+                        [item for item in items if item.import_key not in keys]
+                    )
+                request.session.pop(key, None)
+                messages.success(
+                    request, f"Đã lưu {len(items)} mục đã chọn vào Ngân hàng."
+                )
+                return redirect(reverse("question_bank_list") + "?kind=groups")
+            request.session.pop(key, None)
+            staged = None
+            upload = request.FILES.get("source")
+            markdown_source = request.POST.get("markdown", "")
+            if not upload and not markdown_source.strip():
+                raise PaperError("Chọn tệp hoặc dán nội dung câu hỏi.")
+            paper, warnings = _read_paper(
+                None, upload, markdown_source, request.FILES.get("key")
+            )
+            if len(json.dumps(paper, ensure_ascii=False).encode()) > 750000:
+                raise PaperError(
+                    "Bản nhập quá dài để rà soát cùng lúc. Chia thành các tệp nhỏ hơn."
+                )
+            staged = {
+                "id": uuid4().hex,
+                "owner": request.profile.pk,
+                "created": timezone.now().timestamp(),
+                "paper": paper,
+                "labels": quiz_labels(request.POST),
+                "revision": 0,
+                "warnings": warnings,
+            }
+            request.session[key] = staged
+        except PaperError as err:
+            messages.error(request, str(err))
+    rows = _bank_import_rows(staged["paper"], staged["labels"]) if staged else []
+    return page(
+        request,
+        "batch-import",
+        "Nhập vào Ngân hàng",
+        staged=staged,
+        kinds=KINDS,
+        mode="bank",
+        show_upload=not staged,
+        rows=rows,
+        totals=review_totals(rows),
+        revision=staged["revision"] if staged else None,
+    )
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def saved_group(request, pk):
+    if getattr(request, "in_contest", False):
+        raise Http404
+    item = get_object_or_404(_bank(request), pk=pk)
+    if request.method == "POST":
+        if request.POST.get("action") == "delete":
+            item.delete()
+            messages.success(
+                request,
+                "Đã xóa cụm khỏi ngân hàng. Các đề đã dùng cụm vẫn giữ nội dung đã sao chép.",
+            )
+            return redirect(reverse("question_bank_list") + "?kind=groups")
+        try:
+            item.title = text(request.POST.get("title"), 255, True)
+            for name, value in quiz_labels(request.POST).items():
+                setattr(item, name, value)
+            item.save(update_fields=["title", "subject", "topic", "tags", "updated_at"])
+            messages.success(request, "Đã lưu thông tin cụm.")
+            return redirect("paper_saved_group", pk)
+        except PaperError as err:
+            messages.error(request, str(err))
+    return page(request, "saved-group", item.title, item=item)
+
+
+def _ordinary_bank(request):
+    return reusable_questions(request.user)
+
+
+def _ordinary_group(question):
+    kind = question.question_type
+    old = question.correct_answers or {}
+    q = dict(
+        id=f"q{question.id}",
+        kind=kind,
+        points="1",
+        body=question.content,
+        explanation=question.explanation,
+        subject=question.subject,
+        topic=question.topic,
+        tags=question.tags,
+    )
+    if kind in {"MC", "MA", "TF"}:
+        q["options"] = question.choices or []
+        key = old.get("answers", [])
+        q["key"] = key if isinstance(key, list) else [key]
+    elif kind == "FB":
+        q["key"] = [blank["answers"] for blank in get_fill_blanks(old)]
+        q["case_sensitive"] = old.get("case_sensitive", False)
+    elif kind == "SA":
+        if old.get("type", "exact") != "exact":
+            raise PaperError(
+                "Câu dùng biểu thức chính quy cũ cần nhập lại đáp án trước khi dùng."
+            )
+        q["key"] = [old.get("answers", [])]
+        q["case_sensitive"] = old.get("case_sensitive", False)
+    return {"id": f"bank{question.id}", "title": "", "prompt": "", "questions": [q]}
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def bank(request, code):
+    quiz = get_paper(code)
+    editor(request, quiz)
+    if request.method == "GET":
+        search = request.GET.get("q", "").strip()[:100]
+        subject = request.GET.get("subject", "").strip()[:100]
+        items = _bank(request)
+        if subject:
+            items = items.filter(subject__icontains=subject)
+        if search:
+            items = items.filter(
+                Q(title__icontains=search)
+                | Q(topic__icontains=search)
+                | Q(subject__icontains=search)
+                | Q(tags__icontains=search)
+            )
+        ordinary = (
+            _ordinary_bank(request)
+            .filter(
+                Q(title__icontains=search)
+                | Q(subject__icontains=search)
+                | Q(topic__icontains=search)
+                | Q(tags__icontains=search)
+            )
+            .order_by("-id")
+            if search
+            else QuizQuestion.objects.none()
+        )
+        found = [
+            {
+                "id": i.pk,
+                "title": i.title,
+                "subject": i.subject,
+                "topic": i.topic,
+                "tags": i.tags,
+                "source": "paper",
+            }
+            for i in items[:30]
+        ]
+        found.extend(
+            {
+                "id": i.pk,
+                "title": i.title,
+                "subject": i.subject or KINDS.get(i.question_type, ""),
+                "topic": i.topic,
+                "tags": i.tags,
+                "source": "quiz",
+            }
+            for i in ordinary[:20]
+        )
+        return private(JsonResponse({"items": found}))
+    try:
+        data = payload(request)
+        action = data.get("action")
+        with transaction.atomic():
+            if action in {"store", "update"}:
+                paper, _, _ = _normalize(
+                    {
+                        "sections": [
+                            {
+                                "id": "bank",
+                                "title": "Ngân hàng",
+                                "groups": [data.get("group")],
+                            }
+                        ]
+                    }
+                )
+                _check_assets(quiz, paper)
+                if action == "update":
+                    item = get_object_or_404(_bank(request), pk=data.get("id"))
+                else:
+                    item = QuizPaperBankItem(owner=request.profile)
+                item.title = text(data.get("title", ""), 255, True)
+                for name, value in quiz_labels(data).items():
+                    if name in data:
+                        setattr(item, name, value)
+                group = paper["sections"][0]["groups"][0]
+                item.kind = (
+                    group["questions"][0]["kind"]
+                    if len(group["questions"]) == 1 and not group["prompt"]
+                    else ""
+                )
+                item.data = paper
+                item.save()
+                item.assets.set(quiz.paper_assets.filter(token__in=_asset_ids(paper)))
+                return private(JsonResponse({"id": item.pk}))
+            if action == "remove":
+                get_object_or_404(_bank(request), pk=data.get("id")).delete()
+                return private(JsonResponse({"ok": True}))
+            if action == "load":
+                if data.get("source") == "quiz":
+                    group = _ordinary_group(
+                        get_object_or_404(_ordinary_bank(request), pk=data.get("id"))
+                    )
+                else:
+                    item = get_object_or_404(_bank(request), pk=data.get("id"))
+                    group = _copy_assets(quiz, item.data, item.assets.all())[
+                        "sections"
+                    ][0]["groups"][0]
+                return private(JsonResponse({"group": group}))
+        raise PaperError("Thao tác ngân hàng không hợp lệ.")
+    except (PaperError, ValueError) as err:
+        return json_error(err)
+
+
+@login_required
+@require_POST
+def attach(request, code):
+    quiz = get_paper(code)
+    editor(request, quiz)
+    contest = get_object_or_404(Contest, pk=request.POST.get("contest"))
+    if not contest.is_editable_by(request.user):
+        raise PermissionDenied
+    try:
+        weight = int(request.POST.get("points", "10"))
+        if not 1 <= weight <= 1000:
+            raise ValueError
+    except ValueError:
+        messages.error(request, "Trọng số Contest phải là số nguyên từ 1 đến 1000.")
+        return redirect("paper_edit", code)
+    with transaction.atomic():
+        Quiz.objects.select_for_update().get(pk=quiz.pk)
+        contest = Contest.objects.select_for_update().get(pk=contest.pk)
+        if contest.start_time <= timezone.now():
+            messages.error(request, "Chọn Contest chưa bắt đầu.")
+            return redirect("paper_edit", code)
+        version = quiz.paper_versions.defer("data").first()
+        if not version:
+            messages.error(request, "Hãy phát hành đề trước khi thêm vào Contest.")
+            return redirect("paper_edit", code)
+        rows = contest.contest_problems
+        if not rows.filter(quiz=quiz).exists():
+            last = rows.order_by("-order").values_list("order", flat=True).first() or 0
+            slot = ContestProblem.objects.create(
+                contest=contest,
+                quiz=quiz,
+                points=weight,
+                max_submissions=1,
+                order=last + 1,
+                is_result_hidden=True,
+            )
+            QuizPaperDelivery.objects.create(version=version, contest=slot)
+            messages.success(request, "Đã gắn đề vào Contest. Kết quả đang ẩn.")
+    return redirect("paper_edit", code)
+
+
+@login_required
+@require_POST
+def assign(request, code):
+    quiz = get_paper(code)
+    editor(request, quiz)
+    try:
+        time_limit = int(request.POST.get("time_limit", 0))
+        if not 0 <= time_limit <= 1440:
+            raise ValueError
+        with transaction.atomic():
+            Quiz.objects.select_for_update().get(pk=quiz.pk)
+            version = quiz.paper_versions.defer("data").first()
+            if version is None:
+                raise PaperError("Hãy phát hành đề trước khi giao bài.")
+            target = request.POST.get("target")
+            if target == "practice":
+                if QuizPaperDelivery.objects.filter(practice=quiz).exists():
+                    raise PaperError("Đề đã có lượt giao ở Luyện tập.")
+                QuizPaperDelivery.objects.create(
+                    version=version, practice=quiz, time_limit=time_limit
+                )
+                Quiz.objects.filter(pk=quiz.pk).update(is_public=True)
+            elif target == "lesson":
+                lesson = get_object_or_404(
+                    CourseLesson.objects.select_related("course"),
+                    pk=request.POST.get("lesson"),
+                    is_visible=True,
+                )
+                if not Course.is_editable_by(lesson.course, request.profile):
+                    raise PermissionDenied
+                maximum = int(request.POST.get("max_attempts", 1))
+                weight = int(request.POST.get("points", 10))
+                if not 0 <= maximum <= 100 or not 0 <= weight <= 1000:
+                    raise ValueError
+                slot, created = CourseLessonQuiz.objects.get_or_create(
+                    lesson=lesson,
+                    quiz=quiz,
+                    defaults={
+                        "max_attempts": maximum,
+                        "points": weight,
+                        "is_result_hidden": request.POST.get("hide_results") == "1",
+                    },
+                )
+                if (
+                    not created
+                    and QuizPaperDelivery.objects.filter(lesson=slot).exists()
+                ):
+                    raise PaperError("Đề đã được giao trong bài học này.")
+                QuizPaperDelivery.objects.update_or_create(
+                    lesson=slot,
+                    defaults={"version": version, "time_limit": time_limit},
+                )
+            else:
+                raise PaperError("Chọn nơi giao bài.")
+        messages.success(request, f"Đã giao phiên bản {version.number}.")
+    except (ValueError, PaperError) as err:
+        messages.error(
+            request,
+            (
+                str(err)
+                if isinstance(err, PaperError)
+                else "Thời lượng, số lượt hoặc điểm không hợp lệ."
+            ),
+        )
+    return redirect("paper_edit", code)
+
+
+def _participation(request, quiz):
+    participation = getattr(request, "participation", None)
+    if (
+        not getattr(request, "in_contest", False)
+        or participation is None
+        or participation.virtual
+    ):
+        return None
+    if not ContestProblem.objects.filter(
+        contest_id=participation.contest_id, quiz=quiz
+    ).exists():
+        return None
+    return participation
+
+
+def _may_use_delivery(request, delivery):
+    if getattr(request, "in_contest", False):
+        return False
+    if delivery.lesson_id:
+        slot = delivery.lesson
+        return (
+            slot.is_visible
+            and slot.lesson.is_visible
+            and Course.is_accessible_by(slot.lesson.course, request.profile)
+        )
+    return bool(delivery.practice_id and delivery.practice.is_public)
+
+
+def _entry(request, quiz, delivery_id):
+    deliveries = QuizPaperDelivery.objects.filter(version__quiz=quiz).select_related(
+        "version",
+        "lesson__lesson__course",
+        "contest__contest",
+        "practice",
+    )
+    participation = _participation(request, quiz)
+    if delivery_id is not None:
+        delivery = get_object_or_404(deliveries, pk=delivery_id)
+        if delivery.contest_id:
+            if (
+                not participation
+                or delivery.contest.contest_id != participation.contest_id
+            ):
+                raise Http404
+        elif not _may_use_delivery(request, delivery):
+            raise Http404
+        if delivery.lesson_id:
+            lesson = delivery.lesson.lesson
+            if not Course.is_editable_by(
+                lesson.course, request.profile
+            ) and get_lesson_lock_status(request.profile, lesson.course).get(lesson.pk):
+                raise Http404
+        return participation, delivery
+    if participation:
+        return (
+            participation,
+            deliveries.filter(contest__contest_id=participation.contest_id).first(),
+        )
+    delivery = deliveries.filter(practice_id=quiz.pk).first()
+    return None, delivery if delivery and _may_use_delivery(request, delivery) else None
+
+
+def _delivery_source(session):
+    attempt = session.attempt
+    if attempt.contest_participation_id:
+        contest = attempt.contest_participation.contest
+        return contest.name, reverse("contest_view", args=[contest.key])
+    if attempt.lesson_quiz_id:
+        lesson = attempt.lesson_quiz.lesson
+        return lesson.title, reverse(
+            "course_lesson_detail", args=[lesson.course.slug, lesson.pk]
+        )
+    return "Luyện tập", reverse("quiz_list")
+
+
+def _session(request, quiz, pk, lock=False):
+    # The locking query targets only the answer row to avoid contention on the shared version.
+    query = QuizPaperSession.objects.all()
+    if lock:
+        query = query.select_related("attempt").select_for_update()
+    else:
+        query = query.select_related(
+            "version",
+            "attempt__contest_participation__contest",
+            "attempt__lesson_quiz__lesson__course",
+        )
+    return get_object_or_404(
+        query, pk=pk, attempt__quiz=quiz, attempt__user=request.profile
+    )
+
+
+@login_required
+@require_GET
+def intro(request, code, delivery_id=None):
+    quiz = get_paper(code)
+    can_edit = quiz.is_editable_by(request.user)
+    participation, delivery = _entry(request, quiz, delivery_id)
+    if not can_edit and not participation and not delivery:
+        raise Http404
+    if participation or delivery:
+        previous = (
+            QuizPaperSession.objects.filter(
+                attempt__quiz=quiz,
+                attempt__user=request.profile,
+                attempt__contest_participation=participation,
+                attempt__lesson_quiz_id=delivery.lesson_id if delivery else None,
+            )
+            .order_by("-pk")
+            .first()
+        )
+        if previous:
+            one_attempt = bool(
+                participation
+                and (not delivery or delivery.contest.max_submissions == 1)
+            )
+            if not previous.finished_at or one_attempt:
+                return redirect("paper_take", code, previous.pk)
+    version = delivery.version if delivery else quiz.paper_versions.first()
+    return page(
+        request,
+        "intro",
+        quiz.title,
+        quiz=quiz,
+        version=version,
+        participation=participation,
+        delivery=delivery,
+        can_begin=bool(participation or delivery),
+        start_url=(
+            reverse("paper_delivery_begin", args=[code, delivery.pk])
+            if delivery
+            else reverse("paper_begin", args=[code])
+        ),
+        can_edit=can_edit,
+    )
+
+
+@login_required
+@require_POST
+def begin(request, code, delivery_id=None):
+    quiz = get_paper(code)
+    participation, delivery = _entry(request, quiz, delivery_id)
+    if not participation and not delivery:
+        raise Http404
+    if participation and participation.is_disqualified:
+        raise PermissionDenied
+    # A strict contest must already have its normal fullscreen session armed.
+    if participation and participation.contest.is_strict:
+        allowed, why = strict_session_ok(participation)
+        if not allowed:
+            messages.error(request, why)
+            return redirect("paper_intro", code)
+    try:
+        session = start_session(
+            quiz, participation, delivery=delivery, profile=request.profile
+        )
+    except PaperError as err:
+        messages.error(request, str(err))
+        if delivery_id is not None:
+            return redirect("paper_delivery", code, delivery_id)
+        return redirect("paper_intro", code)
+    return redirect("paper_take", code, session.pk)
+
+
+@lru_cache(maxsize=512)
+def _cached_markdown(value):
+    """Reuse sanitized fragments. Answer values are added after this step."""
+    return markdown(value)
+
+
+def _html(quiz, value, review_session=None, work_session=None):
+    suffix = f"?review={review_session}" if review_session is not None else ""
+    if work_session is not None:
+        suffix = f"?work={work_session}"
+    source = ASSET.sub(
+        lambda m: reverse("paper_asset", args=[quiz.code, m[1]]) + suffix, value
+    )
+    return _cached_markdown(source) if len(source) <= 4096 else markdown(source)
+
+
+INLINE_BLANK = re.compile(r"\[\[([0-9]{1,2})\]\]")
+
+
+def _inline_blanks(html, count, answer):
+    """Insert inputs into sanitized text nodes, never into HTML attributes."""
+    if not INLINE_BLANK.search(html):
+        return html, False
+    tree = BeautifulSoup(html, "html.parser")
+    nodes = [node for node in tree.find_all(string=True) if INLINE_BLANK.search(node)]
+    matches = sorted(
+        int(value)
+        for node in nodes
+        for value in INLINE_BLANK.findall(node)
+        if node.parent.name not in {"code", "pre", "script"}
+    )
+    if matches != list(range(1, count + 1)):
+        return html, False
+    for node in nodes:
+        if node.parent.name in {"code", "pre", "script"}:
+            continue
+        last = 0
+        for match in INLINE_BLANK.finditer(node):
+            i = int(match.group(1))
+            node.insert_before(NavigableString(node[last : match.start()]))
+            control = tree.new_tag(
+                "input",
+                attrs={
+                    "type": "text",
+                    "class": "paper-blank-inline",
+                    "maxlength": 400,
+                    "data-blank-index": i,
+                    "aria-label": f"Ô {i}",
+                    "autocomplete": "off",
+                    "value": answer[i - 1] if answer and i <= len(answer) else "",
+                },
+            )
+            node.insert_before(control)
+            last = match.end()
+        node.insert_before(NavigableString(node[last:]))
+        node.extract()
+    return str(tree), True
+
+
+def display(quiz, paper, layout, answers=None, session_results=None, work_session=None):
+    answers = answers or {}
+    sections = []
+    ordinal = 0
+    render = lru_cache(maxsize=256)(
+        lambda value: _html(quiz, value, work_session=work_session) if value else ""
+    )
+    for section in paper["sections"]:
+        sl = layout[section["id"]]
+        sections.append(
+            {
+                "title": section["title"],
+                "instructions_html": render(section["instructions"]),
+                "count": sum(len(group["questions"]) for group in section["groups"]),
+                "blocks": [],
+            }
+        )
+        by_group = {g["id"]: g for g in section["groups"]}
+        for gid in sl["groups"]:
+            group = by_group[gid]
+            block = {
+                "title": group["title"],
+                "prompt_html": render(group["prompt"]),
+                "items": [],
+            }
+            sections[-1]["blocks"].append(block)
+            for q in group["questions"]:
+                ordinal += 1
+                qid = f"{section['id']}/{q['id']}"
+                variants = sl["variants"][q["id"]]
+                option_map = {o["id"]: o for o in q.get("options", [])}
+                target_map = {o["id"]: o for o in q.get("targets", [])}
+                choices = variants["options"]
+                previous = answers.get(qid)
+                if q["kind"] == "OR" and previous:
+                    choices = previous + [opt for opt in choices if opt not in previous]
+
+                def render_items(ids, options):
+                    return [
+                        {"id": item, "html": render(options[item]["text"])}
+                        for item in ids
+                    ]
+
+                blanks = q.get("key", []) if q["kind"] == "FB" else []
+                rendered = render(q["body"])
+                inline = False
+                if blanks and session_results is None:
+                    rendered, inline = _inline_blanks(rendered, len(blanks), previous)
+                item = dict(
+                    ordinal=ordinal,
+                    key=qid,
+                    kind=q["kind"],
+                    type_label=KINDS[q["kind"]],
+                    points=q["points"],
+                    body_html=rendered,
+                    answer=previous,
+                    inline=inline,
+                    options=render_items(choices, option_map),
+                    targets=render_items(variants["targets"], target_map),
+                    blanks=len(blanks),
+                    touched=qid in answers and bool(previous),
+                )
+                if session_results is not None:
+                    item["earned"] = session_results.get(qid)
+                block["items"].append(item)
+    return sections
+
+
+def _may_work(request, quest, session, live=True):
+    participation = _participation(request, quest)
+    attempt = session.attempt
+    if not attempt.contest_participation_id:
+        return bool(
+            session.delivery_id and _may_use_delivery(request, session.delivery)
+        )
+    if (
+        not participation
+        or participation.pk != attempt.contest_participation_id
+        or participation.is_disqualified
+    ):
+        return False
+    if not participation.contest.is_strict:
+        return True
+    return strict_quiz_gate(attempt, need_live_session=live)[0]
+
+
+@login_required
+@require_GET
+def take(request, code, pk):
+    quiz = get_paper(code)
+    session = _session(request, quiz, pk)
+    if session.finished_at:
+        return redirect("paper_result", code, pk)
+    if session.deadline and timezone.now() >= session.deadline:
+        with transaction.atomic():
+            locked = _session(request, quiz, pk, lock=True)
+            finalize_locked(locked, timezone.now())
+        return redirect("paper_result", code, pk)
+    if not _may_work(request, quiz, session, live=False):
+        raise PermissionDenied
+    return page(
+        request,
+        "take",
+        session.version.data.get("title", quiz.title),
+        quiz=quiz,
+        session=session,
+        sections=display(
+            quiz,
+            session.version.data,
+            session.layout,
+            session.answers,
+            work_session=session.pk,
+        ),
+        seconds=(
+            max(0, (session.deadline - timezone.now()).total_seconds())
+            if session.deadline
+            else None
+        ),
+    )
+
+
+@login_required
+@require_POST
+def work(request, code, pk):
+    quiz = get_paper(code)
+    try:
+        data = payload(request)
+        with transaction.atomic():
+            session = _session(request, quiz, pk, lock=True)
+            now = timezone.now()
+            result_url = reverse("paper_result", args=[code, pk])
+            if session.finished_at or (session.deadline and now >= session.deadline):
+                finalize_locked(session, now)
+                return private(JsonResponse({"result": result_url, "expired": True}))
+            if not _may_work(request, quiz, session):
+                return json_error("Ca thi đang bị khóa hoặc bạn đã rời ca thi.", 403)
+            changes = data.get("answers", {})
+            if not isinstance(changes, dict):
+                raise PaperError("Dữ liệu câu trả lời không hợp lệ.")
+            submit = data.get("submit") is True
+            stale = data.get("revision") != session.revision
+            normalized = {}
+            if changes:
+                index = {qid: q for qid, _, q in questions(session.version.data)}
+                for qid, answer in changes.items():
+                    if qid not in index:
+                        raise PaperError("Câu hỏi không thuộc phiên bản đề của bạn.")
+                    normalized[qid] = _clean_paper_answer(index[qid], answer)
+            changed = {
+                qid: value
+                for qid, value in normalized.items()
+                if session.answers.get(qid) != value
+            }
+            if stale or "base" in data:
+                bases = data.get("base", {})
+                if not isinstance(bases, dict):
+                    raise PaperError("Dữ liệu đồng bộ đáp án không hợp lệ.")
+                conflicts = [
+                    qid
+                    for qid in changed
+                    if (qid not in bases and stale)
+                    or (
+                        qid in bases
+                        and session.answers.get(qid)
+                        != _clean_paper_answer(index[qid], bases[qid])
+                    )
+                ]
+                if conflicts or (stale and submit):
+                    return private(
+                        JsonResponse(
+                            {
+                                "error": "Lượt làm có thay đổi từ một cửa sổ khác.",
+                                "revision": session.revision,
+                                "answers": session.answers,
+                                "conflicts": conflicts,
+                            },
+                            status=409,
+                        )
+                    )
+            for qid, value in changed.items():
+                if value is not None:
+                    session.answers[qid] = value
+                else:
+                    session.answers.pop(qid, None)
+            if changed:
+                session.revision += 1
+            if submit:
+                finalize_locked(session, now)
+                return private(JsonResponse({"result": result_url}))
+            if changed:
+                session.save(update_fields=["answers", "revision", "updated_at"])
+            result = {
+                "revision": session.revision,
+                "saved": len(session.answers),
+                "accepted": normalized,
+            }
+            if stale:
+                result["answers"] = session.answers
+            return private(JsonResponse(result))
+    except PaperError as err:
+        return json_error(err)
+
+
+def _clean_paper_answer(question, value):
+    value = as_answer(question, value)
+    if question["kind"] == "MA" and value:
+        return sorted(value)
+    if question["kind"] == "FB" and not any(value or ()):
+        return None
+    return value or None
+
+
+def _visible(request, quiz, session, slot=None):
+    if session.attempt.lesson_quiz_id:
+        lesson_quiz = session.attempt.lesson_quiz
+        return (
+            lesson_quiz.is_visible
+            and lesson_quiz.lesson.is_visible
+            and Course.is_accessible_by(lesson_quiz.lesson.course, request.profile)
+            and not lesson_quiz.is_result_hidden
+        )
+    if not session.attempt.contest_participation_id:
+        return not getattr(request, "in_contest", False)
+    contest = session.attempt.contest_participation.contest
+    if contest.is_editable_by(request.user):
+        return True
+    if slot is not None:
+        return timezone.now() >= contest.end_time and not slot.is_result_hidden
+    return (
+        timezone.now() >= contest.end_time
+        and ContestProblem.objects.filter(
+            quiz=quiz,
+            contest=contest,
+            is_result_hidden=False,
+        ).exists()
+    )
+
+
+def _review_details(quiz, session, show_keys):
+    items = index_in_order(session)
+    scores = session.results["questions"]
+    return [
+        dict(
+            ordinal=i,
+            earned=scores[qid],
+            points=q["points"],
+            given=_answer_label(q, session.answers.get(qid), variants),
+            key=_answer_label(q, q.get("key"), variants) if show_keys else "",
+            explanation=(
+                _html(quiz, q["explanation"], review_session=session.pk)
+                if show_keys and q["explanation"]
+                else ""
+            ),
+        )
+        for i, (qid, q, variants) in enumerate(items, 1)
+    ]
+
+
+def index_in_order(session):
+    for section in session.version.data["sections"]:
+        sid = section["id"]
+        layout = session.layout[sid]
+        groups = {g["id"]: g for g in section["groups"]}
+        for gid in layout["groups"]:
+            for q in groups[gid]["questions"]:
+                yield f"{sid}/{q['id']}", q, layout["variants"][q["id"]]
+
+
+def _answer_label(q, value, variants):
+    kind = q["kind"]
+    if not value:
+        return ""
+    if kind in {"MC", "MA"}:
+        return ", ".join(chr(65 + variants["options"].index(item)) for item in value)
+    if kind == "TF":
+        return "Đúng" if value[0] == "true" else "Sai"
+    if kind == "TG":
+        return ", ".join(
+            f"{key}: {'Đúng' if answer else 'Sai'}" for key, answer in value.items()
+        )
+    if kind == "MT":
+        targets = {item["id"]: strip_tags(item["text"]) for item in q["targets"]}
+        return ", ".join(f"{key} → {targets[arg]}" for key, arg in value.items())
+    if kind == "OR":
+        labels = {item["id"]: strip_tags(item["text"]) for item in q["options"]}
+        return " → ".join(labels[choice] for choice in value)
+    if isinstance(value, list):
+        return " | ".join(" / ".join(v) if isinstance(v, list) else v for v in value)
+    return value
+
+
+@login_required
+@require_GET
+def result(request, code, pk):
+    quiz = get_paper(code)
+    session = _session(request, quiz, pk)
+    if not session.finished_at:
+        return redirect("paper_take", code, pk)
+    visible = _visible(request, quiz, session)
+    source, source_url = _delivery_source(session)
+    report = []
+    details = []
+    if visible:
+        for section in session.version.data["sections"]:
+            total = sum(
+                Decimal(q["points"])
+                for group in section["groups"]
+                for q in group["questions"]
+            )
+            report.append(
+                (
+                    section["title"],
+                    session.results["sections"].get(section["id"]),
+                    total,
+                )
+            )
+        review = session.version.data.get("review", {})
+        if review.get("correctness") or review.get("answers"):
+            details = _review_details(quiz, session, review.get("answers"))
+    return page(
+        request,
+        "result",
+        "Kết quả · " + session.version.data.get("title", quiz.title),
+        quiz=quiz,
+        session=session,
+        visible=visible,
+        report=report,
+        details=details,
+        source=source,
+        source_url=source_url,
+    )
+
+
+@login_required
+@require_GET
+def asset(request, code, token):
+    quiz = get_paper(code)
+    review = request.GET.get("review")
+    work_id = request.GET.get("work")
+    if work_id is not None:
+        if not re.fullmatch(r"[0-9]{1,18}", work_id):
+            raise Http404
+        session = _session(request, quiz, int(work_id))
+        if (
+            session.finished_at
+            or (session.deadline and timezone.now() >= session.deadline)
+            or not _may_work(request, quiz, session, live=False)
+            or str(token) not in session.version.data.get("assets", [])
+        ):
+            raise Http404
+    elif review is not None:
+        if not re.fullmatch(r"[0-9]{1,18}", review):
+            raise Http404
+        session = _session(request, quiz, int(review))
+        data = session.version.data
+        if not (
+            session.finished_at
+            and _visible(request, quiz, session)
+            and data.get("review", {}).get("answers")
+            and any(
+                str(token) in ASSET.findall(q["explanation"])
+                for _, _, q in questions(data)
+            )
+        ):
+            raise Http404
+    elif not quiz.is_editable_by(request.user):
+        participation = _participation(request, quiz)
+        candidates = QuizPaperSession.objects.filter(
+            attempt__quiz=quiz,
+            attempt__user=request.profile,
+            attempt__contest_participation=participation,
+        ).select_related("version", "attempt__contest_participation__contest")
+        session = candidates.first() if participation else None
+        if not session or not _may_work(request, quiz, session, live=False):
+            raise Http404
+        tokens = session.version.data.get("assets", [])
+        if str(token) not in tokens or (
+            (session.finished_at or timezone.now() >= session.deadline)
+            and not _visible(request, quiz, session)
+        ):
+            raise Http404
+    record = get_object_or_404(QuizPaperAsset, quiz=quiz, token=token)
+    response = HttpResponse(bytes(record.content), content_type=record.mime)
+    response["X-Content-Type-Options"] = "nosniff"
+    return private(response)
+
+
+def _report_sessions(quiz, contest):
+    return (
+        QuizPaperSession.objects.filter(
+            attempt__quiz=quiz,
+            attempt__contest_participation__contest=contest,
+        )
+        .select_related("attempt__user__user")
+        .order_by("-attempt__score", "attempt__user__user__username")
+    )
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def report(request, code, contest_id):
+    quiz = get_paper(code)
+    cp = get_object_or_404(
+        ContestProblem.objects.select_related("contest"),
+        quiz=quiz,
+        contest_id=contest_id,
+    )
+    contest = cp.contest
+    if not contest.is_editable_by(request.user):
+        raise PermissionDenied
+    if request.method == "POST":
+        if not contest.ended:
+            messages.error(request, "Chỉ công bố điểm sau khi ca thi kết thúc.")
+        else:
+            cp.is_result_hidden = request.POST.get("visible") != "1"
+            cp.save(update_fields=["is_result_hidden"])
+        return redirect("paper_report", code, contest_id)
+    sessions = _report_sessions(quiz, contest).defer("layout", "answers")
+    enrolled = ContestParticipation.objects.filter(
+        contest=contest, virtual=ContestParticipation.LIVE
+    )
+    not_started = enrolled.exclude(quiz_attempts__quiz=quiz).select_related(
+        "user__user"
+    )
+    limit = 60
+    try:
+        p = max(1, min(100000, int(request.GET.get("page", 1))))
+    except ValueError:
+        p = 1
+    available = sessions.count()
+    not_started_count = not_started.count()
+    section_names = {}
+    used_versions = sessions.order_by().values_list("version_id", flat=True).distinct()
+    versions = quiz.paper_versions.filter(pk__in=used_versions)
+    if not available:
+        versions = quiz.paper_versions.all()[:1]
+    for version in versions.iterator():
+        for s in version.data["sections"]:
+            section_names.setdefault(s["id"], s["title"])
+    section_ids = list(section_names)
+    if request.GET.get("format") == "xlsx":
+
+        def rows():
+            for i, s in enumerate(sessions.iterator(chunk_size=200), 1):
+                partial = s.results.get("sections", {})
+                yield [
+                    i,
+                    s.attempt.user.user.username,
+                    s.attempt.user.user.get_full_name() or s.attempt.user.user.username,
+                    (
+                        "Chờ chấm"
+                        if s.pending
+                        else ("Đã nộp" if s.finished_at else "Đang làm")
+                    ),
+                    *[float(partial[k]) if k in partial else None for k in section_ids],
+                    float(s.attempt.score) if s.attempt.score is not None else None,
+                ]
+            for i, entry in enumerate(
+                not_started.order_by("user__user__username").iterator(chunk_size=200),
+                available + 1,
+            ):
+                user = entry.user.user
+                yield [
+                    i,
+                    user.username,
+                    user.get_full_name() or user.username,
+                    "Chưa bắt đầu",
+                    *[None for _ in section_ids],
+                    None,
+                ]
+
+        return grades_workbook(
+            [
+                "STT",
+                "Tài khoản",
+                "Họ tên",
+                "Trạng thái",
+                *section_names.values(),
+                "Tổng điểm",
+            ],
+            rows(),
+            f"quiz-{quiz.code}-{contest_id}",
+        )
+    return page(
+        request,
+        "report",
+        "Điểm · " + quiz.title,
+        quiz=quiz,
+        contest=contest,
+        cp=cp,
+        sessions=sessions[(p - 1) * limit : p * limit],
+        section_names=section_names,
+        available=available,
+        page_number=p,
+        has_next=available + not_started_count > p * limit,
+        not_started_count=not_started_count,
+        not_started=not_started.order_by("user__user__username")[
+            max(0, (p - 1) * limit - available) : max(0, p * limit - available)
+        ],
+    )
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def manual(request, code, pk):
+    quiz = get_paper(code)
+    session = get_object_or_404(
+        QuizPaperSession.objects.select_related(
+            "version",
+            "attempt__contest_participation__contest",
+            "attempt__user__user",
+            "attempt__lesson_quiz__lesson__course",
+        ),
+        pk=pk,
+        attempt__quiz=quiz,
+        finished_at__isnull=False,
+    )
+    if not can_grade_paper(request.user, session.attempt):
+        raise PermissionDenied
+    if session.attempt.contest_participation_id:
+        back_url = reverse(
+            "paper_report",
+            args=[code, session.attempt.contest_participation.contest_id],
+        )
+    else:
+        back_url = reverse("grading_dashboard")
+    essays = {
+        qid: q
+        for qid, _, q in questions(session.version.data)
+        if q["kind"] == "ES" and session.answers.get(qid)
+    }
+    if request.method == "POST":
+        try:
+            grades = {}
+            for qid, q in essays.items():
+                if qid not in request.POST or not request.POST[qid].strip():
+                    continue
+                value = points(request.POST[qid])
+                if value > Decimal(q["points"]):
+                    raise PaperError(f"Câu {qid} vượt điểm tối đa.")
+                grades[qid] = value
+            with transaction.atomic():
+                current = QuizPaperSession.objects.select_for_update().get(pk=pk)
+                grade_session(current, grades)
+                current.attempt.save(update_fields=["score"])
+                current.save(update_fields=["pending", "results"])
+                sync_attempt_score(current.attempt)
+            messages.success(request, "Đã lưu điểm chấm.")
+            return redirect(back_url)
+        except PaperError as err:
+            messages.error(request, str(err))
+    return page(
+        request,
+        "manual",
+        "Chấm bài · " + quiz.title,
+        quiz=quiz,
+        back_url=back_url,
+        session=session,
+        sections=display(
+            quiz,
+            session.version.data,
+            session.layout,
+            session.answers,
+            session.results.get("questions"),
+        ),
+        essays=[(qid, q, _html(quiz, q["body"])) for qid, q in essays.items()],
+    )
+
+
+@login_required
+@require_GET
+def sample(request, kind):
+    if not any(
+        request.user.has_perm(p)
+        for p in ("judge.add_quiz", "judge.change_quiz", "judge.add_quizquestion")
+    ):
+        raise PermissionDenied
+    if kind in {"docx", "simple_docx"}:
+        response = HttpResponse(
+            word_document(SIMPLE_MD if kind == "simple_docx" else SAMPLE_MD),
+            content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        )
+        filename = "mau-quiz-de-doc.docx" if kind == "simple_docx" else "mau-quiz.docx"
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    elif kind in {"md", "key", "simple_md", "simple_key"}:
+        source, filename = {
+            "md": (SAMPLE_MD, "mau-quiz.md"),
+            "key": (SAMPLE_KEY, "mau-dap-an.md"),
+            "simple_md": (SIMPLE_MD, "mau-quiz-de-doc.md"),
+            "simple_key": (SIMPLE_KEY, "mau-dap-an-de-doc.md"),
+        }[kind]
+        response = HttpResponse(
+            source,
+            content_type="text/markdown; charset=utf-8",
+        )
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    else:
+        raise Http404
+    return response
+
+
+urlpatterns = [
+    path("questions/import/", bank_import, name="paper_bank_import"),
+    path("questions/groups/<int:pk>/", saved_group, name="paper_saved_group"),
+    path("papers/", library, name="paper_library"),
+    path("papers/import/", paper_upload, name="paper_upload"),
+    path("my-attempts/", history, name="quiz_my_attempts"),
+    path("papers/sample/<slug:kind>/", sample, name="paper_sample"),
+    path("paper/<slug:code>/", intro, name="paper_intro"),
+    path("paper/<slug:code>/edit/", edit, name="paper_edit"),
+    path("paper/<slug:code>/save/", save, name="paper_save"),
+    path("paper/<slug:code>/import/", ingest, name="paper_import"),
+    path(
+        "paper/<slug:code>/import-review/",
+        paper_import_review,
+        name="paper_import_review",
+    ),
+    path("paper/<slug:code>/bank/", bank, name="paper_bank"),
+    path("paper/<slug:code>/attach/", attach, name="paper_attach"),
+    path("paper/<slug:code>/assign/", assign, name="paper_assign"),
+    path("paper/<slug:code>/delivery/<int:delivery_id>/", intro, name="paper_delivery"),
+    path(
+        "paper/<slug:code>/delivery/<int:delivery_id>/start/",
+        begin,
+        name="paper_delivery_begin",
+    ),
+    path("paper/<slug:code>/start/", begin, name="paper_begin"),
+    path("paper/<slug:code>/take/<int:pk>/", take, name="paper_take"),
+    path("paper/<slug:code>/work/<int:pk>/", work, name="paper_work"),
+    path("paper/<slug:code>/result/<int:pk>/", result, name="paper_result"),
+    path("paper/<slug:code>/asset/<uuid:token>/", asset, name="paper_asset"),
+    path("paper/<slug:code>/report/<int:contest_id>/", report, name="paper_report"),
+    path("paper/<slug:code>/grade/<int:pk>/", manual, name="paper_manual"),
+]

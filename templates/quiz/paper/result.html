@@ -1,0 +1,21 @@
+{% extends "quiz/paper/base.html" %}
+{% block paper_content %}
+<header class="paper-heading"><div><a class="paper-back" href="{{ source_url }}">← {{ source }}</a><h1>{{ session.version.data.get('title', quiz.title) }}</h1></div><span class="paper-chip">Đã nộp</span></header>
+<section class="paper-card">
+  {% if visible %}
+    {% if session.pending %}<h2>Đang chờ chấm</h2>{% else %}<h2>{{ session.attempt.score }} / {{ session.attempt.max_score }} điểm</h2>{% endif %}
+    <ul class="paper-list">{% for title, earned, maximum in report %}<li><span>{{ title }}</span><strong>{{ earned if earned is not none else 'Chờ chấm' }} / {{ maximum }}</strong></li>{% endfor %}</ul>
+  {% else %}<h2>Đã ghi nhận bài làm</h2><p>Kết quả chưa được công bố.</p>{% endif %}
+</section>
+{% if details %}
+<section class="paper-card">
+  <h2>Chi tiết bài làm</h2>
+  <ul class="paper-list paper-result-details">{% for item in details %}<li><div><strong>Câu {{ item.ordinal }}</strong>
+      {% if item.given %}<p>Bạn chọn <span>{{ item.given }}</span></p>{% endif %}
+      {% if item.key %}<p>Đáp án <strong>{{ item.key }}</strong></p>{% endif %}
+      {% if item.explanation %}{{ item.explanation|safe }}{% endif %}
+    </div><span>{{ item.earned if item.earned is not none else 'Chờ chấm' }} / {{ item.points }}</span></li>{% endfor %}</ul>
+</section>
+{% endif %}
+<a class="paper-button" href="{{ url('quiz_my_attempts') }}">Bài đã làm</a>
+{% endblock %}

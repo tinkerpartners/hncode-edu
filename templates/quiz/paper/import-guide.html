@@ -1,0 +1,23 @@
+{% macro import_guide() %}
+  <div class="paper-import-guide">
+    <div class="paper-inline"><a class="paper-button" href="{{ url('paper_sample', 'simple_docx') }}">Mẫu Word</a><a class="paper-button" href="{{ url('paper_sample', 'simple_md') }}">Mẫu Markdown</a><a class="paper-button" href="{{ url('paper_sample', 'simple_key') }}">Mẫu đáp án rời</a></div>
+    <details>
+      <summary>Xem cách viết và mẫu nâng cao</summary>
+      <p>Ghi mỗi câu, phương án và đáp án trên một dòng. Có thể bỏ dòng đáp án nếu gửi tệp đáp án riêng.</p>
+      <pre>Câu 1. Số nào bằng một nửa?
+A. 0,25
+B. 0,5
+Đáp án: B</pre>
+      <p>Dùng “Phần I. Tên phần” để chia đề. Dùng “Loại: Đáp số”, “Loại: Tự luận” hoặc tên dạng câu tương ứng để xác định cách chấm.</p>
+      <div class="paper-inline"><a href="{{ url('paper_sample', 'docx') }}">Word theo cấu trúc nâng cao</a><a href="{{ url('paper_sample', 'md') }}">Markdown nâng cao</a><a href="{{ url('paper_sample', 'key') }}">Đáp án theo mã phần/câu</a></div>
+    </details>
+  </div>
+{% endmacro %}
+
+{% macro label_fields(values={}, prefix='') %}
+  <div class="paper-form-grid">
+    <label>Lĩnh vực<input id="{{ prefix }}subject" name="subject" maxlength="100" value="{{ values.get('subject', '') }}" placeholder="Ví dụ Toán"></label>
+    <label>Kiến thức<input id="{{ prefix }}topic" name="topic" maxlength="100" value="{{ values.get('topic', '') }}" placeholder="Ví dụ Phân số"></label>
+    <label>Thẻ <input id="{{ prefix }}tags" name="tags" maxlength="255" value="{{ values.get('tags', '') }}" placeholder="Cách nhau bằng dấu phẩy"></label>
+  </div>
+{% endmacro %}

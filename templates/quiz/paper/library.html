@@ -1,0 +1,50 @@
+{% extends "quiz/workspace.html" %}
+{% from "quiz/paper/import-guide.html" import label_fields with context %}
+{% set workspace_tab = 'papers' %}
+{% block workspace_actions %}{% if can_create %}<a class="paper-button paper-primary" href="{{ url('paper_upload') }}"><i class="fa fa-upload" aria-hidden="true"></i> Nhập đề Word / Markdown</a>{% endif %}{% endblock %}
+{% block workspace_content %}
+{% if can_create %}
+  <div class="quiz-create-options">
+    <details class="paper-card paper-creation"{% if request.method == 'POST' %} open{% endif %}>
+      <summary>Soạn đề mới hoặc sao chép</summary>
+      <form method="post" class="paper-form">
+        {% csrf_token %}
+        <label>Tên đề<input name="title" maxlength="255" required value="{{ request.POST.get('title', '') }}"></label>
+        <label>Mã đề (tùy chọn)<input name="code" maxlength="20" pattern="[a-z0-9_]+" value="{{ request.POST.get('code', '') }}" placeholder="Tự tạo nếu để trống"></label>
+        {% if source_papers %}
+          <label>Nội dung ban đầu<select name="source"><option value="">Đề trống</option>{% for q in source_papers %}<option value="{{ q.code }}"{% if request.POST.get('source') == q.code %} selected{% endif %}>Sao chép {{ q.title }}</option>{% endfor %}</select></label>
+        {% endif %}
+        <details><summary>Phân loại đề</summary><div class="paper-expand">{{ label_fields(request.POST, 'new-') }}</div></details>
+        <button class="paper-primary" type="submit">Tạo đề</button>
+      </form>
+    </details>
+  </div>
+{% endif %}
+<section class="paper-card quiz-workspace-panel">
+  <form class="quiz-workspace-filters" method="get">
+    <label>Tìm trong Kho đề<input id="paper-search" name="q" type="search" value="{{ search }}" placeholder="Tên, kiến thức hoặc thẻ"></label>
+    {% if subjects %}<label>Lĩnh vực<select name="subject"><option value="">Tất cả</option>{% for item in subjects %}<option value="{{ item }}"{{ ' selected' if item == subject }}>{{ item }}</option>{% endfor %}</select></label>{% endif %}
+    <label>Loại đề<select id="paper-kind" name="kind">
+      <option value="">Tất cả đề</option><option value="sectioned"{{ ' selected' if kind == 'sectioned' }}>Đề có phiên bản</option><option value="basic"{{ ' selected' if kind == 'basic' }}>Đề lưu từ hệ cũ</option>
+    </select></label>
+    <div class="quiz-filter-actions"><button type="submit">Tìm đề</button>{% if search or kind or subject %}<a class="paper-button" href="{{ url('paper_library') }}">Xóa lọc</a>{% endif %}</div>
+  </form>
+  <ul class="quiz-workspace-list quiz-library-rows">
+  {% for q in papers %}
+    <li>
+      <div><a class="quiz-workspace-name" href="{{ url('quiz_edit', q.code) }}">{{ q.title }}</a><small class="quiz-workspace-meta">{{ q.code }}{% if not q.is_sectioned %} · Đề lưu từ hệ cũ{% elif q.delivery_count %} · {{ q.delivery_count }} lần giao{% endif %}{% if q.subject or q.topic %} · {{ [q.subject, q.topic]|select|join(' · ') }}{% endif %}</small>{% if q.tags %}<div class="paper-tag-list">{% for tag in q.tags.split(', ')[:4] %}<span>{{ tag }}</span>{% endfor %}</div>{% endif %}</div>
+      <div class="quiz-row-status"><span class="paper-chip">{{ ('Phiên bản ' ~ q.published_number if q.published_number else 'Bản nháp') if q.is_sectioned else ('Công khai' if q.is_public else 'Riêng tư') }}</span></div>
+      <div class="quiz-row-actions">
+        <a class="paper-button" href="{{ url('quiz_edit', q.code) }}">Soạn đề</a>
+        {% if q.published_number %}<a class="paper-button" href="{{ url('quiz_edit', q.code) }}#paper-assignments">Giao bài</a>{% endif %}
+        {% if q.delivery_count %}<a class="paper-button" href="{{ url('grading_dashboard') }}?quiz={{ q.code|urlencode }}">Lượt nộp</a>{% endif %}
+      </div>
+    </li>
+  {% else %}
+    <li class="quiz-empty">{{ 'Không tìm thấy đề phù hợp.' if search or kind else 'Kho đề chưa có đề. Bạn có thể nhập tệp hoặc soạn đề mới.' }}</li>
+  {% endfor %}
+  </ul>
+  {% set page_prefix = '?q=' ~ (search|urlencode) ~ '&kind=' ~ (kind|urlencode) ~ '&subject=' ~ (subject|urlencode) ~ '&page=' %}
+  {% include "quiz/workspace-pagination.html" %}
+</section>
+{% endblock %}

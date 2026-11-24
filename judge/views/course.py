@@ -1143,9 +1143,11 @@ class CourseLessonDetail(CourseDetailMixin, DetailView):
         )
 
         # Get quizzes for this lesson
-        lesson_quizzes = self.lesson.lesson_quizzes.filter(
-            is_visible=True
-        ).select_related("quiz")
+        lesson_quizzes = (
+            self.lesson.lesson_quizzes.filter(is_visible=True)
+            .select_related("quiz", "paper_delivery__version")
+            .defer("paper_delivery__version__data")
+        )
 
         # Get quiz data with user's best scores and attempt info
         # Show best score from ALL attempts (not just lesson-linked)
@@ -1175,13 +1177,25 @@ class CourseLessonDetail(CourseDetailMixin, DetailView):
 
             # Check if user can make more attempts
             can_attempt = lesson_quiz.can_attempt(profile.user)
+            result_hidden = quiz.should_hide_result(
+                self.request.user, lesson_quiz=lesson_quiz
+            )
 
             quiz_data.append(
                 {
                     "lesson_quiz": lesson_quiz,
                     "quiz": quiz,
-                    "best_score": best_attempt.score if best_attempt else None,
-                    "max_score": quiz.get_total_points(),
+                    "best_score": (
+                        best_attempt.score
+                        if best_attempt and not result_hidden
+                        else None
+                    ),
+                    "result_hidden": result_hidden,
+                    "max_score": (
+                        lesson_quiz.paper_delivery.version.total
+                        if hasattr(lesson_quiz, "paper_delivery")
+                        else quiz.get_total_points()
+                    ),
                     "attempts_count": attempts_count,
                     "max_attempts": lesson_quiz.max_attempts,
                     "can_attempt": can_attempt,

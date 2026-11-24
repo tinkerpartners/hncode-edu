@@ -1,0 +1,171 @@
+import logging
+from decimal import Decimal
+from secrets import randbits
+from datetime import timedelta
+
+from django.db import transaction
+from django.utils import timezone
+
+from judge.models import (
+    BestQuizAttempt,
+    ContestParticipation,
+    Profile,
+    QuizAttempt,
+    QuizPaperSession,
+    QuizPaperVersion,
+)
+from judge.utils.quiz_paper import PaperError, questions, score, make_layout
+
+logger = logging.getLogger(__name__)
+
+
+@transaction.atomic
+def start_session(quiz, participation=None, *, delivery=None, profile=None):
+    deadline = None
+    maximum = 0
+    lesson = delivery.lesson if delivery and delivery.lesson_id else None
+    if participation:
+        participation = ContestParticipation.objects.select_for_update().get(
+            pk=participation.pk
+        )
+        current = timezone.now()
+        if (
+            participation.virtual
+            or participation.is_disqualified
+            or not participation.contest.start_time <= current < participation.end_time
+        ):
+            raise PaperError("Ca thi không mở cho lượt làm này.")
+        profile = participation.user
+        deadline = participation.end_time
+        maximum = delivery.contest.max_submissions if delivery else 1
+    else:
+        Profile.objects.select_for_update().get(pk=profile.pk)
+        current = timezone.now()
+        if lesson:
+            maximum = lesson.max_attempts
+    attempts = QuizAttempt.objects.filter(
+        quiz=quiz, user=profile, lesson_quiz=lesson, contest_participation=participation
+    )
+    previous = QuizPaperSession.objects.filter(
+        attempt__in=attempts, finished_at__isnull=True
+    ).first()
+    if previous:
+        return previous
+    count = attempts.count()
+    if maximum and count >= maximum:
+        previous = (
+            QuizPaperSession.objects.filter(attempt__in=attempts)
+            .order_by("-pk")
+            .first()
+        )
+        if previous:
+            return previous
+        raise PaperError("Bạn đã dùng hết số lượt làm.")
+    version = (
+        delivery.version
+        if delivery
+        else QuizPaperVersion.objects.filter(quiz=quiz).first()
+    )
+    if version is None:
+        raise PaperError("Đề chưa được phát hành.")
+    if delivery and delivery.time_limit:
+        limit = current + timedelta(minutes=delivery.time_limit)
+        deadline = min(deadline, limit) if deadline else limit
+    attempt = QuizAttempt.objects.create(
+        quiz=quiz,
+        user=profile,
+        lesson_quiz=lesson,
+        contest_participation=participation,
+        attempt_number=count + 1,
+        max_score=version.total,
+    )
+    return QuizPaperSession.objects.create(
+        attempt=attempt,
+        version=version,
+        delivery=delivery,
+        deadline=deadline,
+        layout=make_layout(version.data, randbits(64)),
+    )
+
+
+def update_contest(participation_id):
+    try:
+        ContestParticipation.objects.get(pk=participation_id).recompute_results()
+    except Exception:
+        logger.exception(
+            "Quiz paper score sync failed for participation %s", participation_id
+        )
+        raise
+
+
+def grade_session(session, manual=None):
+    results = {}
+    subtotal = {}
+    pending = False
+    previous = session.results.get("questions", {})
+    for qid, sid, q in questions(session.version.data):
+        updated = None
+        if q["kind"] == "ES":
+            value = (manual or {}).get(qid, previous.get(qid))
+            if value is not None:
+                updated = Decimal(value)
+        earned = score(q, session.answers.get(qid), updated)
+        results[qid] = str(earned) if earned is not None else None
+        pending |= earned is None
+        subtotal[sid] = subtotal.get(sid, Decimal(0)) + (earned or Decimal(0))
+    session.results = {
+        "questions": results,
+        "sections": {sid: str(mark) for sid, mark in subtotal.items()},
+    }
+    session.pending = pending
+    attempt = session.attempt
+    attempt.score = None if pending else sum(subtotal.values(), Decimal(0))
+    return session
+
+
+def finalize_locked(session, now):
+    if session.finished_at is not None:
+        return
+    session.finished_at = min(now, session.deadline) if session.deadline else now
+    attempt = session.attempt
+    grade_session(session)
+    attempt.is_submitted = True
+    attempt.end_time = session.finished_at
+    attempt.save(update_fields=["score", "is_submitted", "end_time"])
+    session.save(
+        update_fields=[
+            "answers",
+            "revision",
+            "results",
+            "pending",
+            "finished_at",
+            "updated_at",
+        ]
+    )
+    sync_attempt_score(attempt)
+
+
+def sync_attempt_score(attempt):
+    if attempt.contest_participation_id:
+        transaction.on_commit(
+            lambda: update_contest(attempt.contest_participation_id), robust=True
+        )
+    elif attempt.lesson_quiz_id and attempt.score is not None:
+        transaction.on_commit(
+            lambda: BestQuizAttempt.update_from_attempt(attempt), robust=True
+        )
+
+
+def finalize_due_sessions(limit=100):
+    now = timezone.now()
+    due = list(
+        QuizPaperSession.objects.filter(finished_at__isnull=True, deadline__lte=now)
+        .order_by("deadline", "pk")
+        .values_list("pk", flat=True)[:limit]
+    )
+    for pk in due:
+        with transaction.atomic():
+            session = QuizPaperSession.objects.select_for_update().filter(pk=pk).first()
+            if session:
+                finalize_locked(session, now)
+    return len(due)

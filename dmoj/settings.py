@@ -706,6 +706,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "judge.tasks.exam_library.dispatch_exam_submissions",
         "schedule": 10.0,
     },
+    "close-expired-quiz-papers": {
+        "task": "judge.tasks.quiz_paper.close_expired_quiz_papers",
+        "schedule": 15.0,
+    },
     "reap-stale-review-runs": {
         "task": "judge.tasks.review.reap_stale_review_runs",
         "schedule": 300.0,  # every 5 minutes

@@ -50,7 +50,9 @@
         {% set quiz = quiz_item.quiz %}
         <a href="{{url('lesson_quiz_detail', course.slug, lesson.id, quiz.code)}}">
           <li>
-            {% if quiz_item.best_score is not none and quiz_item.max_score and quiz_item.best_score >= quiz_item.max_score %}
+            {% if quiz_item.result_hidden %}
+              <i class="fa fa-eye-slash" aria-hidden="true"></i>
+            {% elif quiz_item.best_score is not none and quiz_item.max_score and quiz_item.best_score >= quiz_item.max_score %}
               <i class="solved-problem-color fa fa-check-circle"></i>
             {% elif quiz_item.best_score is not none %}
               <i class="attempted-problem-color fa fa-minus-circle"></i>
@@ -59,7 +61,9 @@
             {% endif %}
             <span class="problem-name">{{quiz.title}}</span>
             <span class="score">
-              {% if quiz_item.best_score is not none %}
+              {% if quiz_item.result_hidden %}
+                Chưa công bố
+              {% elif quiz_item.best_score is not none %}
                 {{quiz_item.best_score|floatformat(1)}} / {{quiz_item.max_score|floatformat(0)}}
               {% else %}
                 0 / {{quiz_item.max_score|floatformat(0)}}

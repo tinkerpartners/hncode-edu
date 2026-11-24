@@ -1,0 +1,73 @@
+(() => {
+    'use strict';
+    const review = document.getElementById('quiz-import-review');
+    const rows = [...(review?.querySelectorAll('[data-import-row]') || [])];
+    if (!rows.length) return;
+
+    const search = document.getElementById('quiz-import-search');
+    const status = document.getElementById('quiz-import-status');
+    const part = document.getElementById('quiz-import-part');
+    const count = document.getElementById('quiz-import-count');
+    const empty = document.getElementById('quiz-import-empty');
+    const apply = document.getElementById('quiz-bank-apply');
+    const dialog = document.getElementById('quiz-import-detail');
+    const content = document.getElementById('quiz-import-detail-content');
+    const checks = [...review.querySelectorAll('input[form=quiz-bank-apply]:not([disabled])')];
+    const folded = value => value.trim().normalize('NFC').toLocaleLowerCase('vi');
+    const terms = new Map(rows.map(row => [row, folded(row.dataset.search)]));
+
+    function refresh() {
+        const query = folded(search.value);
+        let shown = 0;
+        for (const row of rows) {
+            row.hidden = !terms.get(row).includes(query) || (status.value && row.dataset.state !== status.value) || (part.value && row.dataset.part !== part.value);
+            if (!row.hidden) shown++;
+        }
+        const selected = checks.filter(box => box.checked).length;
+        count.textContent = 'Đang hiện ' + shown + ' / ' + rows.length + ' mục' + (apply ? ' · Đã chọn ' + selected : '');
+        empty.hidden = shown > 0;
+        if (apply) apply.querySelector('button').disabled = !selected;
+    }
+
+    search.addEventListener('input', refresh);
+    status.addEventListener('change', refresh);
+    part.addEventListener('change', refresh);
+    checks.forEach(box => box.addEventListener('change', refresh));
+    document.getElementById('quiz-import-select-visible')?.addEventListener('click', () => {
+        checks.forEach(box => { if (!box.closest('tr').hidden) box.checked = true; });
+        refresh();
+    });
+    document.getElementById('quiz-import-clear')?.addEventListener('click', () => {
+        checks.forEach(box => { box.checked = false; });
+        refresh();
+    });
+
+    review.addEventListener('submit', event => {
+        const form = event.target;
+        if (!apply || !form.matches('[data-import-update]')) return;
+        const fields = [['has_selection', '1'], ...checks.filter(box => box.checked).map(box => ['selected', box.value])];
+        for (const [name, value] of fields) {
+            const field = document.createElement('input');
+            field.type = 'hidden';
+            field.name = name;
+            field.value = value;
+            form.append(field);
+        }
+    });
+
+    review.addEventListener('click', event => {
+        const trigger = event.target.closest('[data-import-open]');
+        if (!trigger) return;
+        const template = document.getElementById('quiz-import-item-' + trigger.dataset.importOpen);
+        content.replaceChildren(template.content.cloneNode(true));
+        for (const form of content.querySelectorAll('[data-import-update]')) {
+            const kind = form.elements.namedItem('kind');
+            const answer = form.elements.namedItem('answer');
+            const displayAnswer = () => { answer.closest('label').hidden = kind.value === 'ES'; };
+            kind.addEventListener('change', displayAnswer);
+            displayAnswer();
+        }
+        dialog.showModal();
+    });
+    refresh();
+})();

@@ -516,6 +516,8 @@
         for (var i = 0; i < quizCodes.length; i++) {
             var quizPath = '/quiz/' + encodeURIComponent(quizCodes[i]);
             if (path === quizPath || path.indexOf(quizPath + '/') === 0) return true;
+            var paperPath = '/quiz/paper/' + encodeURIComponent(quizCodes[i]);
+            if (path === paperPath || path.indexOf(paperPath + '/') === 0) return true;
         }
         var contestPath = '/contest/' + encodeURIComponent(config.key);
         // The statement, IDE, submit page and the submission lists of this

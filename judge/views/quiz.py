@@ -10,7 +10,7 @@ from django.contrib.auth.views import redirect_to_login
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from django.db.models import Q, Max, Avg
+from django.db.models import Q, Max, Avg, Count, Exists, OuterRef, Value
 from django.http import (
     Http404,
     HttpResponse,
@@ -40,6 +40,13 @@ from judge.tasks.llm import (
     generate_question_explanation_task,
 )
 from judge.utils.permissions import can_use_ai_features
+from judge.utils.contest_quizzes import quiz_listing
+from judge.utils.quiz_submission import finish_regular_attempt
+from judge.utils.quiz_workspace import (
+    can_grade_paper,
+    grading_scope,
+    with_grading_state,
+)
 from judge.utils.contest_strict import (
     is_strict_live,
     strict_locked_response,
@@ -56,6 +63,8 @@ from judge.models import (
     QuizQuestion,
     QuizQuestionAssignment,
     QuizAttempt,
+    QuizPaperBankItem,
+    QuizPaperDelivery,
     QuizAnswer,
     QuizAnswerFile,
     CourseLessonQuiz,
@@ -272,39 +281,12 @@ class PendingGradingCountMixin:
         if not self.request.user.is_authenticated:
             return 0
 
-        pending_base = QuizAttempt.objects.filter(
-            is_submitted=True,
-            answers__question__question_type="ES",
-            answers__graded_at__isnull=True,
-        )
-
-        # In contest mode, filter to attempts taken during this contest
+        pending = grading_scope(QuizAttempt.objects.all(), self.request.user)
         if self._in_contest:
-            participation = self.request.profile.current_contest
-            # Filter by contest_participation to only count attempts taken during this contest
-            pending_base = pending_base.filter(
-                contest_participation__contest=participation.contest
+            pending = pending.filter(
+                contest_participation__contest=self.request.participation.contest
             )
-
-            # Still apply permission checks: only count for quizzes user can edit
-            if not self.request.user.is_superuser:
-                profile = getattr(self.request, "profile", None)
-                if profile:
-                    pending_base = pending_base.filter(
-                        Q(quiz__authors=profile) | Q(quiz__curators=profile)
-                    )
-                else:
-                    return 0
-        elif not self.request.user.is_superuser:
-            profile = getattr(self.request, "profile", None)
-            if profile:
-                pending_base = pending_base.filter(
-                    Q(quiz__authors=profile) | Q(quiz__curators=profile)
-                )
-            else:
-                return 0
-
-        return pending_base.distinct().count()
+        return with_grading_state(pending).filter(needs_review=True).count()
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -349,7 +331,27 @@ class QuestionBankList(
         )
 
     def get_queryset(self):
-        queryset = QuizQuestion.objects.prefetch_related("authors__user")
+        search = self.request.GET.get("search", "").strip()[:150]
+        subject = self.request.GET.get("subject", "").strip()[:100]
+        question_type = self.request.GET.get("type", "")
+        if self.request.GET.get("kind") == "groups" and not self.in_contest:
+            groups = QuizPaperBankItem.objects.filter(owner=self.request.profile)
+            if search:
+                groups = groups.filter(
+                    Q(title__icontains=search)
+                    | Q(subject__icontains=search)
+                    | Q(topic__icontains=search)
+                    | Q(tags__icontains=search)
+                )
+            if subject:
+                groups = groups.filter(subject__iexact=subject)
+            if question_type:
+                groups = groups.filter(
+                    kind="" if question_type == "group" else question_type
+                )
+            return groups.defer("data")
+
+        queryset = QuizQuestion.objects.all()
 
         # In contest mode, show only questions from quizzes in the current contest
         if self.in_contest:
@@ -379,16 +381,18 @@ class QuestionBankList(
                 ).distinct()
 
         # Filter by search term
-        search = self.request.GET.get("search", "").strip()
         if search:
             queryset = queryset.filter(
                 Q(title__icontains=search)
                 | Q(tags__icontains=search)
                 | Q(content__icontains=search)
+                | Q(subject__icontains=search)
+                | Q(topic__icontains=search)
             )
+        if subject:
+            queryset = queryset.filter(subject__iexact=subject)
 
         # Filter by question type
-        question_type = self.request.GET.get("type", "")
         if question_type:
             queryset = queryset.filter(question_type=question_type)
 
@@ -404,18 +408,38 @@ class QuestionBankList(
         elif is_public == "false":
             queryset = queryset.filter(is_public=False)
 
-        return queryset.order_by("-created_at")
+        may_edit = Value(True)
+        if not self.request.user.is_superuser:
+            profile = self.request.profile
+            may_edit = Exists(
+                QuizQuestion.objects.filter(pk=OuterRef("pk")).filter(
+                    Q(authors=profile) | Q(curators=profile)
+                )
+            )
+        return queryset.annotate(may_edit=may_edit).order_by("-created_at", "-pk")
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context["search"] = self.request.GET.get("search", "")
         context["selected_type"] = self.request.GET.get("type", "")
         context["selected_author"] = self.request.GET.get("author", "")
+        context["selected_subject"] = self.request.GET.get("subject", "")
         context["question_types"] = QuizQuestionType.choices
+        context["show_groups"] = (
+            self.request.GET.get("kind") == "groups" and not self.in_contest
+        )
         context["page_type"] = "questions"
         context["in_contest"] = self.in_contest
         # Check if user can create questions (teacher/TA/admin)
         context["can_create"] = self._can_create_questions()
+        context["can_import"] = self.request.user.has_perm(
+            "judge.add_quiz"
+        ) or self.request.user.has_perm("judge.add_quizquestion")
+        from judge.utils.quiz_paper import KINDS
+
+        if context["show_groups"]:
+            context["question_types"] = [("group", "Cụm ngữ liệu"), *KINDS.items()]
+        context["paper_kinds"] = KINDS
         if self.in_contest:
             context["current_contest"] = self.request.profile.current_contest.contest
 
@@ -442,6 +466,8 @@ class QuizQuestionForm(forms.ModelForm):
             "correct_answers",
             "grading_strategy",
             "shuffle_choices",
+            "subject",
+            "topic",
             "tags",
             "is_public",
             "explanation",
@@ -765,7 +791,10 @@ class QuizList(
             queryset = Quiz.objects.filter(id__in=contest_quiz_ids)
         else:
             # Outside contest mode, show public quizzes and quizzes the user can edit
-            queryset = Quiz.objects.prefetch_related("authors__user")
+            queryset = Quiz.objects.filter(
+                Q(is_sectioned=False)
+                | Q(practice_delivery__isnull=False, is_public=True)
+            )
 
             if not self.request.user.is_authenticated:
                 # Anonymous users can only see public quizzes
@@ -784,7 +813,11 @@ class QuizList(
         search = self.request.GET.get("search", "").strip()
         if search:
             queryset = queryset.filter(
-                Q(code__icontains=search) | Q(title__icontains=search)
+                Q(code__icontains=search)
+                | Q(title__icontains=search)
+                | Q(subject__icontains=search)
+                | Q(topic__icontains=search)
+                | Q(tags__icontains=search)
             )
 
         return queryset.order_by("-created_at")
@@ -794,59 +827,51 @@ class QuizList(
         context["search"] = self.request.GET.get("search", "")
         context["in_contest"] = self.in_contest
 
-        # Add best scores and attempt counts for authenticated users
-        if self.request.user.is_authenticated:
-            profile = self.request.profile
-            quizzes = context.get("quizzes", [])
-            quiz_ids = [q.id for q in quizzes]
-
-            # Get best scores for each quiz
-            best_scores = {}
-            attempt_counts = {}
-            quiz_points = {}
-
-            for quiz_id in quiz_ids:
-                # Filter attempts by context
-                attempt_filter = {
-                    "user": profile,
-                    "quiz_id": quiz_id,
-                    "is_submitted": True,
-                }
-                if self.in_contest:
-                    attempt_filter["contest_participation"] = profile.current_contest
-                else:
-                    # Standalone: only standalone attempts
-                    attempt_filter["lesson_quiz__isnull"] = True
-                    attempt_filter["contest_participation__isnull"] = True
-
-                best_attempt = (
-                    QuizAttempt.objects.filter(**attempt_filter)
-                    .order_by("-score")
-                    .first()
+        quiz_ids = [quiz.pk for quiz in context["quizzes"]]
+        context["question_counts"] = dict(
+            QuizQuestionAssignment.objects.filter(quiz_id__in=quiz_ids)
+            .values("quiz_id")
+            .annotate(count=Count("pk"))
+            .values_list("quiz_id", "count")
+        )
+        context["best_scores"] = {}
+        context["attempt_counts"] = {}
+        context["quiz_points"] = {}
+        context["practice_times"] = {}
+        if not self.in_contest:
+            for qid, count, limit in QuizPaperDelivery.objects.filter(
+                practice_id__in=quiz_ids
+            ).values_list("practice_id", "version__question_count", "time_limit"):
+                context["question_counts"][qid] = count
+                context["practice_times"][qid] = limit
+        if self.in_contest:
+            contest = self.request.participation.contest
+            context.update(quiz_listing(self.request, contest))
+            context["current_contest"] = contest
+            hidden = context["result_hidden_contest_quiz_ids"]
+            for cp in context["contest_quizzes"]:
+                state = context["quiz_user_data"].get(cp.quiz_id, {})
+                context["quiz_points"][cp.quiz_id] = cp.points
+                context["attempt_counts"][cp.quiz_id] = state.get("attempt_count", 0)
+                context["question_counts"][cp.quiz_id] = cp.question_count
+                if cp.pk not in hidden or contest.is_editable_by(self.request.user):
+                    context["best_scores"][cp.quiz_id] = state.get("best_score")
+        elif self.request.user.is_authenticated:
+            attempts = (
+                QuizAttempt.objects.filter(
+                    user=self.request.profile,
+                    quiz_id__in=quiz_ids,
+                    is_submitted=True,
+                    lesson_quiz__isnull=True,
+                    contest_participation__isnull=True,
                 )
-                if best_attempt and best_attempt.score is not None:
-                    best_scores[quiz_id] = float(best_attempt.score)
-
-                attempt_counts[quiz_id] = QuizAttempt.objects.filter(
-                    **attempt_filter
-                ).count()
-
-            # Get quiz points from contest if in contest mode
-            if self.in_contest:
-                participation = self.request.profile.current_contest
-                for cp in participation.contest.contest_problems.filter(
-                    quiz__isnull=False
-                ):
-                    quiz_points[cp.quiz_id] = cp.points
-                context["current_contest"] = participation.contest
-
-            context["best_scores"] = best_scores
-            context["attempt_counts"] = attempt_counts
-            context["quiz_points"] = quiz_points
-        else:
-            context["best_scores"] = {}
-            context["attempt_counts"] = {}
-            context["quiz_points"] = {}
+                .order_by()
+                .values("quiz_id")
+                .annotate(score=Max("score"), count=Count("pk"))
+            )
+            for entry in attempts:
+                context["best_scores"][entry["quiz_id"]] = entry["score"]
+                context["attempt_counts"][entry["quiz_id"]] = entry["count"]
 
         context["page_type"] = "list"
 
@@ -904,6 +929,9 @@ class QuizCreate(
     template_name = "quiz/create.html"
     title = gettext_lazy("Create Quiz")
     form_class = QuizCreateForm
+
+    def get(self, request, *args, **kwargs):
+        return redirect("paper_library")
 
     def get_form(self, form_class=None):
         form = super().get_form(form_class)
@@ -982,6 +1010,9 @@ class QuizEditForm(forms.ModelForm):
             "code",
             "title",
             "description",
+            "subject",
+            "topic",
+            "tags",
             "time_limit",
             "shuffle_questions",
             "is_shown_correctness",
@@ -1022,6 +1053,11 @@ class QuizEdit(
     slug_field = "code"
     slug_url_kwarg = "code"
     form_class = QuizEditForm
+
+    def dispatch(self, request, *args, **kwargs):
+        if Quiz.objects.filter(code=kwargs.get("code"), is_sectioned=True).exists():
+            return redirect("paper_edit", kwargs["code"])
+        return super().dispatch(request, *args, **kwargs)
 
     def get_object(self, queryset=None):
         obj = super().get_object(queryset)
@@ -1839,6 +1875,8 @@ class QuizDetail(TitleMixin, DetailView):
         return quiz
 
     def get(self, request, *args, **kwargs):
+        if Quiz.objects.filter(code=kwargs.get("code"), is_sectioned=True).exists():
+            return redirect("paper_intro", kwargs["code"])
         locked = _strict_quiz_lock(request, kwargs.get("code"))
         if locked is not None:
             return locked
@@ -1915,6 +1953,8 @@ class QuizStart(LoginRequiredMixin, View):
 
     def post(self, request, *args, **kwargs):
         quiz = get_object_or_404(Quiz, code=kwargs["code"])
+        if quiz.is_sectioned:
+            return redirect("paper_intro", quiz.code)
 
         in_contest = getattr(request, "in_contest", False)
         if not quiz.is_accessible_by(request.user, in_contest):
@@ -2107,6 +2147,19 @@ class QuizTake(LoginRequiredMixin, TitleMixin, DetailView):
         return attempt
 
     def get(self, request, *args, **kwargs):
+        from judge.models import QuizPaperSession
+
+        sectioned = (
+            QuizPaperSession.objects.filter(
+                attempt_id=kwargs.get("attempt_id"),
+                attempt__quiz__code=kwargs.get("code"),
+                attempt__user=request.profile,
+            )
+            .values_list("pk", flat=True)
+            .first()
+        )
+        if sectioned:
+            return redirect("paper_take", kwargs["code"], sectioned)
         result = self.get_object()
         if isinstance(result, HttpResponseRedirect):
             return result
@@ -2148,6 +2201,11 @@ class QuizTake(LoginRequiredMixin, TitleMixin, DetailView):
         # Template expects 'questions' to be assignments (each has .question and .points)
         assignments = attempt.get_question_assignments()
         context["questions"] = assignments
+        context["attempt_choices"] = {
+            a.question_id: a.question.get_choices_for_attempt(seed=attempt.pk)
+            for a in assignments
+            if a.question.shuffle_choices
+        }
         context["question_count"] = len(assignments)
         answers = QuizAnswer.objects.filter(attempt=attempt).prefetch_related("files")
         context["answers"] = {a.question_id: a for a in answers}
@@ -2200,6 +2258,7 @@ class QuizSaveAnswer(LoginRequiredMixin, View):
     - Rejects answers after contest time ends
     """
 
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
         try:
             data = json.loads(request.body)
@@ -2207,14 +2266,30 @@ class QuizSaveAnswer(LoginRequiredMixin, View):
             return JsonResponse({"error": "Invalid JSON"}, status=400)
 
         attempt_id = kwargs.get("attempt_id")
+        if not isinstance(data, dict):
+            return JsonResponse({"error": "Invalid JSON"}, status=400)
         question_id = data.get("question_id")
         answer = data.get("answer", "")
+        if (
+            isinstance(question_id, str)
+            and question_id.isascii()
+            and question_id.isdecimal()
+            and len(question_id) <= 18
+        ):
+            question_id = int(question_id)
+        if type(question_id) is not int or not isinstance(answer, str):
+            return JsonResponse({"error": "Invalid answer"}, status=400)
 
         try:
-            attempt = QuizAttempt.objects.select_related("contest_participation").get(
+            attempt = QuizAttempt.objects.select_for_update().get(
                 id=attempt_id, user=request.profile, is_submitted=False
             )
         except QuizAttempt.DoesNotExist:
+            return JsonResponse({"error": "Attempt not found"}, status=404)
+
+        if attempt.quiz.is_sectioned or attempt.quiz.code != kwargs.get("code"):
+            return JsonResponse({"error": "Attempt not found"}, status=404)
+        if attempt.lesson_quiz_id and "lesson_id" not in kwargs:
             return JsonResponse({"error": "Attempt not found"}, status=404)
 
         # Server-side time enforcement: quiz time limit
@@ -2281,17 +2356,22 @@ class QuizSubmit(LoginRequiredMixin, View):
     """Submit quiz (auto-grade, save answers).
 
     Server-side time enforcement:
-    - Auto-submits if time has expired (still processes answers)
+    - Finalizes the saved answers when time has expired
     - Clears session on submission
     """
 
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
         attempt = get_object_or_404(
-            QuizAttempt.objects.select_related("contest_participation"),
+            QuizAttempt.objects.select_for_update(),
             pk=kwargs["attempt_id"],
-            quiz__code=kwargs["code"],
             user=request.profile,
         )
+
+        if attempt.quiz.is_sectioned or attempt.quiz.code != kwargs["code"]:
+            raise Http404
+        if attempt.lesson_quiz_id:
+            raise Http404
 
         if attempt.is_submitted:
             messages.warning(request, _("This attempt was already submitted."))
@@ -2299,7 +2379,7 @@ class QuizSubmit(LoginRequiredMixin, View):
                 "quiz_result", code=attempt.quiz.code, attempt_id=attempt.id
             )
 
-        # Check if time has expired - still process but note it
+        # Check the deadline with the attempt row locked.
         time_expired = attempt.is_expired()
         contest_expired = False
         if attempt.contest_participation:
@@ -2323,67 +2403,10 @@ class QuizSubmit(LoginRequiredMixin, View):
                     status=403,
                 )
 
-        with transaction.atomic():
-            # Get all questions in this quiz
-            quiz_questions = attempt.quiz.quiz_questions.select_related("question")
-            answered_question_ids = set()
+        finish_regular_attempt(
+            attempt, None if time_expired or contest_expired else request.POST
+        )
 
-            # Process form data and create/update answers
-            for key, value in request.POST.items():
-                if key.startswith("q_"):
-                    try:
-                        question_id = int(key[2:])  # Remove "q_" prefix
-                        question = QuizQuestion.objects.get(pk=question_id)
-                        # Verify question belongs to this quiz
-                        if not QuizQuestionAssignment.objects.filter(
-                            quiz=attempt.quiz, question=question
-                        ).exists():
-                            continue
-                        answered_question_ids.add(question_id)
-
-                        # MA posts one checkbox per selected choice; FB posts one
-                        # text input per blank, in blank order. Both arrive under
-                        # the same key, so both need getlist.
-                        if question.question_type in ("MA", "FB"):
-                            values = request.POST.getlist(key)
-                            answer_text = json.dumps(values)
-                        else:
-                            answer_text = value
-
-                        # Create or update the answer
-                        answer, created = QuizAnswer.objects.update_or_create(
-                            attempt=attempt,
-                            question=question,
-                            defaults={"answer": answer_text},
-                        )
-                    except (ValueError, QuizQuestion.DoesNotExist):
-                        continue
-
-            # Create empty answers for unanswered questions
-            for assignment in quiz_questions:
-                if assignment.question_id not in answered_question_ids:
-                    QuizAnswer.objects.get_or_create(
-                        attempt=attempt,
-                        question=assignment.question,
-                        defaults={"answer": ""},
-                    )
-
-            attempt.end_time = timezone.now()
-            attempt.is_submitted = True
-            attempt.save(update_fields=["end_time", "is_submitted"])
-
-            # Auto-grade all answers using utility function
-            from judge.utils.quiz_grading import (
-                auto_grade_quiz_attempt,
-                notify_graders_for_essay,
-            )
-
-            auto_grade_quiz_attempt(attempt)
-
-            # Notify graders if there are essay questions that need grading
-            notify_graders_for_essay(attempt)
-
-        # Clear session attempt tracking
         session_key = f"quiz_attempt_{attempt.quiz.code}"
         if session_key in request.session:
             del request.session[session_key]
@@ -2604,6 +2627,36 @@ class QuizResult(LoginRequiredMixin, TitleMixin, DetailView):
     def get_title(self):
         return _("Results: %s") % self.object.quiz.title
 
+    def get(self, request, *args, **kwargs):
+        from judge.models import QuizPaperSession
+
+        sectioned = (
+            QuizPaperSession.objects.filter(
+                attempt_id=kwargs.get("attempt_id"),
+                attempt__quiz__code=kwargs.get("code"),
+                attempt__user=request.profile,
+            )
+            .values_list("pk", flat=True)
+            .first()
+        )
+        if sectioned:
+            return redirect("paper_result", kwargs["code"], sectioned)
+        self.object = self.get_object()
+        if not self.object.is_submitted:
+            if self.object.user_id != request.profile.id:
+                raise Http404
+            if self.object.lesson_quiz_id:
+                link = self.object.lesson_quiz
+                return redirect(
+                    "lesson_quiz_take",
+                    link.lesson.course.slug,
+                    link.lesson_id,
+                    kwargs["code"],
+                    self.object.pk,
+                )
+            return redirect("quiz_take", kwargs["code"], self.object.pk)
+        return self.render_to_response(self.get_context_data(object=self.object))
+
     def get_object(self, queryset=None):
         attempt = get_object_or_404(
             QuizAttempt.objects.select_related(
@@ -2617,6 +2670,8 @@ class QuizResult(LoginRequiredMixin, TitleMixin, DetailView):
         )
 
         quiz = attempt.quiz
+        if quiz.is_sectioned:
+            raise Http404
 
         # Check quiz accessibility (respects contest mode toggle)
         in_contest = getattr(self.request, "in_contest", False)
@@ -2855,35 +2910,30 @@ class GradingDashboard(
         )
 
     def get_queryset(self):
-        # Get all submitted attempts
         queryset = (
-            QuizAttempt.objects.filter(
-                is_submitted=True,
+            with_grading_state(
+                grading_scope(
+                    QuizAttempt.objects.select_related(
+                        "quiz",
+                        "user__user",
+                        "paper_session",
+                        "contest_participation__contest",
+                        "lesson_quiz__lesson",
+                    ),
+                    self.request.user,
+                )
             )
-            .select_related("quiz", "user__user")
-            .order_by("-end_time")
+            .defer(
+                "paper_session__answers",
+                "paper_session__layout",
+                "paper_session__results",
+            )
+            .order_by("-end_time", "-id")
         )
-
-        # In contest mode, filter to attempts taken during this contest
         if self.in_contest:
-            participation = self.request.profile.current_contest
-            # Filter by contest_participation to only show attempts taken during this contest
             queryset = queryset.filter(
-                contest_participation__contest=participation.contest
+                contest_participation__contest=self.request.participation.contest
             )
-
-            # Still apply permission checks: only show attempts for quizzes user can edit
-            if not self.request.user.is_superuser:
-                profile = self.request.profile
-                queryset = queryset.filter(
-                    Q(quiz__authors=profile) | Q(quiz__curators=profile)
-                ).distinct()
-        elif not self.request.user.is_superuser:
-            # If not superuser, only show attempts for quizzes user can edit
-            profile = self.request.profile
-            queryset = queryset.filter(
-                Q(quiz__authors=profile) | Q(quiz__curators=profile)
-            ).distinct()
 
         # Filter by quiz if specified
         quiz_code = self.request.GET.get("quiz", "")
@@ -2900,18 +2950,8 @@ class GradingDashboard(
 
         # Filter by status if specified
         status = self.request.GET.get("status", "")
-        if status == "needs_grading":
-            # Has essay questions that haven't been graded
-            queryset = queryset.filter(
-                answers__question__question_type="ES",
-                answers__graded_at__isnull=True,
-            ).distinct()
-        elif status == "graded":
-            # All essay questions have been graded (or no essay questions)
-            queryset = queryset.exclude(
-                answers__question__question_type="ES",
-                answers__graded_at__isnull=True,
-            )
+        if status in {"needs_grading", "graded"}:
+            queryset = queryset.filter(needs_review=status == "needs_grading")
 
         return queryset
 
@@ -2919,29 +2959,16 @@ class GradingDashboard(
         context = super().get_context_data(**kwargs)
         context["in_contest"] = self.in_contest
 
-        # Get list of quizzes for filter dropdown
+        allowed = grading_scope(QuizAttempt.objects.all(), self.request.user)
         if self.in_contest:
-            # In contest mode, only show quizzes from the current contest that user can edit
-            participation = self.request.profile.current_contest
-            contest_quiz_ids = participation.contest.contest_problems.filter(
-                quiz__isnull=False
-            ).values_list("quiz_id", flat=True)
-            quizzes = Quiz.objects.filter(id__in=contest_quiz_ids)
-            # Still apply permission checks
-            if not self.request.user.is_superuser:
-                profile = self.request.profile
-                quizzes = quizzes.filter(
-                    Q(authors=profile) | Q(curators=profile)
-                ).distinct()
-            context["quizzes"] = quizzes
+            participation = self.request.participation
+            allowed = allowed.filter(
+                contest_participation__contest=participation.contest
+            )
             context["current_contest"] = participation.contest
-        elif self.request.user.is_superuser:
-            context["quizzes"] = Quiz.objects.all()
-        else:
-            profile = self.request.profile
-            context["quizzes"] = Quiz.objects.filter(
-                Q(authors=profile) | Q(curators=profile)
-            ).distinct()
+        context["quizzes"] = Quiz.objects.filter(
+            id__in=allowed.order_by().values("quiz_id")
+        ).order_by("title")
         context["selected_quiz"] = self.request.GET.get("quiz", "")
         context["selected_status"] = self.request.GET.get("status", "")
 
@@ -2966,20 +2993,6 @@ class GradingDashboard(
             except Profile.DoesNotExist:
                 pass
 
-        # Compute has_ungraded_essays in ONE batched query instead of one
-        # .exists() per attempt (which was an N+1). Collect the ids of attempts
-        # on this page that still have an ungraded essay answer, then flag each.
-        page_attempts = list(context["attempts"])
-        ungraded_attempt_ids = set(
-            QuizAnswer.objects.filter(
-                attempt_id__in=[a.id for a in page_attempts],
-                question__question_type="ES",
-                graded_at__isnull=True,
-            ).values_list("attempt_id", flat=True)
-        )
-        for attempt in page_attempts:
-            attempt.has_ungraded_essays = attempt.id in ungraded_attempt_ids
-
         context["page_type"] = "grading"
 
         # Add pagination context for query parameter pagination
@@ -2999,8 +3012,34 @@ class AttemptGrade(LoginRequiredMixin, QuizEditorMixin, TitleMixin, DetailView):
     def get_title(self):
         return _("Grade Attempt")
 
+    def get(self, request, *args, **kwargs):
+        from judge.models import QuizPaperSession
+
+        paper = (
+            QuizPaperSession.objects.filter(
+                attempt_id=kwargs["attempt_id"],
+                finished_at__isnull=False,
+            )
+            .select_related(
+                "attempt__quiz",
+                "attempt__contest_participation__contest",
+                "attempt__lesson_quiz__lesson__course",
+            )
+            .first()
+        )
+        if paper:
+            if not can_grade_paper(request.user, paper.attempt):
+                raise PermissionDenied
+            return redirect("paper_manual", paper.attempt.quiz.code, paper.pk)
+        return super().get(request, *args, **kwargs)
+
     def get_object(self, queryset=None):
-        attempt = get_object_or_404(QuizAttempt, pk=self.kwargs["attempt_id"])
+        attempt = get_object_or_404(
+            QuizAttempt,
+            pk=self.kwargs["attempt_id"],
+            quiz__is_sectioned=False,
+            is_submitted=True,
+        )
         if not attempt.quiz.is_editable_by(self.request.user):
             raise PermissionDenied(_("You cannot grade this quiz."))
         return attempt
@@ -3076,7 +3115,9 @@ class AnswerGrade(LoginRequiredMixin, QuizEditorMixin, View):
 
         try:
             answer = QuizAnswer.objects.select_related("attempt__quiz").get(
-                pk=answer_id
+                pk=answer_id,
+                attempt__is_submitted=True,
+                attempt__quiz__is_sectioned=False,
             )
         except QuizAnswer.DoesNotExist:
             return JsonResponse({"error": "Answer not found"}, status=404)
@@ -3715,6 +3756,15 @@ class LessonQuizDetail(LessonQuizMixin, TitleMixin, DetailView):
     def get_object(self, queryset=None):
         return self.get_lesson_quiz().quiz
 
+    def get(self, request, *args, **kwargs):
+        slot = self.get_lesson_quiz()
+        if slot.quiz.is_sectioned:
+            delivery = getattr(slot, "paper_delivery", None)
+            if not delivery:
+                raise Http404
+            return redirect("paper_delivery", slot.quiz.code, delivery.pk)
+        return super().get(request, *args, **kwargs)
+
     def get_title(self):
         return self.object.title
 
@@ -3785,6 +3835,8 @@ class LessonQuizStart(LessonQuizMixin, LoginRequiredMixin, View):
     def post(self, request, *args, **kwargs):
         lesson_quiz = self.get_lesson_quiz()
         quiz = lesson_quiz.quiz
+        if quiz.is_sectioned:
+            raise Http404
         profile = request.profile
 
         # Check max_attempts
@@ -3917,6 +3969,11 @@ class LessonQuizTake(LessonQuizMixin, LoginRequiredMixin, TitleMixin, DetailView
 
         assignments = attempt.get_question_assignments()
         context["questions"] = assignments
+        context["attempt_choices"] = {
+            a.question_id: a.question.get_choices_for_attempt(seed=attempt.pk)
+            for a in assignments
+            if a.question.shuffle_choices
+        }
         context["question_count"] = len(assignments)
         answers = QuizAnswer.objects.filter(attempt=attempt).prefetch_related("files")
         context["answers"] = {a.question_id: a for a in answers}
@@ -3991,13 +4048,16 @@ class LessonQuizUploadFile(LessonQuizMixin, LoginRequiredMixin, View):
 class LessonQuizSubmit(LessonQuizMixin, LoginRequiredMixin, View):
     """Submit quiz in lesson context."""
 
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
         attempt = get_object_or_404(
-            QuizAttempt.objects.select_related("contest_participation"),
+            QuizAttempt.objects.select_for_update(),
             pk=kwargs["attempt_id"],
-            quiz__code=kwargs["code"],
             user=request.profile,
         )
+
+        if attempt.quiz.is_sectioned or attempt.quiz.code != kwargs["code"]:
+            raise Http404
 
         self.validate_attempt_context(attempt)
 
@@ -4011,51 +4071,7 @@ class LessonQuizSubmit(LessonQuizMixin, LoginRequiredMixin, View):
         # Reuse the core submission logic from QuizSubmit
         time_expired = attempt.is_expired()
 
-        with transaction.atomic():
-            quiz_questions = attempt.quiz.quiz_questions.select_related("question")
-            answered_question_ids = set()
-
-            for key, value in request.POST.items():
-                if key.startswith("q_"):
-                    try:
-                        question_id = int(key[2:])
-                        question = QuizQuestion.objects.get(pk=question_id)
-                        answered_question_ids.add(question_id)
-
-                        # MA and FB both post several values under one key.
-                        if question.question_type in ("MA", "FB"):
-                            values = request.POST.getlist(key)
-                            answer_text = json.dumps(values)
-                        else:
-                            answer_text = value
-
-                        QuizAnswer.objects.update_or_create(
-                            attempt=attempt,
-                            question=question,
-                            defaults={"answer": answer_text},
-                        )
-                    except (ValueError, QuizQuestion.DoesNotExist):
-                        continue
-
-            for assignment in quiz_questions:
-                if assignment.question_id not in answered_question_ids:
-                    QuizAnswer.objects.get_or_create(
-                        attempt=attempt,
-                        question=assignment.question,
-                        defaults={"answer": ""},
-                    )
-
-            attempt.end_time = timezone.now()
-            attempt.is_submitted = True
-            attempt.save(update_fields=["end_time", "is_submitted"])
-
-            from judge.utils.quiz_grading import (
-                auto_grade_quiz_attempt,
-                notify_graders_for_essay,
-            )
-
-            auto_grade_quiz_attempt(attempt)
-            notify_graders_for_essay(attempt)
+        finish_regular_attempt(attempt, None if time_expired else request.POST)
 
         session_key = f"quiz_attempt_{attempt.quiz.code}"
         if session_key in request.session:
@@ -4093,6 +4109,22 @@ class LessonQuizResult(LessonQuizMixin, LoginRequiredMixin, TitleMixin, DetailVi
 
     def get_title(self):
         return _("Results: %s") % self.object.quiz.title
+
+    def get(self, request, *args, **kwargs):
+        self.object = self.get_object()
+        if self.object.quiz.is_sectioned:
+            session = getattr(self.object, "paper_session", None)
+            if session is None or self.object.user_id != request.profile.pk:
+                raise Http404
+            return redirect("paper_result", kwargs["code"], session.pk)
+        if not self.object.is_submitted:
+            if self.object.user_id != request.profile.id:
+                raise Http404
+            return redirect(
+                "lesson_quiz_take",
+                **self.get_lesson_url_kwargs(attempt_id=self.object.id),
+            )
+        return self.render_to_response(self.get_context_data(object=self.object))
 
     def get_object(self, queryset=None):
         attempt = get_object_or_404(

@@ -1,0 +1,89 @@
+# Soạn và giao Quiz có phiên bản
+
+Đề mới bắt đầu với một phần trong trình soạn. Giáo viên có thể thêm các phần, cụm ngữ liệu và quy tắc tráo. Mỗi lượt làm dùng phiên bản đã giao và một hạn chung do máy chủ xác định. Luyện tập và Lesson có thể đặt thời lượng bằng 0 để không giới hạn giờ.
+
+## Soạn và giao đề
+
+1. Vào **Quiz → Kho đề → Nhập đề Word / Markdown**. Tải tệp hoặc dán nội dung và chọn **Đọc và rà danh sách**. Có thể để trống tên khi tải tệp để hệ thống lấy tên tệp và tạo mã. Chọn **Soạn đề mới hoặc sao chép** nếu muốn soạn từ đầu hoặc dùng một bản nháp có quyền sửa.
+2. Có thể nhập `.docx`, `.md`, `.txt`, dán Markdown và gửi đáp án rời. Trong bảng rà, lọc theo phần hoặc câu cần sửa, sửa nhanh điểm/đáp án hoặc mở đúng câu trong trình soạn. Khi đang sửa một bản nháp, dùng **Nhập thêm** để bổ sung nội dung.
+3. Dùng **Thêm câu độc lập** khi câu có thể di chuyển riêng. Dùng **Thêm cụm ngữ liệu** cho đoạn đọc, bảng, hình hoặc lời dẫn dùng chung với nhiều câu.
+4. Chọn cách tráo ở từng phần. Tráo câu trong phần sẽ di chuyển các cụm nguyên vẹn. Có thể khóa vị trí cụm hoặc giữ thứ tự phương án trong một câu.
+5. **Lưu nháp**, **Xem trước** và rà đáp án, công thức, hình và tổng điểm. Dùng **Chốt thang 10** nếu cần kiểm tra tổng điểm trước phát hành.
+6. **Phát hành** tạo một phiên bản chấm điểm. Trong **Giao bài**, chọn Luyện tập, một Lesson có quyền quản lý hoặc một Contest sắp tới. Luyện tập hiển thị đề công khai. Lesson có số lượt, thời lượng, điểm quy đổi và tùy chọn ẩn kết quả. Contest dùng giờ của ca và trọng số đã chọn. Lần giao giữ phiên bản đã chọn khi giáo viên phát hành bản kế tiếp.
+7. Từ màn hình **Theo dõi và điểm**, xem ai chưa bắt đầu, đang làm, đã nộp hoặc chờ chấm. Sau ca thi có thể công bố điểm và tải Excel. Tùy chọn hiện đáp án và lời giải được lưu khi phát hành phiên bản đề.
+
+Trong **Kho đề**, dùng **Soạn đề**, **Giao bài** hoặc **Lượt nộp** ở dòng của đề. **Lượt nộp** mở danh sách chấm đã lọc theo đề. Trong **Ngân hàng câu hỏi → Cụm ngữ liệu**, giáo viên tìm lại cụm riêng tư đã lưu, sửa tên, môn hoặc chủ đề. Để thay nội dung cụm, mở cụm trong trình soạn và cập nhật vào ngân hàng.
+
+**Ngân hàng câu hỏi.** Giáo viên có thể lưu cả một câu độc lập hoặc một cụm kèm ngữ liệu, ghi môn và chủ đề, tìm lại, đưa vào đề khác và cập nhật mục đã lưu. Các câu trong ngân hàng Quiz cũ có thể tìm theo tên và sao chép theo quyền hiện có. Khi lưu hoặc sửa mục ngân hàng, các đề đã phát hành vẫn dùng phiên bản đã chốt.
+
+## Định dạng nhập
+
+### Mẫu dễ đọc
+
+Tải mẫu Word hoặc Markdown ngay tại **Kho đề → Nhập đề từ Word hoặc Markdown** hoặc **Ngân hàng → Nhập câu hỏi**. Đặt câu hỏi, phương án và đáp án ở các dòng riêng.
+
+```text
+Phần I. Trắc nghiệm
+Câu 1. Số nào bằng một nửa?
+A. 0,25
+B. 0,5
+Đáp án: B
+Kiến thức: Phân số
+Thẻ: lớp 6, số thập phân
+```
+
+Nếu gửi đáp án riêng, dùng `1 | B` khi số câu duy nhất. Nếu số câu lặp giữa các phần, dùng `I/1 | B`. Ghi `Loại: Đáp số`, `Loại: Ghép cặp` hoặc tên dạng câu khi cần quy tắc chấm khác. Đề tải vào Kho đề được mở dưới dạng bản nháp để rà. Ngân hàng có bước xem trước và chọn câu hoặc cụm hợp lệ để lưu riêng. Với Word có ảnh nhúng, dùng Kho đề để giữ ảnh rồi lưu câu/cụm từ trình soạn vào Ngân hàng.
+
+### Mẫu có mã phần và mã câu
+
+Trong Word, đặt mỗi lệnh ở đầu một đoạn văn. Trong Markdown, dùng một lệnh mỗi dòng. Văn bản theo sau một phần là hướng dẫn. Văn bản theo sau một cụm là ngữ liệu chung. Văn bản theo sau một câu là nội dung câu hỏi.
+
+```text
+@scale10
+@section I | Đọc hiểu
+@shuffle_choices
+@group reading1 | Đọc đoạn sau
+Lan travels to school by bus.
+
+@question R01 | MC | 5
+How does Lan get to school?
+@option a | By bike
+@option b | By bus
+@answer b
+
+@section II | Đáp số
+@question M01 | NU | 5
+Tính $1/2$. Ghi một chữ số sau dấu thập phân.
+@answer 0,5
+@decimals 1
+```
+
+Nếu tải đáp án riêng, có thể bỏ dòng `@answer` trong đề. Mỗi dòng tệp đáp án dùng `mã-phần/mã-câu | giá trị`, ví dụ `I/R01 | b` và `II/M01 | 0,5`. Có thể dùng bảng Word hai cột **Mã câu** và **Đáp án**. Nếu đề đã nằm trong trình soạn, đánh dấu **Chỉ cập nhật đáp án cho đề đang mở**.
+
+| Mã | Dạng | Cách khai báo đáp án |
+| --- | --- | --- |
+| `MC` | Chọn một | Mã phương án, ví dụ `b` |
+| `MA` | Chọn nhiều | Danh sách mã `a,c` |
+| `TF` | Đúng/Sai | `Đ` hoặc `S` |
+| `TG` | Cụm đúng/sai | Bốn ý `@option` và đáp án `a=Đ,b=S,c=Đ,d=S` |
+| `SA` | Trả lời ngắn | Các cách viết tương đương cách nhau bởi ` / ` |
+| `FB` | Điền khuyết | Dùng `[[1]]`, `[[2]]` trong đề. Mỗi ô có tập đáp án, cách nhau bằng ` ; ` |
+| `NU` | Đáp số | `-0,5` hoặc `-0.5`. Có thể đặt `@decimals 1` hoặc `@tolerance 0,01` |
+| `MT` | Ghép cặp | Mục trái dùng `@option`, mục phải dùng `@target`. Ví dụ `a=x,b=y` |
+| `OR` | Sắp xếp | Danh sách mã theo thứ tự đúng `b,a,c` |
+| `ES` | Tự luận | Giáo viên chấm sau khi học sinh nộp |
+
+Word theo mẫu đọc được đoạn văn, bảng đơn giản, ảnh nhúng và các cấu trúc công thức cơ bản như phân số, căn, chỉ số. Trình soạn báo chỗ cần sửa khi gặp công thức Word phức tạp hoặc ảnh liên kết ngoài. Giáo viên có thể chỉnh bằng LaTeX hoặc chèn ảnh. Chế độ nhập này chạy bằng quy tắc. Tích hợp AI thuộc đợt sau.
+
+## Cách chấm và vận hành
+
+- Cụm đúng/sai có thể dùng thang THPT `0 / 0,10 / 0,25 / 0,50 / 1,00` cho câu tối đa một điểm. Hệ thống tính riêng các ý bỏ trống.
+- Điểm theo câu và điểm tối đa được lấy từ phiên bản đã cấp. Hệ thống lưu cấu hình tráo thực tế. Báo cáo có điểm từng phần và tổng điểm trên thang của đề, bảng xếp hạng Contest quy đổi theo trọng số.
+- Autosave gửi theo lô ngắn. Trình duyệt giữ các thay đổi chờ gửi theo tab, tài khoản và lượt làm để dùng lại khi tải lại tab đó. Khi máy chủ chốt ca, điểm chỉ tính từ đáp án đã đến trước hạn.
+- Lượt đang làm có nút **Tiếp tục làm** trên trang Contest. Bảng câu phân biệt đã trả lời đủ, còn thiếu ý và cần xem lại. Nếu mở hai cửa sổ và sửa cùng một câu, màn hình chỉ rõ câu bị trùng thay đổi để học sinh chọn đáp án mình muốn giữ.
+- Worker và Celery beat chạy tác vụ chốt bài quá hạn. Thao tác chốt dùng cùng quy tắc khi thí sinh mở trang sau hạn, gửi yêu cầu nộp hoặc đóng tab.
+- Đề có phiên bản dùng chung bước vào đề, làm, nộp, chấm và xem kết quả cho Luyện tập, Lesson và Contest. Quiz lưu từ hệ cũ vẫn mở qua đường dẫn lịch sử. Việc chuyển dữ liệu cần đối soát trước khi thay đường ghi cũ.
+- **Bài đã làm** tập hợp các lượt làm của tài khoản trong Luyện tập, Bài học và Contest. Mỗi lượt dẫn về đúng nơi tiếp tục hoặc xem kết quả. Khi đang thi, danh sách chỉ hiện lượt của Contest hiện tại. Điểm chưa công bố và điểm đang chờ chấm được ẩn trong danh sách.
+- **Chấm bài** tập hợp các lượt đã nộp theo quyền quản lý. Giáo viên mở đề nhiều phần bằng màn hình chấm của Contest, còn Quiz cơ bản mở màn hình chấm Quiz. Bộ lọc chờ chấm áp dụng cho cả hai loại.
+
+Migration `0281_quiz_paper` tạo bảng bản nháp, bản phát hành, lượt làm, tài sản và ngân hàng. Migration `0282_quiz_paper_delivery` thêm lần giao gắn phiên bản và hỗ trợ lượt làm không giới hạn giờ. Migration `0283_quiz_classification` thêm phân loại và mã chống ghi trùng khi xác nhận cùng một lần nhập Ngân hàng. Giao diện dùng `collectstatic`. Cấu hình triển khai cần worker và beat để tự chốt các lượt có hạn đã đóng tab.

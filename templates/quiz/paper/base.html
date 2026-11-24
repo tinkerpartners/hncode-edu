@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block media %}<link rel="stylesheet" href="{{ static('quiz_paper.css') }}?v=8">{% endblock %}
+{% block title_row %}{% endblock %}
+{% block title_ruler %}{% endblock %}
+{% block body %}
+  <main class="paper-page{{ ' paper-dark' if use_darkmode }}">
+    {% if messages %}<div class="paper-messages" aria-live="polite">{% for message in messages %}<p>{{ message }}</p>{% endfor %}</div>{% endif %}
+    {% block paper_content %}{% endblock %}
+  </main>
+{% endblock %}
