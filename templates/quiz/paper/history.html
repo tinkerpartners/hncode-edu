@@ -1,29 +1,31 @@
 {% extends "quiz/workspace.html" %}
 {% set workspace_tab = 'history' %}
 {% block workspace_content %}
-<section class="paper-card quiz-workspace-panel">
-  {% if not current_contest %}
-    <form class="quiz-workspace-filters" method="get">
-      <label>Nguồn bài<select name="scope">
-        {% for key, name in [('', 'Tất cả'), ('practice', 'Luyện tập'), ('lesson', 'Bài học'), ('contest', 'Contest')] %}
-          <option value="{{ key }}"{% if scope == key %} selected{% endif %}>{{ name }}</option>
-        {% endfor %}
-      </select></label>
-      <div class="quiz-filter-actions"><button type="submit">Lọc bài</button>{% if scope %}<a class="paper-button" href="{{ url('quiz_my_attempts') }}">Xóa lọc</a>{% endif %}</div>
-    </form>
-  {% endif %}
-  <ul class="quiz-workspace-list">
-  {% for row in rows %}
-    <li>
-      <div><strong class="quiz-workspace-name">{{ row.attempt.quiz.title }}</strong><small class="quiz-workspace-meta">{{ row.source }} · {{ row.attempt.start_time|date('d/m/Y H:i') }}</small></div>
-      <div class="quiz-row-status"><span class="paper-chip{{ ' quiz-pending' if row.state == 'Chờ chấm' }}">{{ row.state }}</span>{% if row.show_score %}<span class="paper-chip">{{ row.attempt.score }} / {{ row.attempt.max_score }}</span>{% endif %}</div>
-      <div class="quiz-row-actions">{% if row.target %}<a class="paper-button" href="{{ row.target }}">{{ 'Xem kết quả' if row.attempt.is_submitted else 'Tiếp tục làm' }}</a>{% endif %}</div>
-    </li>
-  {% else %}
-    <li class="quiz-empty">{% if scope %}Chưa có lượt làm trong nguồn này.{% else %}Bạn chưa làm Quiz nào. <a href="{{ url('quiz_list') }}">Mở Luyện tập</a>{% endif %}</li>
-  {% endfor %}
-  </ul>
-  {% set page_prefix = '?scope=' ~ (scope|urlencode) ~ '&page=' %}
-  {% include "quiz/workspace-pagination.html" %}
-</section>
+  <section class="paper-card quiz-workspace-panel">
+    {% if not current_contest %}
+      <form class="quiz-workspace-filters" method="get">
+        <label>Nguồn bài<select name="scope">
+          {% for key, name in [('', 'Tất cả'), ('practice', 'Luyện tập'), ('lesson', 'Bài học'), ('contest', 'Contest')] %}
+            <option value="{{ key }}"{% if scope == key %} selected{% endif %}>{{ name }}</option>
+          {% endfor %}
+        </select></label>
+        <div class="quiz-filter-actions"><button type="submit">Lọc bài</button>{% if scope %}<a class="paper-button" href="{{ url('quiz_my_attempts') }}">Xóa lọc</a>{% endif %}</div>
+      </form>
+    {% endif %}
+    <div class="quiz-table-wrap" role="region" aria-label="Lịch sử làm Quiz" tabindex="0">
+      <table class="quiz-management-table">
+        <thead><tr><th scope="col">STT</th><th scope="col">Đề và nơi làm</th><th scope="col">Bắt đầu</th><th scope="col" class="quiz-table-number">Điểm</th><th scope="col">Trạng thái</th><th scope="col">Thao tác</th></tr></thead>
+        <tbody>{% for row in rows %}<tr>
+          <td class="quiz-table-index" data-label="STT">{{ loop.index + page_obj.start_index() - 1 }}</td>
+          <td class="quiz-table-title" data-label="Đề và nơi làm"><strong>{{ row.attempt.quiz.title }}</strong><small class="quiz-table-meta">{{ row.source }}</small></td>
+          <td class="quiz-table-date" data-label="Bắt đầu">{{ row.attempt.start_time|date('d/m/Y H:i') }}</td>
+          <td class="quiz-table-number" data-label="Điểm">{{ (row.attempt.score ~ ' / ' ~ row.attempt.max_score) if row.show_score else '—' }}</td>
+          <td data-label="Trạng thái"><span class="paper-chip{{ ' quiz-pending' if row.state == 'Chờ chấm' }}">{{ row.state }}</span></td>
+          <td class="quiz-table-actions" data-label="Thao tác">{% if row.target %}<a class="paper-button" href="{{ row.target }}">{{ 'Xem kết quả' if row.attempt.is_submitted else 'Tiếp tục làm' }}</a>{% endif %}</td>
+        </tr>{% else %}<tr><td colspan="6" class="quiz-empty">Chưa có lượt làm phù hợp. <a href="{{ url('quiz_list') }}">Mở Luyện tập</a></td></tr>{% endfor %}</tbody>
+      </table>
+    </div>
+    {% set page_prefix = '?scope=' ~ (scope|urlencode) ~ '&page=' %}
+    {% include "quiz/workspace-pagination.html" %}
+  </section>
 {% endblock %}

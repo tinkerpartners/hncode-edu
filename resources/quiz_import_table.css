@@ -36,3 +36,5 @@
     .quiz-import-table .quiz-import-row-actions button { padding:.35rem; white-space:nowrap; }
     .quiz-import-table .quiz-import-row-error { font-size:.78rem; }
 }
+
+.quiz-import-answer { max-width:12rem; white-space:pre-wrap; }

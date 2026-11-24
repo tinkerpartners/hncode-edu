@@ -10,7 +10,9 @@ from judge.models import (
     BestQuizAttempt,
     ContestParticipation,
     Profile,
+    Quiz,
     QuizAttempt,
+    QuizPaperDelivery,
     QuizPaperSession,
     QuizPaperVersion,
 )
@@ -21,6 +23,13 @@ logger = logging.getLogger(__name__)
 
 @transaction.atomic
 def start_session(quiz, participation=None, *, delivery=None, profile=None):
+    # Share the assignment/publish lock, then reload the delivery: a request may
+    # have resolved its entry before a teacher finished changing an unused slot.
+    Quiz.objects.select_for_update().get(pk=quiz.pk)
+    if delivery:
+        delivery = QuizPaperDelivery.objects.select_related(
+            "version", "lesson", "contest"
+        ).get(pk=delivery.pk)
     deadline = None
     maximum = 0
     lesson = delivery.lesson if delivery and delivery.lesson_id else None

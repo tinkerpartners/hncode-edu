@@ -14,7 +14,19 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
-from django.db.models import Count, OuterRef, Q, Subquery
+from django.db.models import (
+    Count,
+    DecimalField,
+    Exists,
+    IntegerField,
+    Max,
+    OuterRef,
+    Q,
+    Subquery,
+    Sum,
+    Value,
+)
+from django.db.models.functions import Coalesce
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.template.response import TemplateResponse
@@ -45,11 +57,13 @@ from judge.models import (
     QuizPaperVersion,
     QuizAttempt,
     QuizQuestion,
+    QuizQuestionAssignment,
 )
 from judge.models.quiz import get_fill_blanks
 from judge.models.course import EDITABLE_ROLES
 from judge.utils.contest_strict import strict_quiz_gate, strict_session_ok
 from judge.utils.course_prerequisites import get_lesson_lock_status
+from judge.utils.quiz_delivery import configure_delivery
 from judge.utils.grades_export import grades_workbook
 from judge.utils.quiz_paper import (
     ASSET,
@@ -366,9 +380,7 @@ def library(request):
         .values_list("subject", flat=True)
         .distinct()
     )
-    published = QuizPaperVersion.objects.filter(quiz_id=OuterRef("pk")).values(
-        "number"
-    )[:1]
+    latest = QuizPaperVersion.objects.filter(quiz_id=OuterRef("pk"))
     assigned = (
         QuizPaperDelivery.objects.filter(version__quiz_id=OuterRef("pk"))
         .order_by()
@@ -376,18 +388,58 @@ def library(request):
         .annotate(total=Count("pk"))
         .values("total")
     )
-    page_obj = Paginator(
-        own.annotate(
-            published_number=Subquery(published), delivery_count=Subquery(assigned)
-        ).order_by("-id"),
-        25,
-    ).get_page(request.GET.get("page"))
+    basic = (
+        QuizQuestionAssignment.objects.filter(quiz_id=OuterRef("pk"))
+        .order_by()
+        .values("quiz_id")
+        .annotate(size=Count("pk"), total=Sum("points"))
+    )
+    own = own.annotate(
+        published_number=Subquery(latest.values("number")[:1]),
+        delivery_count=Coalesce(Subquery(assigned), 0),
+        question_count=Coalesce(
+            Subquery(latest.values("question_count")[:1]),
+            Subquery(basic.values("size")),
+            0,
+            output_field=IntegerField(),
+        ),
+        max_points=Coalesce(
+            Subquery(latest.values("total")[:1]),
+            Subquery(basic.values("total")),
+            Value(Decimal("0")),
+            output_field=DecimalField(max_digits=10, decimal_places=2),
+        ),
+        has_attempts=Exists(
+            QuizAttempt.objects.filter(quiz_id=OuterRef("pk"), is_submitted=True)
+        ),
+    )
+    status = request.GET.get("status", "")
+    if status == "draft":
+        own = own.filter(is_sectioned=True, published_number__isnull=True)
+    elif status == "ready":
+        own = own.filter(
+            is_sectioned=True, published_number__isnull=False, delivery_count=0
+        )
+    elif status == "assigned":
+        own = own.filter(delivery_count__gt=0)
+    copy_from = (
+        editable_quizzes(request.user)
+        .filter(code=request.GET.get("copy", ""), is_sectioned=True)
+        .only("code", "title")
+        .first()
+    )
+    source_papers = list(source_papers)
+    if copy_from and all(item.pk != copy_from.pk for item in source_papers):
+        source_papers.append(copy_from)
+    page_obj = Paginator(own.order_by("-id"), 25).get_page(request.GET.get("page"))
     return page(
         request,
         "library",
         "Kho đề Quiz",
         papers=page_obj,
         source_papers=source_papers,
+        status=status,
+        copy_from=copy_from,
         search=search,
         kind=kind,
         page_obj=page_obj,
@@ -637,6 +689,22 @@ def edit(request, code):
     lessons = CourseLesson.objects.filter(
         is_visible=True, course__in=managed_courses
     ).select_related("course")
+    scoped_attempts = (
+        QuizAttempt.objects.filter(quiz_id=OuterRef("version__quiz_id"))
+        .filter(
+            Q(lesson_quiz_id=OuterRef("lesson_id"))
+            | Q(contest_participation__contest_id=OuterRef("contest__contest_id"))
+            | Q(
+                quiz_id=OuterRef("practice_id"),
+                lesson_quiz__isnull=True,
+                contest_participation__isnull=True,
+            )
+        )
+        .order_by()
+        .values("quiz_id")
+        .annotate(total=Count("pk"))
+        .values("total")
+    )
     deliveries = (
         QuizPaperDelivery.objects.filter(version__quiz=quiz)
         .filter(
@@ -650,7 +718,60 @@ def edit(request, code):
             "contest__contest",
         )
         .defer("version__data")
+        .annotate(attempt_count=Coalesce(Subquery(scoped_attempts), 0))
     )
+    deliveries = list(deliveries)
+    delivery_configs = []
+    for delivery in deliveries:
+        if delivery.lesson_id:
+            target, source_id = "lesson", delivery.lesson.lesson_id
+            delivery.source_url = reverse(
+                "course_lesson_detail",
+                args=[delivery.lesson.lesson.course.slug, source_id],
+            )
+            delivery.results_url = (
+                reverse("grading_dashboard")
+                + f"?quiz={quiz.code}&scope=lesson&lesson={source_id}"
+            )
+        elif delivery.contest_id:
+            target, source_id = "contest", delivery.contest.contest_id
+            delivery.source_url = reverse(
+                "contest_view", args=[delivery.contest.contest.key]
+            )
+            delivery.results_url = reverse("paper_report", args=[quiz.code, source_id])
+        else:
+            target, source_id = "practice", quiz.pk
+            delivery.source_url = reverse(
+                "paper_delivery", args=[quiz.code, delivery.pk]
+            )
+            delivery.results_url = (
+                reverse("grading_dashboard") + f"?quiz={quiz.code}&scope=practice"
+            )
+        locked = bool(delivery.attempt_count) or bool(
+            delivery.contest_id
+            and delivery.contest.contest.start_time <= timezone.now()
+        )
+        delivery.can_configure = not locked
+        delivery_configs.append(
+            {
+                "id": delivery.pk,
+                "target": target,
+                "source": source_id,
+                "locked": locked,
+                "time_limit": delivery.time_limit,
+                "points": (
+                    delivery.lesson.points
+                    if delivery.lesson_id
+                    else delivery.contest.points if delivery.contest_id else None
+                ),
+                "max_attempts": (
+                    delivery.lesson.max_attempts if delivery.lesson_id else None
+                ),
+                "hide_results": (
+                    delivery.lesson.is_result_hidden if delivery.lesson_id else None
+                ),
+            }
+        )
     return page(
         request,
         "edit",
@@ -663,6 +784,7 @@ def edit(request, code):
         upcoming=upcoming,
         lessons=lessons.order_by("course__name", "order", "pk")[:100],
         deliveries=deliveries,
+        delivery_configs=delivery_configs,
     )
 
 
@@ -932,6 +1054,19 @@ def _update_review_question(request, paper):
         request.POST.get("points", ""),
         request.POST.get("answer", ""),
         request.POST.get("kind", ""),
+        body=request.POST.get("body"),
+        explanation=request.POST.get("explanation"),
+        reviewed=request.POST.get("reviewed") == "1",
+        option_texts=(
+            request.POST.getlist("option_text")
+            if "option_text" in request.POST
+            else None
+        ),
+        target_texts=(
+            request.POST.getlist("target_text")
+            if "target_text" in request.POST
+            else None
+        ),
     )
 
 
@@ -1036,7 +1171,11 @@ def bank_import(request):
             if not upload and not markdown_source.strip():
                 raise PaperError("Chọn tệp hoặc dán nội dung câu hỏi.")
             paper, warnings = _read_paper(
-                None, upload, markdown_source, request.FILES.get("key")
+                None,
+                upload,
+                markdown_source,
+                request.FILES.get("key"),
+                main=request.POST.get("main_file"),
             )
             if len(json.dumps(paper, ensure_ascii=False).encode()) > 750000:
                 raise PaperError(
@@ -1272,7 +1411,8 @@ def attach(request, code):
             messages.error(request, "Hãy phát hành đề trước khi thêm vào Contest.")
             return redirect("paper_edit", code)
         rows = contest.contest_problems
-        if not rows.filter(quiz=quiz).exists():
+        slot = rows.filter(quiz=quiz).first()
+        if slot is None:
             last = rows.order_by("-order").values_list("order", flat=True).first() or 0
             slot = ContestProblem.objects.create(
                 contest=contest,
@@ -1282,8 +1422,18 @@ def attach(request, code):
                 order=last + 1,
                 is_result_hidden=True,
             )
-            QuizPaperDelivery.objects.create(version=version, contest=slot)
-            messages.success(request, "Đã gắn đề vào Contest. Kết quả đang ẩn.")
+        try:
+            with transaction.atomic():
+                configure_delivery(
+                    quiz, version, "contest", slot, settings={"points": weight}
+                )
+        except PaperError as error:
+            messages.error(request, str(error))
+        else:
+            messages.success(
+                request,
+                "Đã lưu lần giao trong Contest. Kiểm tra cấu hình công bố ở nguồn.",
+            )
     return redirect("paper_edit", code)
 
 
@@ -1303,15 +1453,11 @@ def assign(request, code):
                 raise PaperError("Hãy phát hành đề trước khi giao bài.")
             target = request.POST.get("target")
             if target == "practice":
-                if QuizPaperDelivery.objects.filter(practice=quiz).exists():
-                    raise PaperError("Đề đã có lượt giao ở Luyện tập.")
-                QuizPaperDelivery.objects.create(
-                    version=version, practice=quiz, time_limit=time_limit
-                )
+                configure_delivery(quiz, version, "practice", quiz, time_limit)
                 Quiz.objects.filter(pk=quiz.pk).update(is_public=True)
             elif target == "lesson":
                 lesson = get_object_or_404(
-                    CourseLesson.objects.select_related("course"),
+                    CourseLesson.objects.select_related("course").select_for_update(),
                     pk=request.POST.get("lesson"),
                     is_visible=True,
                 )
@@ -1321,24 +1467,18 @@ def assign(request, code):
                 weight = int(request.POST.get("points", 10))
                 if not 0 <= maximum <= 100 or not 0 <= weight <= 1000:
                     raise ValueError
-                slot, created = CourseLessonQuiz.objects.get_or_create(
+                settings = {
+                    "max_attempts": maximum,
+                    "points": weight,
+                    "is_result_hidden": request.POST.get("hide_results") == "1",
+                }
+                last = lesson.lesson_quizzes.aggregate(last=Max("order"))["last"] or 0
+                slot, _ = CourseLessonQuiz.objects.get_or_create(
                     lesson=lesson,
                     quiz=quiz,
-                    defaults={
-                        "max_attempts": maximum,
-                        "points": weight,
-                        "is_result_hidden": request.POST.get("hide_results") == "1",
-                    },
+                    defaults={**settings, "order": last + 1},
                 )
-                if (
-                    not created
-                    and QuizPaperDelivery.objects.filter(lesson=slot).exists()
-                ):
-                    raise PaperError("Đề đã được giao trong bài học này.")
-                QuizPaperDelivery.objects.update_or_create(
-                    lesson=slot,
-                    defaults={"version": version, "time_limit": time_limit},
-                )
+                configure_delivery(quiz, version, "lesson", slot, time_limit, settings)
             else:
                 raise PaperError("Chọn nơi giao bài.")
         messages.success(request, f"Đã giao phiên bản {version.number}.")
@@ -1970,7 +2110,8 @@ def _report_sessions(quiz, contest):
             attempt__quiz=quiz,
             attempt__contest_participation__contest=contest,
         )
-        .select_related("attempt__user__user")
+        .select_related("attempt__user__user", "version")
+        .defer("version__data")
         .order_by("-attempt__score", "attempt__user__user__username")
     )
 

@@ -51,6 +51,8 @@ def review_rows(paper, defaults):
                     "id": question.get("id", ""),
                     "kind": question.get("kind", ""),
                     "body": question.get("body", ""),
+                    "explanation": question.get("explanation", ""),
+                    "import_issues": question.get("import_issues", []),
                     "points": question.get("points", "1"),
                     "key_text": format_key(question),
                     "options": question.get("options", []),
@@ -106,7 +108,19 @@ def review_totals(rows):
     }
 
 
-def update_import_question(paper, reference, raw_points, answer, new_kind):
+def update_import_question(
+    paper,
+    reference,
+    raw_points,
+    answer,
+    new_kind,
+    *,
+    body=None,
+    explanation=None,
+    reviewed=False,
+    option_texts=None,
+    target_texts=None,
+):
     parts = reference.split(".")
     if len(parts) != 3 or any(
         not part.isascii() or not part.isdecimal() or len(part) > 3 for part in parts
@@ -118,6 +132,22 @@ def update_import_question(paper, reference, raw_points, answer, new_kind):
     except (IndexError, TypeError, KeyError) as err:
         raise PaperError("Không tìm được câu cần sửa.") from err
     updated = {**question, "points": raw_points}
+    if body is not None:
+        updated["body"] = body
+    if explanation is not None:
+        updated["explanation"] = explanation
+    if reviewed:
+        updated.pop("import_issues", None)
+    for field, values in (("options", option_texts), ("targets", target_texts)):
+        if values is not None:
+            entries = question.get(field, [])
+            if len(values) != len(entries):
+                raise PaperError(
+                    "Danh sách lựa chọn vừa thay đổi. Đọc lại bảng trước khi sửa."
+                )
+            updated[field] = [
+                {**entry, "text": value} for entry, value in zip(entries, values)
+            ]
     if new_kind not in KINDS:
         raise PaperError("Chọn dạng câu hợp lệ.")
     if new_kind != question.get("kind"):

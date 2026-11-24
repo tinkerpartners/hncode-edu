@@ -698,6 +698,73 @@
         if (!byId('paper-preview-dialog').open) byId('paper-preview-dialog').showModal();
     }
 
+
+    const deliveryConfigs = JSON.parse(byId('paper-deliveries').textContent);
+    const assignmentForms = [...document.querySelectorAll('[data-assignment-target]')];
+    const assignmentDefaults = new Map();
+    for (const form of assignmentForms) {
+        const fields = ['time_limit', 'points', 'max_attempts', 'hide_results'];
+        assignmentDefaults.set(form, Object.fromEntries(fields.map(name => {
+            const field = form.elements.namedItem(name);
+            return [name, field?.type === 'checkbox' ? field.checked : field?.value];
+        })));
+        const note = element('p', '', 'quiz-assignment-note');
+        note.setAttribute('role', 'status');
+        form.append(note);
+        const source = form.querySelector('[name=lesson],[name=contest]');
+        const refresh = () => {
+            const config = deliveryConfigs.find(row =>
+                row.target === form.dataset.assignmentTarget &&
+                (!source || String(row.source) === source.value)
+            );
+            const values = config || assignmentDefaults.get(form);
+            for (const name of fields) {
+                const field = form.elements.namedItem(name);
+                if (!field || values[name] === null || values[name] === undefined) continue;
+                if (field.type === 'checkbox') field.checked = Boolean(values[name]);
+                else field.value = values[name];
+            }
+            form.querySelector('[type=submit]').disabled = Boolean(config?.locked);
+            note.textContent = config?.locked
+                ? 'Lần giao đã có người làm hoặc Contest đã bắt đầu. Mở nguồn để theo dõi, hoặc sao chép đề cho lần giao mới.'
+                : config ? 'Đang sửa cấu hình lần giao đã chọn. Bản mới được chốt khi lưu và giao.' : '';
+        };
+        if (source?.dataset.sourceSearch && window.jQuery?.fn.select2) {
+            window.jQuery(source).select2({
+                width:'100%', placeholder:'Tìm nơi giao',
+                ajax:{
+                    url:source.dataset.sourceSearch, delay:250,
+                    data:params=>({term:params.term || '', page:params.page || 1}),
+                    processResults:data=>({results:data.results, pagination:{more:data.more}}),
+                },
+            }).on('change', refresh);
+        } else {
+            source?.addEventListener('change', refresh);
+        }
+        form.refreshDelivery = refresh;
+        refresh();
+    }
+    for (const button of document.querySelectorAll('[data-configure-delivery]')) {
+        button.addEventListener('click', () => {
+            const config = deliveryConfigs.find(row=>String(row.id) === button.dataset.configureDelivery);
+            const form = assignmentForms.find(form=>form.dataset.assignmentTarget === config?.target);
+            if (!form) return;
+            const source = form.querySelector('[name=lesson],[name=contest]');
+            if (source) {
+                if (![...source.options].some(option=>option.value === String(config.source))) {
+                    const option = element('option', button.closest('tr').querySelector('.quiz-table-title').textContent.trim());
+                    option.value = config.source;
+                    source.append(option);
+                }
+                source.value = config.source;
+                if (window.jQuery?.fn.select2) window.jQuery(source).trigger('change');
+                else form.refreshDelivery();
+            } else form.refreshDelivery();
+            form.closest('details').open = true;
+            form.scrollIntoView({block:'center',behavior:'smooth'});
+        });
+    }
+
     for (const form of document.querySelectorAll('#paper-assignments form')) {
         form.addEventListener('submit', async event => {
             event.preventDefault();

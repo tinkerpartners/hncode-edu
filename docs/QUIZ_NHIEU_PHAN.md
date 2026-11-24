@@ -104,3 +104,8 @@ Trong trang chấm, nhập điểm và nhận xét theo câu. Nhận xét đư�
 - **Chấm bài** tập hợp các lượt đã nộp theo quyền quản lý. Giáo viên mở đề nhiều phần bằng màn hình chấm của Contest, còn Quiz cơ bản mở màn hình chấm Quiz. Bộ lọc chờ chấm áp dụng cho cả hai loại.
 
 Migration `0281_quiz_paper` tạo bảng bản nháp, bản phát hành, lượt làm, tài sản và ngân hàng. Migration `0282_quiz_paper_delivery` thêm lần giao gắn phiên bản và hỗ trợ lượt làm không giới hạn giờ. Migration `0283_quiz_classification` thêm phân loại và mã chống ghi trùng khi xác nhận cùng một lần nhập Ngân hàng. Giao diện dùng `collectstatic`. Cấu hình triển khai cần worker và beat để tự chốt các lượt có hạn đã đóng tab.
+
+
+## Rà soát quản lý và nghiệm thu local
+
+[Rà soát luồng và bảng quản lý Quiz v0.2](QUIZ_KIEM_THU_QUAN_LY_V02.md) mô tả quy tắc cập nhật lần giao, bảo vệ lượt đã làm, nhập/sửa tại bảng, phạm vi quyền và kết quả kiểm thử ngày 24/11/2026.

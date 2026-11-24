@@ -2917,6 +2917,7 @@ class GradingDashboard(
                         "quiz",
                         "user__user",
                         "paper_session",
+                        "paper_session__version",
                         "contest_participation__contest",
                         "lesson_quiz__lesson",
                     ),
@@ -2927,6 +2928,7 @@ class GradingDashboard(
                 "paper_session__answers",
                 "paper_session__layout",
                 "paper_session__results",
+                "paper_session__version__data",
             )
             .order_by("-end_time", "-id")
         )
@@ -2934,6 +2936,24 @@ class GradingDashboard(
             queryset = queryset.filter(
                 contest_participation__contest=self.request.participation.contest
             )
+
+        scope = self.request.GET.get("scope", "")
+        if scope == "practice":
+            queryset = queryset.filter(
+                lesson_quiz__isnull=True, contest_participation__isnull=True
+            )
+        elif scope == "lesson":
+            queryset = queryset.filter(lesson_quiz__isnull=False)
+            lesson = self.request.GET.get("lesson", "")
+            if lesson.isascii() and lesson.isdecimal():
+                queryset = queryset.filter(lesson_quiz__lesson_id=int(lesson))
+        elif scope == "contest":
+            queryset = queryset.filter(contest_participation__isnull=False)
+            contest = self.request.GET.get("contest", "")
+            if contest.isascii() and contest.isdecimal():
+                queryset = queryset.filter(
+                    contest_participation__contest_id=int(contest)
+                )
 
         # Filter by quiz if specified
         quiz_code = self.request.GET.get("quiz", "")
@@ -2958,6 +2978,12 @@ class GradingDashboard(
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context["in_contest"] = self.in_contest
+        context["selected_scope"] = self.request.GET.get("scope", "")
+        for field in ("lesson", "contest"):
+            value = self.request.GET.get(field, "")
+            context["selected_" + field] = (
+                value if value.isascii() and value.isdecimal() else ""
+            )
 
         allowed = grading_scope(QuizAttempt.objects.all(), self.request.user)
         if self.in_contest:

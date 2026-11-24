@@ -15,6 +15,17 @@
     const checks = [...review.querySelectorAll('input[form=quiz-bank-apply]:not([disabled])')];
     const folded = value => value.trim().normalize('NFC').toLocaleLowerCase('vi');
     const terms = new Map(rows.map(row => [row, folded(row.dataset.search)]));
+    const reviewStateKey = 'quiz-review-return:' + location.pathname;
+    let returnState;
+    try {
+        returnState = JSON.parse(sessionStorage.getItem(reviewStateKey) || 'null');
+        sessionStorage.removeItem(reviewStateKey);
+        if (returnState) {
+            search.value = returnState.search || '';
+            status.value = returnState.status || '';
+            part.value = returnState.part || '';
+        }
+    } catch (_) { /* Filtering remains available when browser storage is disabled. */ }
 
     function refresh() {
         const query = folded(search.value);
@@ -44,7 +55,14 @@
 
     review.addEventListener('submit', event => {
         const form = event.target;
-        if (!apply || !form.matches('[data-import-update]')) return;
+        if (!form.matches('[data-import-update]')) return;
+        try {
+            sessionStorage.setItem(reviewStateKey, JSON.stringify({
+                search:search.value, status:status.value, part:part.value,
+                row:dialog.dataset.currentRow || '',
+            }));
+        } catch (_) { /* Saving answers does not depend on browser storage. */ }
+        if (!apply) return;
         const fields = [['has_selection', '1'], ...checks.filter(box => box.checked).map(box => ['selected', box.value])];
         for (const [name, value] of fields) {
             const field = document.createElement('input');
@@ -59,17 +77,38 @@
         const trigger = event.target.closest('[data-import-open]');
         if (!trigger) return;
         const template = document.getElementById('quiz-import-item-' + trigger.dataset.importOpen);
+        dialog.dataset.currentRow = trigger.dataset.importOpen;
         content.replaceChildren(template.content.cloneNode(true));
         for (const form of content.querySelectorAll('[data-import-update]')) {
             const kind = form.elements.namedItem('kind');
             const answer = form.elements.namedItem('answer');
-            const displayAnswer = () => { answer.closest('label').hidden = kind.value === 'ES'; };
+            const hints = {
+                MC:'Một mã lựa chọn: a', MA:'Các mã đúng: a, c',
+                TF:'Đúng hoặc Sai', TG:'Theo từng ý: a=Đ, b=S',
+                SA:'Đáp án tương đương: Hà Nội / Hanoi',
+                FB:'Mỗi ô cách bởi ; ví dụ Hà Nội / Hanoi ; 2026',
+                NU:'Đáp số, ví dụ 0.5', MT:'Các cặp: a=x, b=y',
+                OR:'Thứ tự đúng: b, a, c',
+            };
+            const displayAnswer = () => {
+                answer.closest('label').hidden = kind.value === 'ES';
+                form.querySelector('[data-answer-help]').textContent = hints[kind.value] || '';
+            };
             kind.addEventListener('change', displayAnswer);
             displayAnswer();
         }
         dialog.showModal();
     });
     refresh();
+    if (returnState?.row) {
+        const trigger = [...review.querySelectorAll('[data-import-open]')].find(
+            button => button.dataset.importOpen === returnState.row
+        );
+        if (trigger && !trigger.closest('tr').hidden) {
+            trigger.focus({preventScroll:true});
+            trigger.scrollIntoView({block:'center'});
+        }
+    }
 })();
 
 document.querySelectorAll('[data-project-manifest]').forEach(input => {

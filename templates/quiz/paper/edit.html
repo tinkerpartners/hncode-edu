@@ -1,6 +1,6 @@
 {% extends "quiz/paper/base.html" %}
 {% from "quiz/paper/import-guide.html" import import_guide, label_fields with context %}
-{% block js_media %}<script defer src="{{ static('quiz_paper_edit.js') }}?v=20261124q3"></script>{% endblock %}
+{% block js_media %}<script defer src="{{ static('quiz_paper_edit.js') }}?v=20261124q7"></script>{% endblock %}
 {% block paper_content %}
   <header class="paper-heading"><div><a class="paper-back" href="{{ url('paper_library') }}">← Kho đề</a><h1>{{ quiz.title }}</h1></div><div class="paper-inline"><span id="paper-version" class="paper-chip">{% if version %}Đã phát hành v{{ version.number }}{% else %}Bản nháp{% endif %}</span></div></header>
   <div id="paper-builder" data-save="{{ url('paper_save', quiz.code) }}" data-import="{{ url('paper_import', quiz.code) }}" data-bank="{{ url('paper_bank', quiz.code) }}" data-revision="{{ draft.revision }}">
@@ -82,25 +82,35 @@
       <div class="paper-inline"><button type="button" id="paper-source-parse">Phân tích và xem trước</button><button type="button" id="paper-source-apply" class="paper-primary" disabled>Nhận nội dung vào bản nháp</button></div>
     </dialog>
   </div>
-  <section class="paper-card paper-form" id="paper-assignments" hidden>
+  <section class="paper-card paper-form" id="paper-assignments"{% if not deliveries %} hidden{% endif %}>
     <h2>Giao bài</h2><p id="paper-assignment-status" role="status"></p>
+    <script id="paper-deliveries" type="application/json">{{ delivery_configs|tojson }}</script>
     {% if deliveries %}
-      <ul class="paper-list">{% for delivery in deliveries %}
-        <li><span>{% if delivery.lesson_id %}{{ delivery.lesson.lesson.course.name }} / {{ delivery.lesson.lesson.title }}{% elif delivery.contest_id %}{{ delivery.contest.contest.name }}{% else %}Luyện tập{% endif %}</span><span class="paper-chip">Phiên bản {{ delivery.version.number }}</span></li>
-      {% endfor %}</ul>
+      <div class="quiz-table-wrap" role="region" aria-label="Các lần giao đề" tabindex="0">
+        <table class="quiz-management-table">
+          <thead><tr><th scope="col">Nơi giao</th><th scope="col">Phiên bản</th><th scope="col">Thời lượng / Lượt</th><th scope="col" class="quiz-table-number">Lượt làm</th><th scope="col">Thao tác</th></tr></thead>
+          <tbody>{% for delivery in deliveries %}<tr>
+            <td class="quiz-table-title" data-label="Nơi giao"><a class="quiz-workspace-name" href="{{ delivery.source_url }}">{% if delivery.lesson_id %}{{ delivery.lesson.lesson.title }}{% elif delivery.contest_id %}{{ delivery.contest.contest.name }}{% else %}Luyện tập{% endif %}</a>{% if delivery.lesson_id %}<small class="quiz-table-meta">{{ delivery.lesson.lesson.course.name }}</small>{% endif %}</td>
+            <td data-label="Phiên bản">v{{ delivery.version.number }}</td>
+            <td data-label="Thời lượng / Lượt">{% if delivery.contest_id %}Theo Contest{% else %}{{ (delivery.time_limit ~ ' phút') if delivery.time_limit else 'Không giới hạn giờ' }}{% endif %}{% if delivery.lesson_id %}<small class="quiz-table-meta">{{ (delivery.lesson.max_attempts ~ ' lượt') if delivery.lesson.max_attempts else 'Không giới hạn lượt' }} · {{ delivery.lesson.points }} điểm Lesson</small>{% endif %}</td>
+            <td class="quiz-table-number" data-label="Lượt làm">{{ delivery.attempt_count }}</td>
+            <td class="quiz-table-actions" data-label="Thao tác"><div class="quiz-row-actions"><a class="paper-button" href="{{ delivery.results_url }}">Theo dõi</a>{% if delivery.can_configure %}<button type="button" data-configure-delivery="{{ delivery.pk }}">Sửa cấu hình</button>{% else %}<a class="paper-button paper-quiet" href="{{ url('paper_library') }}?copy={{ quiz.code|urlencode }}">Sao chép đề</a>{% endif %}</div></td>
+          </tr>{% endfor %}</tbody>
+        </table>
+      </div>
     {% endif %}
     <p>Hệ thống lưu và chốt nội dung khi giao. Các lượt đã làm tiếp tục dùng phiên bản được cấp.</p>
     <details class="paper-group-edit"><summary>Đăng ở Luyện tập</summary>
-      <form action="{{ url('paper_assign', quiz.code) }}" method="post" class="paper-inline paper-expand">
+      <form action="{{ url('paper_assign', quiz.code) }}" method="post" class="paper-inline paper-expand" data-assignment-target="practice">
         {% csrf_token %}<input type="hidden" name="target" value="practice">
         <label>Thời lượng (phút, 0 là không giới hạn)<input type="number" name="time_limit" min="0" max="1440" value="0"></label>
         <button type="submit">Lưu và đăng luyện tập</button>
       </form>
     </details>
     {% if lessons %}<details class="paper-group-edit"><summary>Giao trong bài học</summary>
-      <form action="{{ url('paper_assign', quiz.code) }}" method="post" class="paper-form paper-expand">
+      <form action="{{ url('paper_assign', quiz.code) }}" method="post" class="paper-form paper-expand" data-assignment-target="lesson">
         {% csrf_token %}<input type="hidden" name="target" value="lesson">
-        <label>Bài học<select name="lesson" required><option value="">Chọn bài học</option>{% for lesson in lessons %}<option value="{{ lesson.pk }}">{{ lesson.course.name }} / {{ lesson.title }}</option>{% endfor %}</select></label>
+        <label>Bài học<select name="lesson" required data-source-search="{{ url('course_lesson_select2') }}?visible=1"><option value="">Chọn bài học</option>{% for lesson in lessons %}<option value="{{ lesson.pk }}">{{ lesson.course.name }} / {{ lesson.title }}</option>{% endfor %}</select></label>
         <div class="paper-form-grid">
           <label>Thời lượng (phút)<input type="number" name="time_limit" min="0" max="1440" value="0"></label>
           <label>Số lượt (0 là không giới hạn)<input type="number" name="max_attempts" min="0" max="100" value="1"></label>
@@ -111,13 +121,13 @@
       </form>
     </details>{% endif %}
     {% if contests %}
-      <ul class="paper-list">{% for contest in contests %}<li><a href="{{ url('contest_view', contest.key) }}">{{ contest.name }}</a><a class="paper-button" href="{{ url('paper_report', quiz.code, contest.id) }}">Theo dõi và điểm</a></li>{% endfor %}</ul>
+      <details><summary>Contest liên quan</summary><ul class="paper-list">{% for contest in contests %}<li><a href="{{ url('contest_view', contest.key) }}">{{ contest.name }}</a><a class="paper-button" href="{{ url('paper_report', quiz.code, contest.id) }}">Theo dõi và điểm</a></li>{% endfor %}</ul></details>
     {% endif %}
     {% if upcoming %}
       <details class="paper-group-edit"><summary>Giao trong Contest</summary>
-        <form action="{{ url('paper_attach', quiz.code) }}" method="post" class="paper-inline paper-expand">
+        <form action="{{ url('paper_attach', quiz.code) }}" method="post" class="paper-inline paper-expand" data-assignment-target="contest">
           {% csrf_token %}
-          <label>Ca thi<select name="contest" required><option value="">Chọn Contest sắp tới</option>{% for contest in upcoming %}<option value="{{ contest.id }}">{{ contest.name }}</option>{% endfor %}</select></label>
+          <label>Ca thi<select name="contest" required data-source-search="{{ url('contest_select2') }}?editable=1&amp;upcoming=1"><option value="">Chọn Contest sắp tới</option>{% for contest in upcoming %}<option value="{{ contest.id }}">{{ contest.name }}</option>{% endfor %}</select></label>
           <label>Điểm trong Contest<input type="number" name="points" min="1" max="1000" value="10" required></label>
           <button type="submit">Lưu và giao bài</button>
         </form>

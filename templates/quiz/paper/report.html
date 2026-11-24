@@ -1,24 +1,24 @@
 {% extends "quiz/paper/base.html" %}
 {% block paper_content %}
-<header class="paper-heading"><div><a class="paper-back" href="{{ url('contest_view', contest.key) }}">← {{ contest.name }}</a><h1>{{ quiz.title }}</h1></div><a class="paper-button paper-primary" href="?format=xlsx"><i class="fa fa-file-excel-o" aria-hidden="true"></i> Xuất Excel</a></header>
-<div class="paper-card paper-heading">
-<div><strong>{{ available }} lượt làm · {{ not_started_count }} chưa bắt đầu</strong><p>{{ 'Đang ẩn kết quả' if cp.is_result_hidden else 'Đã công bố kết quả' }}</p></div>
-{% if contest.ended %}
-<form method="post">{% csrf_token %}<button type="submit" name="visible" value="{{ '1' if cp.is_result_hidden else '0' }}">{{ 'Công bố điểm' if cp.is_result_hidden else 'Ẩn điểm' }}</button></form>
-{% endif %}
-</div>
-<div class="paper-card paper-table">
-<table><thead><tr><th>Học sinh</th><th>Trạng thái</th>{% for title in section_names.values() %}<th>{{ title }}</th>{% endfor %}<th>Tổng điểm</th><th></th></tr></thead>
-<tbody>{% for session in sessions %}<tr>
-  <td>{{ session.attempt.user.user.get_full_name() or session.attempt.user.user.username }}</td>
-  <td>{{ 'Chờ chấm' if session.pending else ('Đã nộp' if session.finished_at else 'Đang làm') }}</td>
-  {% for sid in section_names %}<td>{{ session.results.get('sections', {}).get(sid, '—') }}</td>{% endfor %}
-  <td>{{ session.attempt.score if session.attempt.score is not none else '—' }}</td>
-  <td>{% if session.finished_at %}<a href="{{ url('paper_manual', quiz.code, session.id) }}">{{ 'Chấm' if session.pending else 'Xem bài' }}</a>{% endif %}</td>
-</tr>{% endfor %}
-{% for entry in not_started %}<tr><td>{{ entry.user.user.get_full_name() or entry.user.user.username }}</td><td>Chưa bắt đầu</td>{% for sid in section_names %}<td>—</td>{% endfor %}<td>—</td><td></td></tr>{% endfor %}
-{% if not available and not not_started_count %}<tr><td colspan="{{ section_names|length + 4 }}">Chưa có học sinh tham gia ca thi.</td></tr>{% endif %}
-</tbody></table>
-</div>
-<div class="paper-inline">{% if page_number > 1 %}<a class="paper-button" href="?page={{ page_number - 1 }}">Trang trước</a>{% endif %}{% if has_next %}<a class="paper-button" href="?page={{ page_number + 1 }}">Trang sau</a>{% endif %}</div>
+  <header class="paper-heading"><div><a class="paper-back" href="{{ url('contest_view', contest.key) }}">← {{ contest.name }}</a><h1>{{ quiz.title }}</h1></div><a class="paper-button paper-primary" href="?format=xlsx"><i class="fa fa-file-excel-o" aria-hidden="true"></i> Xuất Excel</a></header>
+  <div class="paper-card paper-heading">
+    <div><strong>{{ available }} lượt làm · {{ not_started_count }} chưa bắt đầu</strong><p>{{ 'Đang ẩn kết quả' if cp.is_result_hidden else 'Đã công bố kết quả' }}</p></div>
+    {% if contest.ended %}
+      <form method="post">{% csrf_token %}<button type="submit" name="visible" value="{{ '1' if cp.is_result_hidden else '0' }}">{{ 'Công bố điểm' if cp.is_result_hidden else 'Ẩn điểm' }}</button></form>
+    {% endif %}
+  </div>
+  <div class="paper-card quiz-table-wrap" role="region" aria-label="Kết quả Quiz trong Contest" tabindex="0">
+    <table class="quiz-management-table"><thead><tr><th scope="col">STT</th><th scope="col">Học sinh</th><th scope="col">Trạng thái</th>{% for title in section_names.values() %}<th scope="col">{{ title }}</th>{% endfor %}<th scope="col">Tổng điểm</th><th scope="col">Thao tác</th></tr></thead>
+      <tbody>{% for session in sessions %}<tr><td class="quiz-table-index" data-label="STT">{{ (page_number - 1) * 60 + loop.index }}</td>
+        <td class="quiz-table-title" data-label="Học sinh">{{ session.attempt.user.user.get_full_name() or session.attempt.user.user.username }}<small class="quiz-table-meta">{% if session.attempt.user.user.get_full_name() %}{{ session.attempt.user.user.username }} · {% endif %}v{{ session.version.number }}</small></td>
+        <td data-label="Trạng thái">{{ 'Chờ chấm' if session.pending else ('Đã nộp' if session.finished_at else 'Đang làm') }}</td>
+        {% for sid in section_names %}<td class="quiz-table-number" data-label="{{ section_names[sid] }}">{{ session.results.get('sections', {}).get(sid, '—') }}</td>{% endfor %}
+        <td class="quiz-table-number" data-label="Tổng điểm">{{ session.attempt.score if session.attempt.score is not none else '—' }}</td>
+        <td class="quiz-table-actions" data-label="Thao tác">{% if session.finished_at %}<a class="paper-button" href="{{ url('paper_manual', quiz.code, session.id) }}">{{ 'Chấm' if session.pending else 'Xem bài' }}</a>{% endif %}</td>
+      </tr>{% endfor %}
+        {% for entry in not_started %}<tr><td class="quiz-table-index" data-label="STT">{{ (page_number - 1) * 60 + sessions|length + loop.index }}</td><td class="quiz-table-title" data-label="Học sinh">{{ entry.user.user.get_full_name() or entry.user.user.username }}</td><td data-label="Trạng thái">Chưa bắt đầu</td>{% for sid in section_names %}<td>—</td>{% endfor %}<td>—</td><td></td></tr>{% endfor %}
+        {% if not available and not not_started_count %}<tr><td colspan="{{ section_names|length + 5 }}">Chưa có học sinh tham gia ca thi.</td></tr>{% endif %}
+      </tbody></table>
+  </div>
+  <div class="paper-inline">{% if page_number > 1 %}<a class="paper-button" href="?page={{ page_number - 1 }}">Trang trước</a>{% endif %}{% if has_next %}<a class="paper-button" href="?page={{ page_number + 1 }}">Trang sau</a>{% endif %}</div>
 {% endblock %}

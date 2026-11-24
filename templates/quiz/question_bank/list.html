@@ -7,50 +7,44 @@
   </div>{% endif %}
 {% endblock %}
 {% block workspace_content %}
-<section class="paper-card quiz-workspace-panel">
-  {% if not in_contest %}
-    <nav class="quiz-workspace-subnav" aria-label="Nội dung ngân hàng">
-      <a class="paper-button{{ ' paper-primary' if not show_groups }}" href="{{ url('question_bank_list') }}"{% if not show_groups %} aria-current="page"{% endif %}>Câu hỏi</a>
-      <a class="paper-button{{ ' paper-primary' if show_groups }}" href="{{ url('question_bank_list') }}?kind=groups"{% if show_groups %} aria-current="page"{% endif %}>Câu và cụm đã lưu</a>
-    </nav>
-  {% endif %}
-  <form class="quiz-workspace-filters{% if not show_groups %} quiz-compact-filters{% endif %}" id="filter-form" method="get">
-    <label>{{ 'Tìm mục đã lưu' if show_groups else 'Tìm câu hỏi' }}<input type="search" id="search-question" name="search" value="{{ search or '' }}" placeholder="Tên, kiến thức hoặc thẻ"></label>
-    <label>Lĩnh vực<input name="subject" value="{{ selected_subject }}" maxlength="100" placeholder="Ví dụ Toán"></label>
-    {% if show_groups %}<input type="hidden" name="kind" value="groups">{% endif %}
+  <section class="paper-card quiz-workspace-panel">
+    {% if not in_contest %}
+      <nav class="quiz-workspace-subnav" aria-label="Nội dung ngân hàng">
+        <a class="paper-button{{ ' paper-primary' if not show_groups }}" href="{{ url('question_bank_list') }}"{% if not show_groups %} aria-current="page"{% endif %}>Câu hỏi</a>
+        <a class="paper-button{{ ' paper-primary' if show_groups }}" href="{{ url('question_bank_list') }}?kind=groups"{% if show_groups %} aria-current="page"{% endif %}>Câu và cụm đã lưu</a>
+      </nav>
+    {% endif %}
+    <form class="quiz-workspace-filters{% if not show_groups %} quiz-compact-filters{% endif %}" id="filter-form" method="get">
+      <label>{{ 'Tìm mục đã lưu' if show_groups else 'Tìm câu hỏi' }}<input type="search" id="search-question" name="search" value="{{ search or '' }}" placeholder="Tên, kiến thức hoặc thẻ"></label>
+      <label>Lĩnh vực<input name="subject" value="{{ selected_subject }}" maxlength="100" placeholder="Ví dụ Toán"></label>
+      {% if show_groups %}<input type="hidden" name="kind" value="groups">{% endif %}
       <label>Dạng câu hỏi<select name="type" id="question-type">
         <option value="">Tất cả dạng</option>
         {% for value, label in question_types %}<option value="{{ value }}"{% if selected_type == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
       </select></label>
-    {% if not show_groups %}
-      <label>Hiển thị<select name="public" id="question-public">
-        <option value="">Tất cả</option>
-        <option value="true"{% if request.GET.get('public') == 'true' %} selected{% endif %}>Công khai</option>
-        <option value="false"{% if request.GET.get('public') == 'false' %} selected{% endif %}>Riêng tư</option>
-      </select></label>
-      {% if selected_author %}<input type="hidden" name="author" value="{{ selected_author }}">{% endif %}
-    {% endif %}
-    <div class="quiz-filter-actions"><button type="submit">Lọc</button>{% if search or selected_type or selected_subject or selected_author or request.GET.get('public') %}<a class="paper-button" href="{{ url('question_bank_list') }}{{ '?kind=groups' if show_groups }}">Xóa lọc</a>{% endif %}</div>
-  </form>
-  <ul class="quiz-workspace-list">
-  {% for item in questions %}
-    {% if show_groups %}
-      <li>
-        <div><a class="quiz-workspace-name" href="{{ url('paper_saved_group', item.pk) }}">{{ item.title }}</a>{% if item.subject or item.topic %}<small class="quiz-workspace-meta">{{ [item.subject, item.topic]|select|join(' · ') }}</small>{% endif %}{% if item.tags %}<div class="paper-tag-list">{% for tag in item.tags.split(',')[:4] %}<span>{{ tag|trim }}</span>{% endfor %}</div>{% endif %}</div>
-        <div class="quiz-row-status"><span class="paper-chip">{{ paper_kinds.get(item.kind, 'Cụm ngữ liệu') }}</span></div>
-        <div class="quiz-row-actions"><a class="paper-button" href="{{ url('paper_saved_group', item.pk) }}">Quản lý</a></div>
-      </li>
-    {% else %}
-      <li>
-        <div><a class="quiz-workspace-name" href="{{ url('question_bank_detail', item.pk) }}">{{ item.title }}</a>{% if item.subject or item.topic %}<small class="quiz-workspace-meta">{{ [item.subject, item.topic]|select|join(' · ') }}</small>{% endif %}{% if item.tags %}<div class="paper-tag-list">{% for tag in item.get_tags_list()[:4] %}<span>{{ tag }}</span>{% endfor %}</div>{% endif %}</div>
-        <div class="quiz-row-status"><span class="paper-chip">{{ item.get_question_type_display() }}</span><span class="quiz-workspace-meta">{{ 'Công khai' if item.is_public else 'Riêng tư' }}</span></div>
-        <div class="quiz-row-actions">{% if item.may_edit %}<a class="paper-button" href="{{ url('question_bank_edit', item.pk) }}">Sửa câu</a>{% else %}<a class="paper-button" href="{{ url('question_bank_detail', item.pk) }}">Xem câu</a>{% endif %}</div>
-      </li>
-    {% endif %}
-  {% else %}
-    <li class="quiz-empty">{% if show_groups and not (search or selected_subject or selected_type) %}Chưa có mục đã lưu. Nhập nhiều câu hoặc lưu một cụm từ trình soạn đề.{% elif show_groups %}Không tìm thấy mục phù hợp.{% else %}Không tìm thấy câu hỏi phù hợp.{% endif %}</li>
-  {% endfor %}
-  </ul>
-  {% include "quiz/workspace-pagination.html" %}
-</section>
+      {% if not show_groups %}
+        <label>Hiển thị<select name="public" id="question-public">
+          <option value="">Tất cả</option>
+          <option value="true"{% if request.GET.get('public') == 'true' %} selected{% endif %}>Công khai</option>
+          <option value="false"{% if request.GET.get('public') == 'false' %} selected{% endif %}>Riêng tư</option>
+        </select></label>
+        {% if selected_author %}<input type="hidden" name="author" value="{{ selected_author }}">{% endif %}
+      {% endif %}
+      <div class="quiz-filter-actions"><button type="submit">Lọc</button>{% if search or selected_type or selected_subject or selected_author or request.GET.get('public') %}<a class="paper-button" href="{{ url('question_bank_list') }}{{ '?kind=groups' if show_groups }}">Xóa lọc</a>{% endif %}</div>
+    </form>
+    <div class="quiz-table-wrap" role="region" aria-label="Ngân hàng câu hỏi" tabindex="0">
+      <table class="quiz-management-table">
+        <thead><tr><th scope="col">STT</th><th scope="col">Câu hoặc cụm</th><th scope="col">Phân loại</th><th scope="col">Dạng</th><th scope="col">Hiển thị</th><th scope="col">Thao tác</th></tr></thead>
+        <tbody>{% for item in questions %}<tr>
+          <td class="quiz-table-index" data-label="STT">{{ loop.index + page_obj.start_index() - 1 }}</td>
+          <td class="quiz-table-title" data-label="Câu hoặc cụm"><a class="quiz-workspace-name" href="{{ url('paper_saved_group', item.pk) if show_groups else url('question_bank_detail', item.pk) }}">{{ item.title }}</a><small class="quiz-table-meta">#{{ item.pk }}</small></td>
+          <td data-label="Phân loại">{{ item.subject or '—' }}{% if item.topic %}<small class="quiz-table-meta">{{ item.topic }}</small>{% endif %}{% if item.tags %}<small class="quiz-table-meta">{{ item.tags }}</small>{% endif %}</td>
+          <td data-label="Dạng">{{ paper_kinds.get(item.kind, 'Cụm ngữ liệu') if show_groups else item.get_question_type_display() }}</td>
+          <td data-label="Hiển thị">{{ 'Cá nhân' if show_groups else ('Công khai' if item.is_public else 'Riêng tư') }}</td>
+          <td class="quiz-table-actions" data-label="Thao tác">{% if show_groups %}<a class="paper-button" href="{{ url('paper_saved_group', item.pk) }}">Quản lý</a>{% elif item.may_edit %}<a class="paper-button" href="{{ url('question_bank_edit', item.pk) }}">Sửa câu</a>{% else %}<a class="paper-button" href="{{ url('question_bank_detail', item.pk) }}">Xem câu</a>{% endif %}</td>
+        </tr>{% else %}<tr><td colspan="6" class="quiz-empty">Không có câu hoặc cụm phù hợp.</td></tr>{% endfor %}</tbody>
+      </table>
+    </div>
+    {% include "quiz/workspace-pagination.html" %}
+  </section>
 {% endblock %}
