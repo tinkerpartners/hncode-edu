@@ -101,6 +101,10 @@ def options(raw, minimum=2, maximum=24):
 
 
 def normalize_question(q):
+    if q.get("import_issues"):
+        raise PaperError(
+            "Rà nội dung chuyển đổi và xác nhận đã kiểm tra trong trình soạn."
+        )
     kind = q.get("kind")
     if kind not in KINDS:
         raise PaperError("Dạng câu hỏi không được hỗ trợ.")

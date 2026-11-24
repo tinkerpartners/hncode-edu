@@ -113,7 +113,13 @@ def grade_session(session, manual=None):
         results[qid] = str(earned) if earned is not None else None
         pending |= earned is None
         subtotal[sid] = subtotal.get(sid, Decimal(0)) + (earned or Decimal(0))
+    retained = {
+        name: session.results[name]
+        for name in ("comments", "grading_log")
+        if name in session.results
+    }
     session.results = {
+        **retained,
         "questions": results,
         "sections": {sid: str(mark) for sid, mark in subtotal.items()},
     }

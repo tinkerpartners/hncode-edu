@@ -80,6 +80,7 @@
     }
 
     function questionIssue(q) {
+        if (q.import_issues?.length) return 'cần rà nội dung chuyển đổi';
         if (!String(q.body || '').trim()) return 'chưa có nội dung';
         if (q.kind !== 'ES' && (q.key == null || q.key === '' ||
             (Array.isArray(q.key) && (!q.key.length || q.key.some(k => Array.isArray(k) && !k.length))))) return 'chưa đủ đáp án';
@@ -353,6 +354,17 @@
         grid.append(input('Mã câu', q.id, v => { q.id = v.trim(); }), kind, input('Điểm', q.points, v => { q.points = v; }));
         const body = mediaInput('Nội dung câu hỏi', q, 'body', 3);
         card.append(heading, grid, body);
+        if (q.source && data._source) {
+            card.append(action(q.source.file + ' · dòng ' + q.source.line, () => openSource(q.source), 'paper-quiet'));
+        }
+        if (q.import_issues?.length) {
+            const notice = element('div', null, 'paper-source-notice');
+            notice.append(element('p', q.import_issues.join(' '), 'paper-error'));
+            notice.append(input('Tôi đã kiểm tra và sửa nội dung chuyển đổi', false, checked => {
+                if (checked) { delete q.import_issues; renderAgain(); }
+            }, {type: 'checkbox'}));
+            card.append(notice);
+        }
         if (q.kind === 'MT') card.append(editOptions(q, 'targets'));
         if (['MC', 'MA', 'TG', 'MT', 'OR'].includes(q.kind)) card.append(editOptions(q, 'options'));
         if (q.kind === 'TF') card.append(answerSelect('Đáp án', q.key?.[0], [['true', 'Đúng'], ['false', 'Sai']], v => { q.key = v ? [v] : []; }));
@@ -429,12 +441,20 @@
             const choices = element('div', null, 'paper-inline');
             choices.append(input('Tráo câu hoặc cụm', s.shuffle, v => { s.shuffle = v; }, {type: 'checkbox'}),
                 input('Tráo phương án', s.shuffle_choices, v => { s.shuffle_choices = v; }, {type: 'checkbox'}));
-            body.append(grid, input('Hướng dẫn của phần', s.instructions, v => { s.instructions = v; }, {rows: 2}), choices, orderActions(data.sections, s, 'phần ' + s.id));
+            const settings = element('details');
+            settings.append(element('summary', 'Tên phần, hướng dẫn và cách tráo'));
+            const settingsBody = element('div', null, 'paper-form paper-expand');
+            settingsBody.append(grid, input('Hướng dẫn của phần', s.instructions, v => { s.instructions = v; }, {rows: 2}), choices, orderActions(data.sections, s, 'phần ' + s.id));
+            settings.append(settingsBody);
+            body.append(settings);
             for (const g of s.groups) {
                 const detail = element('details', null, 'paper-group-edit');
                 detail.open = openGroups.has(g);
                 detail.addEventListener('toggle', () => detail.open ? openGroups.add(g) : openGroups.delete(g));
-                detail.append(element('summary', (g.title || (g.questions.length > 1 ? 'Cụm ' + g.id : 'Câu ' + (g.questions[0]?.id || g.id))) + ' · ' + g.questions.length + ' câu'));
+                const first = g.questions[0];
+                const heading = g.title || (g.questions.length > 1 ? 'Cụm ' + g.questions.length + ' câu' : 'Câu ' + (first?.id || g.id));
+                const hint = (g.prompt || first?.body || '').replace(/\s+/g, ' ').slice(0, 100);
+                detail.append(element('summary', heading + (hint ? ' · ' + hint : ' · Chưa có nội dung')));
                 if (detail.open) buildGroup();
                 detail.addEventListener('toggle', () => { if (detail.open && detail.children.length === 1) buildGroup(); });
                 function buildGroup() {
@@ -486,17 +506,12 @@
     }
 
     async function save(mode) {
-        if (busy) return;
-        if (mode === 'publish' && issues.length) {
+        if (busy) return false;
+        if (['publish', 'prepare'].includes(mode) && issues.length) {
             openIssue(issues[0]);
-            return;
+            return false;
         }
         if (mode === 'publish' && !window.confirm('Phát hành phiên bản đề này? Hãy xem trước và rà đáp án nếu chưa kiểm tra.')) return;
-        const popup = mode === 'preview' ? window.open('', '_blank') : null;
-        if (mode === 'preview' && !popup) {
-            message('Cho phép mở cửa sổ mới để xem trước đề.', true);
-            return;
-        }
         busy = true;
         const sent = generation;
         message('Đang xử lý…');
@@ -508,10 +523,8 @@
                 settings: {answers: byId('paper-answers').checked, correctness: byId('paper-correctness').checked},
                 paper: data,
             }, mode === 'preview');
-            if (popup) {
-                popup.document.open();
-                popup.document.write(response);
-                popup.document.close();
+            if (mode === 'preview') {
+                showPreview(response);
                 message(dirty ? 'Có thay đổi chưa lưu' : 'Đã mở bản xem trước');
             } else {
                 revision = response.revision;
@@ -519,11 +532,19 @@
                 const label = response.version ? 'Đã phát hành v' + response.version : 'Đã lưu nháp';
                 if (response.version) byId('paper-version').textContent = label;
                 message(dirty ? label + ' · Có thay đổi mới chưa lưu' : label);
-                if (response.version && !dirty) window.location.reload();
+                if (response.version && !dirty && mode === 'publish') window.location.reload();
+                if (response.version_id) {
+                    for (const form of document.querySelectorAll('#paper-assignments form')) {
+                        let input = form.querySelector('[name=version_id]');
+                        if (!input) { input = element('input'); input.type = 'hidden'; input.name = 'version_id'; form.append(input); }
+                        input.value = response.version_id;
+                    }
+                }
             }
+            return mode === 'preview' || !dirty;
         } catch (err) {
-            if (popup) popup.close();
             message(err.message, true);
+            return false;
         } finally {
             busy = false;
         }
@@ -556,6 +577,8 @@
             }
             openSections.add(existing);
         }
+        if (next._source) data._source = next._source;
+        byId('paper-open-source').hidden = !data._source;
         if (next.scale10) byId('paper-scale').checked = data.scale10 = true;
     }
 
@@ -614,7 +637,12 @@
     byId('paper-scale').addEventListener('change', () => { data.scale10 = byId('paper-scale').checked; mark(); });
     for (const id of ['paper-title', 'paper-description', 'paper-answers', 'paper-correctness', 'paper-label-subject', 'paper-label-topic', 'paper-label-tags']) byId(id).addEventListener('input', mark);
     byId('paper-bank-save-form').addEventListener('submit', saveBankItem);
-    for (const [id, mode] of [['paper-save-draft', 'save'], ['paper-preview', 'preview'], ['paper-publish', 'publish']]) byId(id).addEventListener('click', () => save(mode));
+    for (const [id, mode] of [['paper-save-draft', 'save'], ['paper-preview', 'preview']]) byId(id).addEventListener('click', () => save(mode));
+    byId('paper-publish').addEventListener('click', () => {
+        const section = byId('paper-assignments');
+        section.hidden = false;
+        section.scrollIntoView({block: 'start', behavior: 'smooth'});
+    });
     for (const btn of root.querySelectorAll('[data-close]')) btn.addEventListener('click', () => btn.closest('dialog').close());
     byId('paper-open-import').addEventListener('click', () => byId('paper-import-dialog').showModal());
     byId('paper-import-form').addEventListener('submit', async event => {
@@ -660,6 +688,107 @@
             event.returnValue = '';
         }
     });
+    function showPreview(html) {
+        byId('paper-preview-frame').srcdoc = html;
+        if (!byId('paper-preview-dialog').open) byId('paper-preview-dialog').showModal();
+    }
+
+    for (const form of document.querySelectorAll('#paper-assignments form')) {
+        form.addEventListener('submit', async event => {
+            event.preventDefault();
+            if (!form.reportValidity()) return;
+            byId('paper-assignment-status').textContent = 'Đang lưu và kiểm tra đề…';
+            const ready = await save('prepare');
+            if (!ready) {
+                byId('paper-assignment-status').textContent = 'Đề chưa sẵn sàng. Kiểm tra thông báo ở trình soạn.';
+                return;
+            }
+            HTMLFormElement.prototype.submit.call(form);
+        });
+    }
+
+    let sourceEdit, sourceFile, sourceParsed;
+    function storeSourceFile() {
+        if (sourceEdit && sourceFile) sourceEdit.files[sourceFile] = byId('paper-source-text').value;
+    }
+    function selectSourceFile(filename, line = 1) {
+        storeSourceFile();
+        sourceFile = filename;
+        const textarea = byId('paper-source-text');
+        textarea.value = sourceEdit.files[filename];
+        byId('paper-source-file').value = filename;
+        const offset = textarea.value.split('\n').slice(0, Math.max(0, line - 1)).join('\n').length;
+        textarea.focus();
+        textarea.setSelectionRange(offset, offset);
+        textarea.scrollTop = Math.max(0, line - 3) * 24;
+    }
+    function openSource(location) {
+        if (!data._source) return;
+        sourceEdit = structuredClone(data._source);
+        sourceFile = null;
+        sourceParsed = null;
+        for (const id of ['paper-source-file', 'paper-source-main']) {
+            const select = byId(id);
+            select.replaceChildren();
+            for (const name of Object.keys(sourceEdit.files)) {
+                const option = element('option', name);
+                option.value = name;
+                select.append(option);
+            }
+        }
+        byId('paper-source-main').value = sourceEdit.main;
+        byId('paper-source-status').textContent = (sourceEdit.warnings || []).join(' ');
+        byId('paper-source-apply').disabled = true;
+        byId('paper-source-dialog').showModal();
+        selectSourceFile(location?.file || sourceEdit.main, location?.line || 1);
+    }
+    byId('paper-open-source').hidden = !data._source;
+    byId('paper-open-source').addEventListener('click', () => openSource());
+    byId('paper-source-file').addEventListener('change', event => selectSourceFile(event.target.value));
+    const invalidateSource = () => {
+        sourceParsed = null;
+        byId('paper-source-apply').disabled = true;
+    };
+    byId('paper-source-text').addEventListener('input', invalidateSource);
+    byId('paper-source-main').addEventListener('change', invalidateSource);
+    byId('paper-source-parse').addEventListener('click', async () => {
+        storeSourceFile();
+        sourceEdit.main = byId('paper-source-main').value;
+        const button = byId('paper-source-parse');
+        button.disabled = true;
+        const status = byId('paper-source-status');
+        status.textContent = 'Đang phân tích…';
+        try {
+            const fd = new FormData();
+            fd.set('latex_source', JSON.stringify(sourceEdit));
+            const result = await api(root.dataset.import, fd);
+            sourceParsed = result.paper;
+            const before = data.sections.flatMap(s => s.groups.flatMap(g => g.questions.map(q => s.id + '/' + q.id)));
+            const after = sourceParsed.sections.flatMap(s => s.groups.flatMap(g => g.questions.map(q => s.id + '/' + q.id)));
+            const added = after.filter(id => !before.includes(id)).length;
+            const removed = before.filter(id => !after.includes(id)).length;
+            status.textContent = before.length + ' → ' + after.length + ' câu · ' + added + ' mã mới · ' + removed + ' mã bị bỏ. ' +
+                'Rà toàn bộ câu có nội dung thay đổi trước khi nhận. ' + result.warnings.join(' ');
+            byId('paper-source-apply').disabled = false;
+            const html = await api(root.dataset.save, {
+                action:'preview', title:byId('paper-title').value,
+                description:byId('paper-description').value, paper:sourceParsed,
+            }, true);
+            showPreview(html);
+        } catch (err) { status.textContent += ' ' + err.message; }
+        finally { button.disabled = false; }
+    });
+    byId('paper-source-apply').addEventListener('click', () => {
+        if (!sourceParsed || !window.confirm('Thay toàn bộ nội dung câu trong bản nháp bằng kết quả vừa phân tích? Các chỉnh sửa câu hiện tại chỉ được giữ nếu đã có trong nguồn.')) return;
+        data.sections = sourceParsed.sections;
+        data._source = sourceParsed._source;
+        openSections.clear();
+        data.sections.forEach(s => openSections.add(s));
+        byId('paper-source-dialog').close();
+        renderAgain();
+        message('Đã nhận nội dung từ nguồn. Bấm Lưu để giữ bản nháp.');
+    });
+    if (window.location.hash === '#paper-assignments') byId('paper-assignments').hidden = false;
     const target = new URLSearchParams(window.location.search).get('question');
     if (target && /^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(target)) {
         const [si, gi, qi] = target.split('.').map(Number);

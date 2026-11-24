@@ -579,14 +579,18 @@ def read_docx(raw, save_image):
         ) from err
 
 
-def read_source(name, raw, save_image):
+def read_source(name, raw, save_image, main=None):
     if len(raw) > MAX_FILE:
         raise PaperError("Tệp phải nhỏ hơn 10 MB.")
     ext = posixpath.splitext(name.lower())[1]
+    if ext in {".tex", ".zip"}:
+        from judge.utils.quiz_latex_import import read_latex
+
+        return read_latex(name, raw, save_image, main)
     if ext == ".docx":
         return read_docx(raw, save_image)
     if ext not in {".md", ".txt"}:
-        raise PaperError("Chọn tệp .docx, .md hoặc .txt.")
+        raise PaperError("Chọn tệp .docx, .md, .txt, .tex hoặc ZIP project.")
     try:
         return raw.decode("utf-8-sig"), []
     except UnicodeDecodeError as err:

@@ -1,14 +1,15 @@
 {% extends "quiz/paper/base.html" %}
 {% from "quiz/paper/_questions.html" import blocks %}
 {% block paper_content %}
-<header class="paper-heading"><div><a class="paper-back" href="{{ back_url }}">← Chấm và theo dõi</a><h1>{{ session.attempt.user.user.get_full_name() or session.attempt.user.user.username }}</h1></div></header>
-{% if essays %}
-<form method="post" class="paper-form">{% csrf_token %}
-  {% for qid, q, body in essays %}<div class="paper-card paper-form"><strong>{{ qid }}</strong>{{ body|safe }}
+  <header class="paper-heading"><div><a class="paper-back" href="{{ back_url }}">← Chấm và theo dõi</a><h1>{{ session.attempt.user.user.get_full_name() or session.attempt.user.user.username }}</h1></div></header>
+  {% if essays %}
+    <form method="post" class="paper-form">{% csrf_token %}
+      {% for qid, q, body in essays %}<div class="paper-card paper-form"><strong>{{ qid }}</strong>{{ body|safe }}
     <pre class="paper-essay">{{ session.answers.get(qid, '') }}</pre>
-    <label>Điểm / {{ q.points }}<input name="{{ qid }}" type="number" step="0.01" min="0" max="{{ q.points }}" value="{{ session.results.questions[qid] or '' }}"></label>
-  </div>{% endfor %}
-  <button type="submit" class="paper-primary">Lưu điểm chấm</button>
-</form>{% endif %}
-{% for section in sections %}<section><h2>{{ section.title }}</h2>{{ blocks(section, False) }}</section>{% endfor %}
+        <label>Điểm / {{ q.points }}<input name="{{ qid }}" type="number" step="0.01" min="0" max="{{ q.points }}" value="{{ session.results.questions[qid] or '' }}"></label>
+        <label>Nhận xét<textarea name="comment_{{ qid }}" rows="3" maxlength="6000">{{ session.results.get('comments', {}).get(qid, '') }}</textarea></label>
+      </div>{% endfor %}
+      <button type="submit" class="paper-primary">Lưu điểm chấm</button>
+    </form>{% endif %}
+  {% for section in sections %}<section><h2>{{ section.title }}</h2>{{ blocks(section, False) }}</section>{% endfor %}
 {% endblock %}

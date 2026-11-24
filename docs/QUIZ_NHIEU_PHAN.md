@@ -4,12 +4,12 @@
 
 ## Soạn và giao đề
 
-1. Vào **Quiz → Kho đề → Nhập đề Word / Markdown**. Tải tệp hoặc dán nội dung và chọn **Đọc và rà danh sách**. Có thể để trống tên khi tải tệp để hệ thống lấy tên tệp và tạo mã. Chọn **Soạn đề mới hoặc sao chép** nếu muốn soạn từ đầu hoặc dùng một bản nháp có quyền sửa.
-2. Có thể nhập `.docx`, `.md`, `.txt`, dán Markdown và gửi đáp án rời. Trong bảng rà, lọc theo phần hoặc câu cần sửa, sửa nhanh điểm/đáp án hoặc mở đúng câu trong trình soạn. Khi đang sửa một bản nháp, dùng **Nhập thêm** để bổ sung nội dung.
+1. Vào **Quiz → Kho đề → Nhập đề**. Tải tệp hoặc dán nội dung và chọn **Đọc và rà danh sách**. Có thể để trống tên khi tải tệp để hệ thống lấy tên tệp và tạo mã. Chọn **Soạn đề mới hoặc sao chép** nếu muốn soạn từ đầu hoặc dùng một bản nháp có quyền sửa.
+2. Có thể nhập `.docx`, `.md`, `.txt`, `.tex`, ZIP project hoặc dán Markdown và gửi đáp án rời. Trong bảng rà, lọc theo phần hoặc câu cần sửa, sửa nhanh điểm/đáp án hoặc mở đúng câu trong trình soạn. Khi đang sửa một bản nháp, dùng **Nhập thêm** để bổ sung nội dung.
 3. Dùng **Thêm câu độc lập** khi câu có thể di chuyển riêng. Dùng **Thêm cụm ngữ liệu** cho đoạn đọc, bảng, hình hoặc lời dẫn dùng chung với nhiều câu.
 4. Chọn cách tráo ở từng phần. Tráo câu trong phần sẽ di chuyển các cụm nguyên vẹn. Có thể khóa vị trí cụm hoặc giữ thứ tự phương án trong một câu.
-5. **Lưu nháp**, **Xem trước** và rà đáp án, công thức, hình và tổng điểm. Dùng **Chốt thang 10** nếu cần kiểm tra tổng điểm trước phát hành.
-6. **Phát hành** tạo một phiên bản chấm điểm. Trong **Giao bài**, chọn Luyện tập, một Lesson có quyền quản lý hoặc một Contest sắp tới. Luyện tập hiển thị đề công khai. Lesson có số lượt, thời lượng, điểm quy đổi và tùy chọn ẩn kết quả. Contest dùng giờ của ca và trọng số đã chọn. Lần giao giữ phiên bản đã chọn khi giáo viên phát hành bản kế tiếp.
+5. **Lưu**, **Xem trước** và rà đáp án, công thức, hình và tổng điểm. Bản xem trước mở ngay trong trang soạn. Dùng **Chốt thang 10** nếu cần kiểm tra tổng điểm trước giao bài.
+6. Bấm **Giao bài**, chọn nơi giao rồi **Lưu và giao bài**. Hệ thống kiểm tra, lưu và chốt phiên bản trong thao tác này. Chọn Luyện tập, một Lesson có quyền quản lý hoặc một Contest sắp tới. Luyện tập hiển thị đề công khai. Lesson có số lượt, thời lượng, điểm quy đổi và tùy chọn ẩn kết quả. Contest dùng giờ của ca và trọng số đã chọn. Lần giao giữ phiên bản đã chọn khi giáo viên phát hành bản kế tiếp.
 7. Từ màn hình **Theo dõi và điểm**, xem ai chưa bắt đầu, đang làm, đã nộp hoặc chờ chấm. Sau ca thi có thể công bố điểm và tải Excel. Tùy chọn hiện đáp án và lời giải được lưu khi phát hành phiên bản đề.
 
 Trong **Kho đề**, dùng **Soạn đề**, **Giao bài** hoặc **Lượt nộp** ở dòng của đề. **Lượt nộp** mở danh sách chấm đã lọc theo đề. Trong **Ngân hàng câu hỏi → Cụm ngữ liệu**, giáo viên tìm lại cụm riêng tư đã lưu, sửa tên, môn hoặc chủ đề. Để thay nội dung cụm, mở cụm trong trình soạn và cập nhật vào ngân hàng.
@@ -74,6 +74,23 @@ Nếu tải đáp án riêng, có thể bỏ dòng `@answer` trong đề. Mỗi 
 | `ES` | Tự luận | Giáo viên chấm sau khi học sinh nộp |
 
 Word theo mẫu đọc được đoạn văn, bảng đơn giản, ảnh nhúng và các cấu trúc công thức cơ bản như phân số, căn, chỉ số. Trình soạn báo chỗ cần sửa khi gặp công thức Word phức tạp hoặc ảnh liên kết ngoài. Giáo viên có thể chỉnh bằng LaTeX hoặc chèn ảnh. Chế độ nhập này chạy bằng quy tắc. Tích hợp AI thuộc đợt sau.
+
+
+## Nhập LaTeX và ZIP project
+
+Trong **Kho đề → Nhập đề**, tải nguồn .tex hoặc ZIP xuất từ Overleaf. Khi có nhiều file, giao diện cho chọn file chính. Có thể tải mẫu .tex và ZIP tại phần hướng dẫn nhập.
+
+Bộ nhập đọc cấu trúc cơ bản của exam và ex_test, các lệnh input/include, ảnh PNG/JPEG/GIF/WebP, graphicspath và macro newcommand/renewcommand/providecommand từ 0 đến 3 tham số bắt buộc. Công thức trong nội dung dùng renderer Markdown/KaTeX hiện có.
+
+Với mẫu HNCode, quizpassage mở ngữ liệu chung và quizendpassage kết thúc nhóm. Các câu trong nhóm cùng di chuyển khi tráo. Lệnh chưa chuyển đổi hoặc ảnh còn thiếu được đánh dấu ở câu. Người soạn chỉnh nội dung, kiểm tra và xác nhận trước khi giao.
+
+Từ trình soạn, bấm **Xem nguồn LaTeX**, chọn file, sửa và **Phân tích và xem trước**. Bản phân tích là bản tạm. **Nhận nội dung vào bản nháp** có xác nhận vì thao tác này thay toàn bộ danh sách câu bằng kết quả từ nguồn. Sau đó bấm **Lưu**. Các lượt làm đã cấp tiếp tục dùng phiên bản cũ.
+
+Nguồn được giữ trong bản nháp dành cho người có quyền sửa. Phiên bản phát cho học sinh chứa các trường nội dung được chuẩn hóa. Bộ nhập đọc cú pháp trong giới hạn đã hỗ trợ, có giới hạn dung lượng và mức mở rộng file/macro. Mẫu tùy biến cần đối chiếu phần cảnh báo và xem trước.
+
+## Chấm tự luận
+
+Trong trang chấm, nhập điểm và nhận xét theo câu. Nhận xét được hiển thị theo quyền xem chi tiết kết quả. Hệ thống lưu người chấm, thời điểm và điểm trước/sau trong lượt mở rộng hiện có.
 
 ## Cách chấm và vận hành
 

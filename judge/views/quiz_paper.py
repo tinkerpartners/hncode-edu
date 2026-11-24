@@ -79,6 +79,11 @@ from judge.utils.quiz_paper_examples import (
     SIMPLE_MD,
     word_document,
 )
+from judge.utils.quiz_latex_import import (
+    LatexProject,
+    main_candidates,
+    project_files,
+)
 from judge.utils.quiz_import_review import (
     review_rows,
     review_totals,
@@ -277,7 +282,11 @@ def _create_uploaded_paper(request):
         )
         Quiz.objects.filter(pk=quiz.pk).update(**quiz_labels(request.POST))
         data, warnings = _read_paper(
-            quiz, upload, markdown_source, request.FILES.get("key")
+            quiz,
+            upload,
+            markdown_source,
+            request.FILES.get("key"),
+            main=request.POST.get("main_file"),
         )
         draft = quiz.paper_draft
         draft.data = data
@@ -660,7 +669,9 @@ def edit(request, code):
 def _publish(quiz, data, count, total, settings):
     # Locking the Quiz serializes publishing against attaching a new version.
     if quiz.contest_quizzes.filter(
-        contest__start_time__lte=timezone.now(), contest__end_time__gt=timezone.now()
+        contest__start_time__lte=timezone.now(),
+        contest__end_time__gt=timezone.now(),
+        paper_delivery__isnull=True,
     ).exists():
         raise PaperError(
             "Đề đang được dùng trong ca thi. Có thể lưu nháp và phát hành sau khi ca kết thúc."
@@ -685,6 +696,9 @@ def _publish(quiz, data, count, total, settings):
             "is_shown_correctness",
         ]
     )
+    latest = quiz.paper_versions.first()
+    if latest and latest.data == data:
+        return latest
     return QuizPaperVersion.objects.create(
         quiz=quiz, data=data, number=number, question_count=count, total=total
     )
@@ -708,7 +722,7 @@ def save(request, code):
                 "Nội dung đề vượt giới hạn dung lượng. Tải hình qua nút chèn ảnh."
             )
         action = data.get("action")
-        if action in {"publish", "preview"}:
+        if action in {"publish", "prepare", "preview"}:
             normalized, count, total = _normalize(raw)
             _check_assets(quiz, normalized)
         if action == "preview":
@@ -718,11 +732,12 @@ def save(request, code):
                 "preview",
                 "Xem trước",
                 quiz=quiz,
+                preview_title=title,
                 sections=display(quiz, normalized, make_layout(normalized, 42)),
                 count=count,
                 total=total,
             )
-        if action not in {"save", "publish"}:
+        if action not in {"save", "publish", "prepare"}:
             raise PaperError("Thao tác không hợp lệ.")
         with transaction.atomic():
             quiz = Quiz.objects.select_for_update().get(pk=quiz.pk)
@@ -740,7 +755,7 @@ def save(request, code):
                 "answers": settings.get("answers") is True,
                 "correctness": settings.get("correctness") is True,
             }
-            if action == "publish":
+            if action in {"publish", "prepare"}:
                 quiz.title = title
                 quiz.description = description
                 version = _publish(quiz, normalized, count, total, settings)
@@ -754,6 +769,7 @@ def save(request, code):
                 {
                     "revision": draft.revision,
                     "version": version.number if version else None,
+                    "version_id": version.pk if version else None,
                 }
             )
         )
@@ -761,13 +777,13 @@ def save(request, code):
         return json_error(err)
 
 
-def _read_upload(upload, save_image):
+def _read_upload(upload, save_image, main=None):
     if upload.size > MAX_FILE:
         raise PaperError("Tệp phải nhỏ hơn 10 MB.")
-    return read_source(upload.name, upload.read(), save_image)
+    return read_source(upload.name, upload.read(), save_image, main)
 
 
-def _read_paper(quiz, upload, markdown_source, key_upload):
+def _read_paper(quiz, upload, markdown_source, key_upload, main=None):
     if upload and markdown_source.strip():
         raise PaperError("Chọn một nguồn nội dung: tệp đề hoặc phần đã dán.")
 
@@ -779,16 +795,18 @@ def _read_paper(quiz, upload, markdown_source, key_upload):
         return _save_image(quiz, raw)
 
     source, warnings = (
-        _read_upload(upload, save_image) if upload else (markdown_source, [])
+        _read_upload(upload, save_image, main) if upload else (markdown_source, [])
     )
     if len(source) > MAX_FILE:
         raise PaperError("Nội dung vượt giới hạn nhập.")
-    data = parse_markdown(source)
+    data = source if isinstance(source, dict) else parse_markdown(source)
     if sum(1 for _ in questions(data)) > MAX_QUESTIONS:
         raise PaperError(f"Mỗi tệp nhập tối đa {MAX_QUESTIONS} câu.")
     if key_upload:
         key, key_warnings = _read_upload(key_upload, save_image)
         warnings += key_warnings
+        if not isinstance(key, str):
+            raise PaperError("Tệp đáp án rời dùng Word, Markdown hoặc văn bản.")
         apply_key(data, key)
     return data, warnings
 
@@ -825,6 +843,46 @@ def ingest(request, code):
                         {"image": f"![Hình minh họa]({save_image(image.read())})"}
                     )
                 )
+            if request.POST.get("latex_source"):
+                source = json.loads(request.POST["latex_source"])
+                if not isinstance(source, dict) or not isinstance(
+                    source.get("files"), dict
+                ):
+                    raise PaperError("Nguồn project không hợp lệ.")
+                files = source["files"]
+                if (
+                    not files
+                    or len(files) > 120
+                    or any(
+                        not isinstance(k, str)
+                        or not k.endswith(".tex")
+                        or not isinstance(v, str)
+                        for k, v in files.items()
+                    )
+                    or sum(len(v) for v in files.values()) > 400000
+                ):
+                    raise PaperError(
+                        "Nguồn LaTeX vượt giới hạn hoặc không đúng cấu trúc."
+                    )
+                images = source.get("images", {})
+                if not isinstance(images, dict) or any(
+                    not isinstance(k, str)
+                    or not isinstance(v, str)
+                    or not re.fullmatch(r"asset:[0-9a-f-]{36}", v)
+                    for k, v in images.items()
+                ):
+                    raise PaperError("Tài nguyên project không hợp lệ.")
+                project = LatexProject(files, source.get("main"), images)
+                parsed = project.parse()
+                _check_assets(quiz, parsed)
+                return private(
+                    JsonResponse(
+                        {
+                            "paper": parsed,
+                            "warnings": project.warnings + _question_warnings(parsed),
+                        }
+                    )
+                )
             upload, key_upload = request.FILES.get("source"), request.FILES.get("key")
             if request.POST.get("key_only") == "1":
                 raw = json.loads(request.POST.get("paper", "{}"))
@@ -835,7 +893,11 @@ def ingest(request, code):
                 apply_key(raw, key)
                 return private(JsonResponse({"paper": raw, "warnings": warnings}))
             data, warnings = _read_paper(
-                quiz, upload, request.POST.get("markdown", ""), key_upload
+                quiz,
+                upload,
+                request.POST.get("markdown", ""),
+                key_upload,
+                main=request.POST.get("main_file"),
             )
             return private(
                 JsonResponse(
@@ -858,6 +920,8 @@ def _apply_review_key(paper, upload):
         raise PaperError("Tệp đáp án cần dùng bảng chữ hoặc văn bản.")
 
     key, _ = _read_upload(upload, reject_image)
+    if not isinstance(key, str):
+        raise PaperError("Tệp đáp án rời dùng Word, Markdown hoặc văn bản.")
     apply_key(paper, key)
 
 
@@ -1172,6 +1236,16 @@ def bank(request, code):
         return json_error(err)
 
 
+def assignment_version(request, quiz):
+    version_id = request.POST.get("version_id")
+    versions = quiz.paper_versions.defer("data")
+    if version_id:
+        if not version_id.isascii() or not version_id.isdecimal():
+            raise Http404
+        return get_object_or_404(versions, pk=version_id)
+    return versions.first()
+
+
 @login_required
 @require_POST
 def attach(request, code):
@@ -1193,7 +1267,7 @@ def attach(request, code):
         if contest.start_time <= timezone.now():
             messages.error(request, "Chọn Contest chưa bắt đầu.")
             return redirect("paper_edit", code)
-        version = quiz.paper_versions.defer("data").first()
+        version = assignment_version(request, quiz)
         if not version:
             messages.error(request, "Hãy phát hành đề trước khi thêm vào Contest.")
             return redirect("paper_edit", code)
@@ -1224,7 +1298,7 @@ def assign(request, code):
             raise ValueError
         with transaction.atomic():
             Quiz.objects.select_for_update().get(pk=quiz.pk)
-            version = quiz.paper_versions.defer("data").first()
+            version = assignment_version(request, quiz)
             if version is None:
                 raise PaperError("Hãy phát hành đề trước khi giao bài.")
             target = request.POST.get("target")
@@ -1747,6 +1821,7 @@ def _review_details(quiz, session, show_keys):
         dict(
             ordinal=i,
             earned=scores[qid],
+            comment=session.results.get("comments", {}).get(qid, ""),
             points=q["points"],
             given=_answer_label(q, session.answers.get(qid), variants),
             key=_answer_label(q, q.get("key"), variants) if show_keys else "",
@@ -2045,7 +2120,23 @@ def manual(request, code, pk):
                 grades[qid] = value
             with transaction.atomic():
                 current = QuizPaperSession.objects.select_for_update().get(pk=pk)
+                previous = dict(current.results.get("questions", {}))
                 grade_session(current, grades)
+                comments = current.results.setdefault("comments", {})
+                for qid in essays:
+                    field = "comment_" + qid
+                    if field in request.POST:
+                        comments[qid] = text(request.POST[field], 6000)
+                log = current.results.setdefault("grading_log", [])
+                log.append(
+                    {
+                        "user": request.user.pk,
+                        "at": timezone.now().isoformat(),
+                        "before": previous,
+                        "after": current.results["questions"],
+                    }
+                )
+                current.results["grading_log"] = log[-100:]
                 current.attempt.save(update_fields=["score"])
                 current.save(update_fields=["pending", "results"])
                 sync_attempt_score(current.attempt)
@@ -2079,7 +2170,18 @@ def sample(request, kind):
         for p in ("judge.add_quiz", "judge.change_quiz", "judge.add_quizquestion")
     ):
         raise PermissionDenied
-    if kind in {"docx", "simple_docx"}:
+    if kind in {"tex", "latex_zip"}:
+        from judge.utils.quiz_latex_examples import LATEX_MAIN, latex_project
+
+        response = HttpResponse(
+            LATEX_MAIN if kind == "tex" else latex_project(),
+            content_type=(
+                "text/x-tex; charset=utf-8" if kind == "tex" else "application/zip"
+            ),
+        )
+        filename = "mau-hncode.tex" if kind == "tex" else "mau-project-hncode.zip"
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    elif kind in {"docx", "simple_docx"}:
         response = HttpResponse(
             word_document(SIMPLE_MD if kind == "simple_docx" else SAMPLE_MD),
             content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -2103,7 +2205,26 @@ def sample(request, kind):
     return response
 
 
+@login_required
+@require_POST
+def project_manifest(request):
+    if request.in_contest or not request.user.has_perm("judge.add_quiz"):
+        raise PermissionDenied
+    upload = request.FILES.get("source")
+    if not upload or upload.size > MAX_FILE:
+        return json_error("Chọn tệp .tex hoặc ZIP dưới 10 MB.")
+    try:
+        if PurePath(upload.name).suffix.lower() not in {".tex", ".zip"}:
+            raise PaperError("Chọn tệp .tex hoặc ZIP project.")
+        _, files = project_files(upload.name, upload.read())
+        candidates = main_candidates(files)
+        return private(JsonResponse({"files": sorted(files), "candidates": candidates}))
+    except PaperError as err:
+        return json_error(err)
+
+
 urlpatterns = [
+    path("papers/project/", project_manifest, name="paper_project_manifest"),
     path("questions/import/", bank_import, name="paper_bank_import"),
     path("questions/groups/<int:pk>/", saved_group, name="paper_saved_group"),
     path("papers/", library, name="paper_library"),

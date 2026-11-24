@@ -1,84 +1,97 @@
 {% extends "quiz/paper/base.html" %}
 {% from "quiz/paper/import-guide.html" import import_guide, label_fields with context %}
-{% block js_media %}<script defer src="{{ static('quiz_paper_edit.js') }}?v=8"></script>{% endblock %}
+{% block js_media %}<script defer src="{{ static('quiz_paper_edit.js') }}?v=20261124q2"></script>{% endblock %}
 {% block paper_content %}
-<header class="paper-heading"><div><a class="paper-back" href="{{ url('paper_library') }}">← Kho đề</a><h1>{{ quiz.title }}</h1></div><div class="paper-inline"><span id="paper-version" class="paper-chip">{% if version %}Đã phát hành v{{ version.number }}{% else %}Bản nháp{% endif %}</span>{% if version %}<a class="paper-button" href="#paper-assignments">Giao bài</a>{% endif %}</div></header>
-<div id="paper-builder" data-save="{{ url('paper_save', quiz.code) }}" data-import="{{ url('paper_import', quiz.code) }}" data-bank="{{ url('paper_bank', quiz.code) }}" data-revision="{{ draft.revision }}">
-  <form id="paper-csrf" hidden>{% csrf_token %}</form>
-  <script id="paper-data" type="application/json">{{ draft.data|tojson }}</script>
-  <script id="paper-kinds" type="application/json">{{ kinds|tojson }}</script>
-  <section class="paper-card paper-form">
-    <div class="paper-form-grid">
-      <label>Tên đề<input id="paper-title" value="{{ draft.data.get('info', {}).get('title', quiz.title) }}" maxlength="255" required></label>
-      <label>Hướng dẫn chung<textarea id="paper-description" rows="2">{{ draft.data.get('info', {}).get('description', quiz.description) }}</textarea></label>
+  <header class="paper-heading"><div><a class="paper-back" href="{{ url('paper_library') }}">← Kho đề</a><h1>{{ quiz.title }}</h1></div><div class="paper-inline"><span id="paper-version" class="paper-chip">{% if version %}Đã phát hành v{{ version.number }}{% else %}Bản nháp{% endif %}</span></div></header>
+  <div id="paper-builder" data-save="{{ url('paper_save', quiz.code) }}" data-import="{{ url('paper_import', quiz.code) }}" data-bank="{{ url('paper_bank', quiz.code) }}" data-revision="{{ draft.revision }}">
+    <form id="paper-csrf" hidden>{% csrf_token %}</form>
+    <script id="paper-data" type="application/json">{{ draft.data|tojson }}</script>
+    <script id="paper-kinds" type="application/json">{{ kinds|tojson }}</script>
+    <section class="paper-card paper-form">
+      <div class="paper-form-grid">
+        <label>Tên đề<input id="paper-title" value="{{ draft.data.get('info', {}).get('title', quiz.title) }}" maxlength="255" required></label>
+        <label>Hướng dẫn chung<textarea id="paper-description" rows="2">{{ draft.data.get('info', {}).get('description', quiz.description) }}</textarea></label>
+      </div>
+      <div class="paper-inline">
+        <label class="paper-check"><input type="checkbox" id="paper-scale"> Chốt thang 10</label>
+        <label class="paper-check"><input type="checkbox" id="paper-correctness" {% if draft.data.get('review', {}).get('correctness', quiz.is_shown_correctness) %}checked{% endif %}> Hiện điểm từng câu sau công bố</label>
+        <label class="paper-check"><input type="checkbox" id="paper-answers" {% if draft.data.get('review', {}).get('answers', quiz.is_shown_answer) %}checked{% endif %}> Hiện đáp án sau công bố</label>
+      </div>
+      <details><summary>Phân loại đề</summary><div class="paper-expand">{{ label_fields({'subject': quiz.subject, 'topic': quiz.topic, 'tags': quiz.tags}, 'paper-label-') }}</div></details>
+    </section>
+    <div class="paper-actions">
+      <div class="paper-inline">
+        <button type="button" id="paper-add-section"><i class="fa fa-plus" aria-hidden="true"></i> Thêm phần</button>
+        <button type="button" id="paper-open-import"><i class="fa fa-upload" aria-hidden="true"></i> Nhập thêm</button>
+        <a class="paper-button" href="{{ url('paper_import_review', quiz.code) }}">Bảng câu hỏi</a><button type="button" id="paper-open-source" hidden>Xem nguồn LaTeX</button>
+        <button type="button" id="paper-open-bank"><i class="fa fa-database" aria-hidden="true"></i> Ngân hàng</button>
+      </div>
+      <div class="paper-inline">
+        <button type="button" id="paper-save-draft">Lưu</button>
+        <button type="button" id="paper-preview">Xem trước</button>
+        <button type="button" id="paper-publish" class="paper-primary">Giao bài</button>
+      </div>
     </div>
-    <div class="paper-inline">
-      <label class="paper-check"><input type="checkbox" id="paper-scale"> Chốt thang 10</label>
-      <label class="paper-check"><input type="checkbox" id="paper-correctness" {% if draft.data.get('review', {}).get('correctness', quiz.is_shown_correctness) %}checked{% endif %}> Hiện điểm từng câu sau công bố</label>
-      <label class="paper-check"><input type="checkbox" id="paper-answers" {% if draft.data.get('review', {}).get('answers', quiz.is_shown_answer) %}checked{% endif %}> Hiện đáp án sau công bố</label>
+    <div class="paper-inline paper-feedback"><strong id="paper-totals"></strong><span id="paper-status" role="status" aria-live="polite"></span></div>
+    <div class="paper-builder-check" id="paper-builder-check" hidden>
+      <button type="button" id="paper-open-issue">Kiểm tra câu chưa đủ</button>
     </div>
-    <details><summary>Phân loại đề</summary><div class="paper-expand">{{ label_fields({'subject': quiz.subject, 'topic': quiz.topic, 'tags': quiz.tags}, 'paper-label-') }}</div></details>
-  </section>
-  <div class="paper-actions">
-    <div class="paper-inline">
-      <button type="button" id="paper-add-section"><i class="fa fa-plus" aria-hidden="true"></i> Thêm phần</button>
-      <button type="button" id="paper-open-import"><i class="fa fa-upload" aria-hidden="true"></i> Nhập thêm</button>
-      <a class="paper-button" href="{{ url('paper_import_review', quiz.code) }}">Rà danh sách đã lưu</a>
-      <button type="button" id="paper-open-bank"><i class="fa fa-database" aria-hidden="true"></i> Ngân hàng</button>
-    </div>
-    <div class="paper-inline">
-      <button type="button" id="paper-save-draft">Lưu nháp</button>
-      <button type="button" id="paper-preview">Xem trước</button>
-      <button type="button" id="paper-publish" class="paper-primary">Phát hành</button>
-    </div>
+    <div id="paper-sections"></div>
+    <dialog class="paper-dialog" id="paper-import-dialog">
+      <form id="paper-import-form" class="paper-form">
+        <div class="paper-heading"><h2>Nhập đề hoặc đáp án</h2><button type="button" data-close aria-label="Đóng">×</button></div>
+        {{ import_guide() }}
+        <label>Tệp đề (.docx, .md, .tex, .zip)<input type="file" name="source" accept=".docx,.md,.txt,.tex,.zip"></label>
+        <label>File chính LaTeX (tùy chọn)<input name="main_file" placeholder="Tự chọn khi project chỉ có một file chính"></label>
+        <label>Hoặc dán nội dung<textarea rows="5" name="markdown" placeholder="Câu 1. Nội dung câu hỏi"></textarea></label>
+        <label>Tệp đáp án riêng<input type="file" name="key" accept=".docx,.md,.txt"></label>
+        <label class="paper-check"><input type="checkbox" name="key_only" value="1"> Chỉ cập nhật đáp án cho đề đang mở</label>
+        <p id="paper-import-status" role="status"></p>
+        <button class="paper-primary" type="submit">Đọc tệp vào bản nháp</button>
+      </form>
+    </dialog>
+    <dialog class="paper-dialog" id="paper-bank-dialog">
+      <div class="paper-heading"><h2>Ngân hàng câu hỏi</h2><button type="button" data-close aria-label="Đóng">×</button></div>
+      <form id="paper-bank-search" class="paper-inline"><label><span class="paper-sr">Tìm câu</span><input name="q" placeholder="Tên, môn hoặc chủ đề"></label><button type="submit">Tìm</button></form>
+      <label>Thêm vào phần<select id="paper-bank-section"></select></label>
+      <p id="paper-bank-status" role="status"></p>
+      <ul id="paper-bank-items" class="paper-list"></ul>
+    </dialog>
+    <dialog class="paper-dialog" id="paper-bank-save-dialog">
+      <form id="paper-bank-save-form" class="paper-form">
+        <div class="paper-heading"><h2>Lưu vào Ngân hàng</h2><button type="button" data-close aria-label="Đóng">×</button></div>
+        <label>Tên để tìm<input name="title" required maxlength="255"></label>
+        {{ label_fields({}, 'bank-save-') }}
+        <p id="paper-bank-save-status" role="status"></p>
+        <div class="paper-inline"><button class="paper-primary" type="submit">Lưu thành mục mới</button><button id="paper-bank-save-update" type="submit" hidden>Cập nhật mục đã lưu</button></div>
+      </form>
+    </dialog>
+    <dialog class="paper-dialog paper-preview-dialog" id="paper-preview-dialog" aria-labelledby="paper-preview-title">
+      <div class="paper-heading"><h2 id="paper-preview-title">Xem trước như học sinh</h2><button type="button" data-close>Đóng</button></div>
+      <iframe id="paper-preview-frame" title="Bản xem trước đề" referrerpolicy="same-origin"></iframe>
+    </dialog>
+    <dialog class="paper-dialog paper-source-dialog" id="paper-source-dialog" aria-labelledby="paper-source-title">
+      <div class="paper-heading"><h2 id="paper-source-title">Nguồn LaTeX</h2><button type="button" data-close>Đóng</button></div>
+      <div class="paper-form-grid"><label>File đang sửa<select id="paper-source-file"></select></label><label>File chính<select id="paper-source-main"></select></label></div>
+      <label>Nội dung nguồn<textarea id="paper-source-text" rows="20" spellcheck="false"></textarea></label>
+      <p id="paper-source-status" role="status"></p>
+      <p>Phân tích lại tạo bản xem tạm từ nguồn. Khi nhận bản đó, các câu hiện tại được thay bằng nội dung vừa phân tích.</p>
+      <div class="paper-inline"><button type="button" id="paper-source-parse">Phân tích và xem trước</button><button type="button" id="paper-source-apply" class="paper-primary" disabled>Nhận nội dung vào bản nháp</button></div>
+    </dialog>
   </div>
-  <div class="paper-inline paper-feedback"><strong id="paper-totals"></strong><span id="paper-status" role="status" aria-live="polite"></span></div>
-  <div class="paper-builder-check" id="paper-builder-check" hidden>
-    <button type="button" id="paper-open-issue">Kiểm tra câu chưa đủ</button>
-  </div>
-  <div id="paper-sections"></div>
-  <dialog class="paper-dialog" id="paper-import-dialog">
-    <form id="paper-import-form" class="paper-form">
-      <div class="paper-heading"><h2>Nhập đề hoặc đáp án</h2><button type="button" data-close aria-label="Đóng">×</button></div>
-      {{ import_guide() }}
-      <label>Tệp đề (.docx, .md, .txt)<input type="file" name="source" accept=".docx,.md,.txt"></label>
-      <label>Hoặc dán nội dung<textarea rows="5" name="markdown" placeholder="Câu 1. Nội dung câu hỏi"></textarea></label>
-      <label>Tệp đáp án riêng<input type="file" name="key" accept=".docx,.md,.txt"></label>
-      <label class="paper-check"><input type="checkbox" name="key_only" value="1"> Chỉ cập nhật đáp án cho đề đang mở</label>
-      <p id="paper-import-status" role="status"></p>
-      <button class="paper-primary" type="submit">Đọc tệp vào bản nháp</button>
-    </form>
-  </dialog>
-  <dialog class="paper-dialog" id="paper-bank-dialog">
-    <div class="paper-heading"><h2>Ngân hàng câu hỏi</h2><button type="button" data-close aria-label="Đóng">×</button></div>
-    <form id="paper-bank-search" class="paper-inline"><label><span class="paper-sr">Tìm câu</span><input name="q" placeholder="Tên, môn hoặc chủ đề"></label><button type="submit">Tìm</button></form>
-    <label>Thêm vào phần<select id="paper-bank-section"></select></label>
-    <p id="paper-bank-status" role="status"></p>
-    <ul id="paper-bank-items" class="paper-list"></ul>
-  </dialog>
-  <dialog class="paper-dialog" id="paper-bank-save-dialog">
-    <form id="paper-bank-save-form" class="paper-form">
-      <div class="paper-heading"><h2>Lưu vào Ngân hàng</h2><button type="button" data-close aria-label="Đóng">×</button></div>
-      <label>Tên để tìm<input name="title" required maxlength="255"></label>
-      {{ label_fields({}, 'bank-save-') }}
-      <p id="paper-bank-save-status" role="status"></p>
-      <div class="paper-inline"><button class="paper-primary" type="submit">Lưu thành mục mới</button><button id="paper-bank-save-update" type="submit" hidden>Cập nhật mục đã lưu</button></div>
-    </form>
-  </dialog>
-</div>
-<section class="paper-card paper-form" id="paper-assignments">
-  <h2>Giao bài</h2>
-  {% if deliveries %}
-    <ul class="paper-list">{% for delivery in deliveries %}
-      <li><span>{% if delivery.lesson_id %}{{ delivery.lesson.lesson.course.name }} / {{ delivery.lesson.lesson.title }}{% elif delivery.contest_id %}{{ delivery.contest.contest.name }}{% else %}Luyện tập{% endif %}</span><span class="paper-chip">Phiên bản {{ delivery.version.number }}</span></li>
-    {% endfor %}</ul>
-  {% endif %}
-  {% if version %}
+  <section class="paper-card paper-form" id="paper-assignments" hidden>
+    <h2>Giao bài</h2><p id="paper-assignment-status" role="status"></p>
+    {% if deliveries %}
+      <ul class="paper-list">{% for delivery in deliveries %}
+        <li><span>{% if delivery.lesson_id %}{{ delivery.lesson.lesson.course.name }} / {{ delivery.lesson.lesson.title }}{% elif delivery.contest_id %}{{ delivery.contest.contest.name }}{% else %}Luyện tập{% endif %}</span><span class="paper-chip">Phiên bản {{ delivery.version.number }}</span></li>
+      {% endfor %}</ul>
+    {% endif %}
+    <p>Hệ thống lưu và chốt nội dung khi giao. Các lượt đã làm tiếp tục dùng phiên bản được cấp.</p>
     <details class="paper-group-edit"><summary>Đăng ở Luyện tập</summary>
       <form action="{{ url('paper_assign', quiz.code) }}" method="post" class="paper-inline paper-expand">
         {% csrf_token %}<input type="hidden" name="target" value="practice">
         <label>Thời lượng (phút, 0 là không giới hạn)<input type="number" name="time_limit" min="0" max="1440" value="0"></label>
-        <button type="submit">Đăng phiên bản {{ version.number }}</button>
+        <button type="submit">Lưu và đăng luyện tập</button>
       </form>
     </details>
     {% if lessons %}<details class="paper-group-edit"><summary>Giao trong bài học</summary>
@@ -91,23 +104,21 @@
           <label>Điểm trong bài học<input type="number" name="points" min="0" max="1000" value="10"></label>
         </div>
         <label class="paper-check"><input name="hide_results" type="checkbox" value="1">Ẩn kết quả</label>
-        <button type="submit">Giao phiên bản {{ version.number }}</button>
+        <button type="submit">Lưu và giao bài</button>
       </form>
     </details>{% endif %}
-  {% endif %}
-  {% if contests %}
-    <ul class="paper-list">{% for contest in contests %}<li><a href="{{ url('contest_view', contest.key) }}">{{ contest.name }}</a><a class="paper-button" href="{{ url('paper_report', quiz.code, contest.id) }}">Theo dõi và điểm</a></li>{% endfor %}</ul>
-  {% endif %}
-  {% if version and upcoming %}
-    <details class="paper-group-edit"><summary>Giao trong Contest</summary>
-    <form action="{{ url('paper_attach', quiz.code) }}" method="post" class="paper-inline paper-expand">
-      {% csrf_token %}
-      <label>Ca thi<select name="contest" required><option value="">Chọn Contest sắp tới</option>{% for contest in upcoming %}<option value="{{ contest.id }}">{{ contest.name }}</option>{% endfor %}</select></label>
-      <label>Điểm trong Contest<input type="number" name="points" min="1" max="1000" value="10" required></label>
-      <button type="submit">Giao phiên bản {{ version.number }}</button>
-    </form>
-    </details>
-  {% elif version %}<p>Danh sách đang chưa có Contest sắp tới để gắn đề.</p>
-  {% else %}<p>Phát hành đề để gắn vào một Contest.</p>{% endif %}
-</section>
+    {% if contests %}
+      <ul class="paper-list">{% for contest in contests %}<li><a href="{{ url('contest_view', contest.key) }}">{{ contest.name }}</a><a class="paper-button" href="{{ url('paper_report', quiz.code, contest.id) }}">Theo dõi và điểm</a></li>{% endfor %}</ul>
+    {% endif %}
+    {% if upcoming %}
+      <details class="paper-group-edit"><summary>Giao trong Contest</summary>
+        <form action="{{ url('paper_attach', quiz.code) }}" method="post" class="paper-inline paper-expand">
+          {% csrf_token %}
+          <label>Ca thi<select name="contest" required><option value="">Chọn Contest sắp tới</option>{% for contest in upcoming %}<option value="{{ contest.id }}">{{ contest.name }}</option>{% endfor %}</select></label>
+          <label>Điểm trong Contest<input type="number" name="points" min="1" max="1000" value="10" required></label>
+          <button type="submit">Lưu và giao bài</button>
+        </form>
+      </details>
+    {% else %}<p>Chưa có Contest sắp tới trong phạm vi quản lý.</p>{% endif %}
+  </section>
 {% endblock %}

@@ -163,3 +163,13 @@ body:has(#paper-take) #contest-info { display:none !important; }
     .paper-page .paper-stage-picker select { min-height:44px; }
     .paper-page :is(input,select,textarea) { font-size:16px !important; }
 }
+
+/* Shared tokens with HNCode's appearance switch. */
+html[data-appearance="pink"] .paper-page { --paper-card:#fff8fc; --paper-surface:#ffedf6; --paper-line:#f3bad5; --paper-ink:#4f203b; --paper-muted:#784b64; --paper-accent:#ce2677; --paper-accent-text:#fff; --paper-soft:#fce0ee; --paper-ok:#176b4e; --paper-danger:#b1254a; }
+.paper-page .paper-actions { position:sticky; top:var(--navbar-height,45px); z-index:4; padding:.65rem; border:1px solid var(--paper-line); border-radius:10px; background:var(--paper-card); }
+.paper-page .paper-preview-dialog { width:min(1100px,96vw); height:90vh; max-height:90vh; }
+.paper-page #paper-preview-frame { display:block; border:0; width:100%; height:calc(100% - 55px); margin-top:.75rem; background:var(--paper-card); }
+.paper-page .paper-source-dialog { width:min(1000px,96vw); max-height:90vh; overflow:auto; }
+.paper-page #paper-source-text { font-family:Consolas,monospace; font-size:1rem; tab-size:2; line-height:1.5; white-space:pre; min-height:250px; }
+.paper-page .paper-source-note { color:var(--paper-muted); font-size:.95rem; }
+.paper-page .paper-source-notice { padding:.65rem; background:var(--paper-surface); border:1px solid var(--paper-line); border-radius:7px; }

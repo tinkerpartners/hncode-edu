@@ -1,0 +1,507 @@
+"""Read exam/ex_test sources into the existing versioned Quiz draft.
+
+This parser reads supported markup without executing TeX or project code.
+"""
+
+import io
+import posixpath
+import re
+import stat
+from pathlib import PurePosixPath
+from zipfile import BadZipFile, ZipFile
+
+from judge.utils.quiz_paper import MAX_QUESTIONS, PaperError
+
+MAX_UPLOAD = 10 * 1024 * 1024
+MAX_EXPANDED = 16 * 1024 * 1024
+MAX_SOURCE = 400_000
+MAX_FILES = 120
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
+
+
+def strip_comments(value):
+    lines = []
+    for line in value.splitlines(keepends=True):
+        for match in re.finditer("%", line):
+            prefix = line[: match.start()]
+            if (len(prefix) - len(prefix.rstrip("\\"))) % 2 == 0:
+                line = prefix + ("\n" if line.endswith("\n") else "")
+                break
+        lines.append(line)
+    return "".join(lines)
+
+
+def project_files(filename, raw):
+    if len(raw) > MAX_UPLOAD:
+        raise PaperError("Tệp phải nhỏ hơn 10 MB.")
+    if filename.lower().endswith(".tex"):
+        files = {PurePosixPath(filename.replace("\\", "/")).name: raw}
+    else:
+        files = {}
+        try:
+            with ZipFile(io.BytesIO(raw)) as archive:
+                entries = archive.infolist()
+                if (
+                    len(entries) > MAX_FILES
+                    or sum(e.file_size for e in entries) > MAX_EXPANDED
+                ):
+                    raise PaperError("Project tối đa 120 tệp và 16 MB sau giải nén.")
+                for entry in entries:
+                    name = entry.filename.replace("\\", "/")
+                    if (
+                        name.startswith("/")
+                        or ".." in PurePosixPath(name).parts
+                        or ":" in name
+                        or stat.S_ISLNK(entry.external_attr >> 16)
+                        or entry.flag_bits & 1
+                    ):
+                        raise PaperError(
+                            "Project có đường dẫn, liên kết hoặc tệp mã hóa không hợp lệ."
+                        )
+                    if entry.is_dir():
+                        continue
+                    if name in files:
+                        raise PaperError(f"Project có đường dẫn trùng: {name}.")
+                    suffix = PurePosixPath(name).suffix.lower()
+                    if suffix == ".tex" or suffix in IMAGE_EXTENSIONS:
+                        files[name] = archive.read(entry)
+        except (BadZipFile, RuntimeError, NotImplementedError) as error:
+            raise PaperError(
+                "Không đọc được ZIP project. Hãy xuất lại nguồn từ Overleaf."
+            ) from error
+    sources = {}
+    for name, content in files.items():
+        if name.lower().endswith(".tex"):
+            try:
+                sources[name] = content.decode("utf-8-sig")
+            except UnicodeDecodeError as error:
+                raise PaperError(f"{name} cần dùng mã hóa UTF-8.") from error
+    if not sources or sum(len(s) for s in sources.values()) > MAX_SOURCE:
+        raise PaperError("Project cần có .tex, tổng nguồn tối đa 400.000 ký tự.")
+    return files, sources
+
+
+def main_candidates(sources):
+    return [
+        name
+        for name, source in sources.items()
+        if re.search(
+            r"\\(?:documentclass(?:\[.*?\])?\s*\{|begin\s*\{document\})",
+            strip_comments(source),
+        )
+    ]
+
+
+def choose_main(sources, requested=None):
+    if requested:
+        if requested not in sources:
+            raise PaperError("File chính đã chọn không có trong project.")
+        return requested
+    candidates = main_candidates(sources)
+    if len(candidates) == 1:
+        return candidates[0]
+    if len(sources) == 1:
+        return next(iter(sources))
+    raise PaperError("Chọn file chính của project trước khi nhập.")
+
+
+def group_at(source, start, opening="{", closing="}"):
+    while start < len(source) and source[start].isspace():
+        start += 1
+    if start >= len(source) or source[start] != opening:
+        raise PaperError("Thiếu nhóm nội dung LaTeX. Kiểm tra dấu ngoặc tại nguồn.")
+    depth, index = 1, start + 1
+    while index < len(source):
+        char = source[index]
+        if char == "\\":
+            index += 2
+            continue
+        if char == opening:
+            depth += 1
+        if char == closing:
+            depth -= 1
+            if not depth:
+                return source[start + 1 : index], index + 1
+        index += 1
+    raise PaperError("Nhóm nội dung LaTeX chưa đóng dấu ngoặc.")
+
+
+class LatexProject:
+    def __init__(self, sources, main, image_refs=None):
+        self.sources = sources
+        self.main = choose_main(sources, main)
+        self.image_refs = image_refs or {}
+        self.locations = []
+        self.warnings = []
+        self.macros = {}
+        self.image_dirs = []
+        self.expanded_chars = 0
+
+    def collect_macros(self, source):
+        reserved = {"shortans", "answer", "quizpassage", "quizendpassage"}
+        pattern = re.compile(
+            r"\\(?:newcommand|renewcommand|providecommand)\*?\s*\{\\([A-Za-z]+)\}\s*(?:\[([0-3])\])?\s*"
+        )
+        source = self.clean_markers(source)
+        for match in re.finditer(r"\\graphicspath\s*", source):
+            paths, _ = group_at(source, match.end())
+            self.image_dirs.extend(re.findall(r"\{([^{}]+)\}", paths))
+        for match in pattern.finditer(source):
+            if match[1] in reserved:
+                continue
+            content, _ = group_at(source, match.end())
+            self.macros[match[1]] = (int(match[2] or 0), content)
+
+    def expand_macros(self, value):
+        if not self.macros:
+            return value
+        pattern = re.compile(r"\\(" + "|".join(map(re.escape, self.macros)) + r")\b")
+        for _ in range(8):
+            matches = list(pattern.finditer(value))
+            if not matches:
+                return value
+            parts, position, size = [], 0, 0
+            for match in matches:
+                if match.start() < position:
+                    continue
+                count, replacement = self.macros[match[1]]
+                end = match.end()
+                for i in range(count):
+                    argument, end = group_at(value, end)
+                    if (
+                        len(replacement)
+                        + replacement.count(f"#{i + 1}") * len(argument)
+                        > MAX_SOURCE
+                    ):
+                        raise PaperError("Macro LaTeX sinh nội dung quá lớn.")
+                    replacement = replacement.replace(f"#{i + 1}", argument)
+                size += match.start() - position + len(replacement)
+                if size > MAX_SOURCE:
+                    raise PaperError("Macro LaTeX sinh nội dung quá lớn.")
+                parts.extend((value[position : match.start()], replacement))
+                position = end
+            parts.append(value[position:])
+            value = "".join(parts)
+            if len(value) > MAX_SOURCE:
+                raise PaperError("Macro LaTeX sinh nội dung quá lớn.")
+        raise PaperError("Macro LaTeX tham chiếu vòng hoặc vượt mức mở rộng.")
+
+    def expand(self, name, chain=()):
+        if name in chain or len(chain) >= 16:
+            raise PaperError(f"File tham chiếu vòng hoặc quá sâu: {name}.")
+        source = strip_comments(self.sources[name])
+        output, position = [], 0
+        pattern = re.compile(r"\\(?:input|include)\s*\{([^{}]+)\}")
+        for match in pattern.finditer(source):
+            output.append(
+                self.located(
+                    source[position : match.start()],
+                    name,
+                    source[:position].count("\n") + 1,
+                )
+            )
+            target = posixpath.normpath(
+                posixpath.join(posixpath.dirname(name), match[1].strip())
+            )
+            if not target.endswith(".tex"):
+                target += ".tex"
+            if target not in self.sources:
+                raise PaperError(f"{name}: không tìm thấy file {target}.")
+            output.append(self.expand(target, chain + (name,)))
+            position = match.end()
+        output.append(
+            self.located(source[position:], name, source[:position].count("\n") + 1)
+        )
+        return "".join(output)
+
+    def located(self, source, name, line):
+        self.expanded_chars += len(source)
+        if self.expanded_chars > MAX_SOURCE:
+            raise PaperError("Nội dung sau khi ghép file LaTeX vượt 400.000 ký tự.")
+        if len(self.locations) + source.count("\n") > 20000:
+            raise PaperError("Nguồn LaTeX vượt 20.000 dòng.")
+        output = []
+        for text in source.splitlines(keepends=True):
+            token = len(self.locations)
+            self.locations.append({"file": name, "line": line})
+            output.append(f"\x01{token}\x02" + text)
+            line += 1
+        return "".join(output)
+
+    def location(self, source, position):
+        matches = list(re.finditer(r"\x01(\d+)\x02", source[:position]))
+        return (
+            self.locations[int(matches[-1][1])]
+            if matches
+            else {"file": self.main, "line": 1}
+        )
+
+    @staticmethod
+    def clean_markers(source):
+        return re.sub(r"\x01\d+\x02", "", source)
+
+    def convert(self, raw, location, issues):
+        raw = self.expand_macros(self.clean_markers(raw).strip())
+        maths = []
+        math_pattern = re.compile(
+            r"\$\$.*?\$\$|(?<!\\)\$(?:\\.|[^$])*?(?<!\\)\$|\\\[.*?\\\]|\\\(.*?\\\)",
+            re.S,
+        )
+
+        def keep_math(match):
+            maths.append(match[0])
+            return f"\x03{len(maths) - 1}\x04"
+
+        raw = math_pattern.sub(keep_math, raw)
+
+        def image(match):
+            name = posixpath.normpath(
+                posixpath.join(posixpath.dirname(location["file"]), match[1].strip())
+            )
+            bases = [name, posixpath.normpath(match[1].strip())]
+            bases.extend(
+                posixpath.normpath(posixpath.join(folder, match[1].strip()))
+                for folder in self.image_dirs
+            )
+            candidates = [
+                candidate
+                for base in bases
+                for candidate in (
+                    [base]
+                    if PurePosixPath(base).suffix
+                    else [base + ext for ext in sorted(IMAGE_EXTENSIONS)]
+                )
+            ]
+            for candidate in candidates:
+                if candidate in self.image_refs:
+                    return f"![Hình minh họa]({self.image_refs[candidate]})"
+            issues.append(f"Chưa đọc được ảnh {name}. Chèn ảnh lại trong trình soạn.")
+            return f"[Cần bổ sung ảnh {name}]"
+
+        raw = re.sub(r"\\includegraphics(?:\[[^\]]*\])?\s*\{([^{}]+)\}", image, raw)
+        wrappers = re.compile(r"\\(textbf|emph|textit|underline|text|mbox)\s*")
+        for _ in range(8):
+            match = wrappers.search(raw)
+            if not match:
+                break
+            content, end = group_at(raw, match.end())
+            marker = (
+                "**"
+                if match[1] == "textbf"
+                else "*" if match[1] in {"emph", "textit"} else ""
+            )
+            raw = raw[: match.start()] + marker + content + marker + raw[end:]
+        raw = re.sub(
+            r"\\(?:begin|end)\{(?:center|flushleft|flushright|itemize|enumerate)\}",
+            "",
+            raw,
+        )
+        raw = re.sub(r"\\item(?:\[[^\]]*\])?\s*", "\n- ", raw)
+        raw = re.sub(
+            r"\\(?:noindent|centering|smallskip|medskip|bigskip|newpage|clearpage)\b",
+            "",
+            raw,
+        )
+        raw = (
+            raw.replace("\\\\", "\n")
+            .replace(r"\%", "%")
+            .replace(r"\&", "&")
+            .replace(r"\_", "_")
+        )
+        unknown = sorted(set(re.findall(r"\\[A-Za-z]+", raw)))
+        if unknown:
+            issues.append("Rà các lệnh chưa chuyển đổi: " + ", ".join(unknown[:8]))
+        raw = re.sub(r"\x03(\d+)\x04", lambda m: maths[int(m[1])], raw)
+        return raw.strip()
+
+    def question(self, body, qid, points, location):
+        issues = []
+        explanation = ""
+        solution = re.search(
+            r"\\begin\{solution\}(.*?)\\end\{solution\}|\\loigiai\s*", body, re.S
+        )
+        if solution:
+            if solution[1] is not None:
+                explanation = solution[1]
+                body = body[: solution.start()] + body[solution.end() :]
+            else:
+                explanation, end = group_at(body, solution.end())
+                body = body[: solution.start()] + body[end:]
+        q = {"id": qid, "points": points or "1", "source": location}
+        choices = re.search(
+            r"\\begin\{(choices|checkboxes|oneparchoices|oneparcheckboxes)\}(.*?)\\end\{\1\}",
+            body,
+            re.S,
+        )
+        if choices:
+            content = choices[2]
+            markers = list(
+                re.finditer(r"\\(CorrectChoice|correctchoice|choice)\b\s*", content)
+            )
+            options, answers = [], []
+            for index, marker in enumerate(markers):
+                stop = (
+                    markers[index + 1].start()
+                    if index + 1 < len(markers)
+                    else len(content)
+                )
+                option_id = chr(97 + index)
+                options.append(
+                    {
+                        "id": option_id,
+                        "text": self.convert(
+                            content[marker.end() : stop], location, issues
+                        ),
+                    }
+                )
+                if marker[1].lower() == "correctchoice":
+                    answers.append(option_id)
+            q.update(
+                kind="MA" if "checkboxes" in choices[1] else "MC",
+                options=options,
+                key=answers,
+            )
+            body = body[: choices.start()] + body[choices.end() :]
+        else:
+            choice = re.search(r"\\(choice|choiceTF|choiceTFt)\b\s*", body)
+            if choice:
+                count = 4
+                start, options, answers, truth = choice.end(), [], [], {}
+                for index in range(count):
+                    value, start = group_at(body, start)
+                    correct = bool(re.search(r"\\True\b", value))
+                    value = re.sub(r"\\True\b\s*", "", value)
+                    option_id = chr(97 + index)
+                    options.append(
+                        {"id": option_id, "text": self.convert(value, location, issues)}
+                    )
+                    if correct:
+                        answers.append(option_id)
+                    truth[option_id] = correct
+                is_tf = choice[1] != "choice"
+                q.update(
+                    kind="TG" if is_tf else "MC",
+                    options=options,
+                    key=truth if is_tf else answers,
+                )
+                body = body[: choice.start()] + body[start:]
+            else:
+                answer = re.search(r"\\(?:shortans|answer)(?:\[[^\]]*\])?\s*", body)
+                if answer:
+                    value, end = group_at(body, answer.end())
+                    q.update(kind="SA", key=[[value.strip()]])
+                    body = body[: answer.start()] + body[end:]
+                else:
+                    q.update(kind="ES", key=None)
+        q["body"] = self.convert(body, location, issues)
+        q["explanation"] = self.convert(explanation, location, issues)
+        if issues:
+            q["import_issues"] = list(dict.fromkeys(issues))
+        return q
+
+    def parse(self):
+        source = self.expand(self.main)
+        self.collect_macros(source)
+        document = re.search(r"\\begin\{document\}(.*?)\\end\{document\}", source, re.S)
+        if document:
+            start, end = document.span(1)
+        else:
+            start, end = 0, len(source)
+        body = source[start:end]
+        # Keep offsets into the expanded source for source navigation.
+        marker = re.compile(
+            r"\\section\*?\s*\{([^{}]+)\}|\\question(?:\[([^\]]+)\])?\s*|\\begin\{ex\}(?:\[([^\]]*)\])?|\\(quizpassage|quizendpassage)\b"
+        )
+        matches = list(marker.finditer(body))
+        sections, section, passage = [], None, None
+        count = 0
+        covered = []
+        for index, match in enumerate(matches):
+            if match[1] is not None:
+                section = {
+                    "id": f"S{len(sections) + 1}",
+                    "title": self.clean_markers(match[1]),
+                    "groups": [],
+                }
+                sections.append(section)
+                passage = None
+                continue
+            if match[4]:
+                if match[4] == "quizendpassage":
+                    passage = None
+                    continue
+                if section is None:
+                    section = {"id": "S1", "title": "Phần 1", "groups": []}
+                    sections.append(section)
+                prompt, prompt_end = group_at(body, match.end())
+                location = self.location(source, start + match.start())
+                passage_issues = []
+                passage = {
+                    "id": f"g{len(section['groups']) + 1}",
+                    "prompt": self.convert(prompt, location, passage_issues),
+                    "questions": [],
+                }
+                if passage_issues:
+                    self.warnings.extend(passage_issues)
+                section["groups"].append(passage)
+                covered.append((match.end(), prompt_end))
+                continue
+            count += 1
+            if count > MAX_QUESTIONS:
+                raise PaperError(f"Mỗi đề tối đa {MAX_QUESTIONS} câu.")
+            if section is None:
+                section = {"id": "S1", "title": "Phần 1", "groups": []}
+                sections.append(section)
+            stop = matches[index + 1].start() if index + 1 < len(matches) else len(body)
+            content = body[match.end() : stop]
+            content = re.sub(r"\\end\{(?:ex|questions)\}", "", content)
+            location = self.location(source, start + match.start())
+            qid = str(sum(len(g["questions"]) for g in section["groups"]) + 1)
+            question = self.question(content, qid, match[2], location)
+            if passage is not None:
+                passage["questions"].append(question)
+            else:
+                section["groups"].append(
+                    {"id": f"g{len(section['groups']) + 1}", "questions": [question]}
+                )
+            covered.append((match.end(), stop))
+        if not count:
+            raise PaperError(
+                "Chưa nhận diện được câu hỏi. Dùng mẫu LaTeX exam hoặc ex_test và kiểm tra file chính."
+            )
+        # A source review is required when non-structural text falls outside questions.
+        outside = body
+        for begin, stop in reversed(covered):
+            outside = outside[:begin] + outside[stop:]
+        outside = marker.sub("", outside)
+        outside = self.clean_markers(outside)
+        outside = re.sub(r"\\(?:begin|end)\{questions\}", "", outside).strip()
+        if outside:
+            self.warnings.append(
+                "Có nội dung ngoài câu hỏi. Rà lời dẫn/ngữ liệu trong nguồn và bổ sung vào đề nếu cần."
+            )
+        for section in sections:
+            section.setdefault("instructions", "")
+            for group in section["groups"]:
+                group.setdefault("prompt", "")
+        return {
+            "sections": sections,
+            "scale10": False,
+            "_source": {
+                "format": "latex",
+                "main": self.main,
+                "files": self.sources,
+                "images": self.image_refs,
+                "warnings": self.warnings,
+            },
+        }
+
+
+def read_latex(filename, raw, save_image, main=None):
+    files, sources = project_files(filename, raw)
+    project = LatexProject(sources, main)
+    for name, content in files.items():
+        if PurePosixPath(name).suffix.lower() in IMAGE_EXTENSIONS:
+            project.image_refs[name] = save_image(content)
+    data = project.parse()
+    return data, project.warnings

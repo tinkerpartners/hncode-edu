@@ -838,7 +838,7 @@ class PaperContestTest(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertFalse(QuizPaperSession.objects.exists())
 
-    def test_stale_draft_and_active_publication_are_reported(self):
+    def test_stale_draft_is_rejected_and_active_delivery_keeps_its_version(self):
         self.publish()
         self.client.post(self.route("attach"), {"contest": self.contest.pk})
         self.activate()
@@ -861,8 +861,12 @@ class PaperContestTest(TestCase):
                 "paper": parse_markdown(SAMPLE_MD),
             },
         )
-        self.assertEqual(response.status_code, 400)
-        self.assertIn("đang được dùng", response.json()["error"])
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.quiz.paper_versions.first().data["title"], "New")
+        self.assertEqual(
+            QuizPaperDelivery.objects.get(contest__contest=self.contest).version.number,
+            1,
+        )
 
     def test_retry_is_read_only_and_other_tab_edits_are_checked_per_question(self):
         session = self.start()

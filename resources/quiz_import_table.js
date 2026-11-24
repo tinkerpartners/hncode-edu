@@ -71,3 +71,41 @@
     });
     refresh();
 })();
+
+document.querySelectorAll('[data-project-manifest]').forEach(input => {
+    let sequence = 0;
+    input.addEventListener('change', async () => {
+        const requestId = ++sequence;
+        const form = input.closest('form');
+        const label = form.querySelector('.quiz-project-main');
+        const status = form.querySelector('.quiz-project-status');
+        const select = label.querySelector('select');
+        select.replaceChildren();
+        label.hidden = true;
+        status.textContent = '';
+        const file = input.files[0];
+        if (!file || !/\.(tex|zip)$/i.test(file.name)) return;
+        const body = new FormData();
+        body.set('source', file);
+        status.textContent = 'Đang đọc danh sách file…';
+        try {
+            const response = await fetch(input.dataset.projectManifest, {
+                method:'POST', body, credentials:'same-origin',
+                headers:{'X-CSRFToken':form.querySelector('[name=csrfmiddlewaretoken]').value},
+            });
+            const result = await response.json();
+            if (requestId !== sequence) return;
+            if (!response.ok) throw new Error(result.error || 'Chưa đọc được project.');
+            for (const name of result.files) {
+                const option = document.createElement('option');
+                option.value = name;
+                option.textContent = name;
+                select.append(option);
+            }
+            if (result.candidates.length) select.value = result.candidates[0];
+            label.hidden = result.files.length < 2;
+            status.textContent = result.files.length + ' file LaTeX. ' +
+                (result.candidates.length > 1 ? 'Chọn file chính cần nhập.' : '');
+        } catch (err) { if (requestId === sequence) status.textContent = err.message; }
+    });
+});
