@@ -97,6 +97,8 @@ from judge.utils.quiz_paper_examples import (
     word_document,
 )
 from judge.utils.quiz_latex_import import (
+    EXTRA_EXTENSIONS,
+    choose_main,
     LatexProject,
     main_candidates,
     project_files,
@@ -115,6 +117,7 @@ from judge.utils.quiz_paper_sessions import (
 from judge.utils.quiz_paper_text import read_text, write_text
 from judge.utils.quiz_tikz import (
     MAX_DRAWINGS,
+    build_project,
     clean as clean_drawing,
     render as render_drawings,
     service_url as drawing_service,
@@ -873,66 +876,191 @@ def _publish(quiz, data, count, total, settings):
     )
 
 
+PROJECT_PATH = re.compile(
+    r"(?!.*(?:^|/)\.)[\w .,()+@-]{1,80}(?:/[\w .,()+@-]{1,80}){0,7}\Z"
+)
+PROJECT_TEXT = (".tex", *sorted(EXTRA_EXTENSIONS))
+
+
+def _project_source(paper):
+    """Check the LaTeX project kept in a draft before parsing or compiling it."""
+    source = paper.get("_source") if isinstance(paper, dict) else None
+    files = source.get("files") if isinstance(source, dict) else None
+    if (
+        not isinstance(files, dict)
+        or not files
+        or len(files) > 120
+        or any(
+            not isinstance(name, str)
+            or not isinstance(value, str)
+            or not PROJECT_PATH.fullmatch(name)
+            or not name.lower().endswith(PROJECT_TEXT)
+            for name, value in files.items()
+        )
+        or not any(name.lower().endswith(".tex") for name in files)
+        or sum(len(value) for value in files.values()) > 400000
+    ):
+        raise PaperError(
+            "Nguồn LaTeX không có, vượt giới hạn hoặc không đúng cấu trúc."
+        )
+    images = source.get("images", {})
+    if (
+        not isinstance(images, dict)
+        or len(images) > 120
+        or any(
+            not isinstance(name, str)
+            or not isinstance(value, str)
+            or not PROJECT_PATH.fullmatch(name)
+            or not re.fullmatch(r"asset:[0-9a-f-]{36}", value)
+            for name, value in images.items()
+        )
+    ):
+        raise PaperError("Tài nguyên project không hợp lệ.")
+    main = source.get("main")
+    return files, main if isinstance(main, str) else None, images
+
+
+def _project_images(quiz, images):
+    """Pictures in the format that their file names promise to the compiler."""
+    records = {
+        str(record.token): record
+        for record in QuizPaperAsset.objects.filter(
+            quiz=quiz, token__in=[value[6:] for value in images.values()]
+        )
+    }
+    files, total = {}, 0
+    for name, value in images.items():
+        record = records.get(value[6:])
+        if record is None:
+            continue
+        raw = bytes(record.content)
+        ending = PurePath(name).suffix.lower()
+        kind = "JPEG" if ending in {".jpg", ".jpeg"} else "PNG"
+        if ending not in {".png", ".jpg", ".jpeg"}:
+            continue
+        if record.mime != f"image/{kind.lower()}" or len(raw) > 900_000:
+            try:
+                with Image.open(io.BytesIO(raw)) as picture:
+                    picture.thumbnail((1400, 1400))
+                    if kind == "JPEG" and picture.mode not in {"RGB", "L"}:
+                        picture = picture.convert("RGB")
+                    out = io.BytesIO()
+                    picture.save(out, kind)
+                    raw = out.getvalue()
+            except (OSError, ValueError):
+                continue
+        total += len(raw)
+        if total > 24_000_000:
+            raise PaperError("Ảnh của project quá lớn để biên dịch.")
+        files[name] = raw
+    return files
+
+
+def _compile_project(request, quiz, data):
+    paper = data.get("paper")
+    files, main, images = _project_source(paper)
+    tex = {k: v for k, v in files.items() if k.lower().endswith(".tex")}
+    main = choose_main(tex, main)
+    engine = paper["_source"].get("engine")
+    if engine not in {"pdflatex", "xelatex"}:
+        engine = (
+            "xelatex"
+            if re.search(
+                r"\\usepackage[^}]*\{(?:fontspec|unicode-math|polyglossia)", tex[main]
+            )
+            else "pdflatex"
+        )
+    want = "pdf" if data.get("want") == "pdf" else ""
+    lock = f"quiz-tikz:{request.user.pk}"
+    if not cache.add(lock, 1, 170):
+        raise PaperError("Đang biên dịch. Chờ xong rồi thử lại.")
+    try:
+        result = build_project(
+            main,
+            {
+                **{name: value.encode() for name, value in files.items()},
+                **_project_images(quiz, images),
+            },
+            engine,
+            want,
+        )
+    finally:
+        cache.delete(lock)
+    return {
+        "engine": engine,
+        "pages": [page for page in result["pages"] if isinstance(page, str)][:60],
+        "sizes": result.get("sizes", [])[:60],
+        "pdf": result.get("pdf", ""),
+        "problems": result.get("problems", [])[:120],
+        "files": result.get("files", []),
+        "boxes": result.get("boxes", [])[:30000],
+        "timeout": bool(result.get("timeout")),
+        "log": str(result.get("log", ""))[-12000:],
+    }
+
+
 def _render_drawings(request, quiz, data):
     """Render TikZ drawings of the imported project and keep them as pictures."""
     paper, ids = data.get("paper"), data.get("ids")
-    source = paper.get("_source") if isinstance(paper, dict) else None
-    if (
-        not isinstance(source, dict)
-        or not isinstance(source.get("files"), dict)
-        or not isinstance(ids, list)
-        or not 0 < len(ids) <= MAX_DRAWINGS
-        or any(
-            not isinstance(k, str) or not isinstance(v, str)
-            for k, v in source["files"].items()
-        )
-        or sum(len(v) for v in source["files"].values()) > 400000
-    ):
-        raise PaperError("Đề không còn nguồn LaTeX để dựng hình. Dán ảnh thay thế.")
+    files, main, images = _project_source(paper)
+    if not isinstance(ids, list) or not 0 < len(ids) <= MAX_DRAWINGS:
+        raise PaperError("Danh sách hình không hợp lệ.")
     edited = paper.get("_tikz")
     edited = edited if isinstance(edited, dict) else {}
-    project = LatexProject(source["files"], source.get("main"))
+    project = LatexProject(files, main)
     joined, drawings, _ = project.expanded()
-    tag, wanted = project.tag(), {}
+    index = {name: i for i, name in enumerate(project.drawing_names(joined, drawings))}
+    wanted, named = {}, {}
     for item in ids:
-        name, _, number = str(item).partition("-")
-        if name != tag or not number.isdigit() or not 0 < int(number) <= len(drawings):
-            raise PaperError("Hình không thuộc nguồn LaTeX đang mở.")
-        first, last = drawings[int(number) - 1]
+        if not isinstance(item, str) or item not in index:
+            raise PaperError(
+                "Hình không còn trong nguồn LaTeX. Đọc lại câu hỏi từ nguồn."
+            )
+        first, last = drawings[index[item]]
         code = edited.get(item)
         if not isinstance(code, str) or not code.strip():
             code = clean_drawing(joined[first:last])
         if len(code) > 60000:
             raise PaperError("Mã hình quá dài.")
-        wanted[int(number) - 1] = code
+        wanted[index[item]] = code
+        named[index[item]] = item
     # One heavy run per person at a time.
     lock = f"quiz-tikz:{request.user.pk}"
     if not cache.add(lock, 1, 130):
         raise PaperError("Đang dựng hình khác. Chờ xong rồi thử lại.")
     try:
-        images, problems = render_drawings(
-            joined, drawings, wanted, _drawing_files(quiz, source, wanted)
+        drawn, problems = render_drawings(
+            joined,
+            drawings,
+            wanted,
+            {
+                **{
+                    name: b64encode(value.encode()).decode()
+                    for name, value in project.extra.items()
+                    if "/" not in name
+                    and name.lower().endswith((".sty", ".cls", ".clo", ".def", ".cfg"))
+                },
+                **_drawing_files(quiz, images, wanted),
+            },
         )
     finally:
         cache.delete(lock)
     saved = {}
     with transaction.atomic():
-        for index, raw in images.items():
+        for number, raw in drawn.items():
             try:
-                saved[f"{tag}-{index + 1}"] = _save_image(quiz, raw)
+                saved[named[number]] = _save_image(quiz, raw)
             except PaperError as err:
-                problems[index] = str(err)
+                problems[number] = str(err)
     return {
         "images": saved,
-        "errors": {f"{tag}-{i + 1}": reason for i, reason in problems.items()},
+        "errors": {named[i]: reason for i, reason in problems.items()},
     }
 
 
-def _drawing_files(quiz, source, wanted):
+def _drawing_files(quiz, images, wanted):
     """Pictures that the drawings themselves include, renamed to plain names."""
     files, total = {}, 0
-    images = source.get("images")
-    images = images if isinstance(images, dict) else {}
     for index, code in wanted.items():
 
         def swap(match):
@@ -992,6 +1120,8 @@ def save(request, code):
     editor(request, quiz)
     try:
         data = payload(request)
+        if data.get("action") == "compile":
+            return private(JsonResponse(_compile_project(request, quiz, data)))
         if data.get("action") == "tikz":
             return private(JsonResponse(_render_drawings(request, quiz, data)))
         if data.get("action") in {"to_text", "from_text"}:
@@ -1149,35 +1279,11 @@ def ingest(request, code):
                 )
             if request.POST.get("latex_source"):
                 source = json.loads(request.POST["latex_source"])
-                if not isinstance(source, dict) or not isinstance(
-                    source.get("files"), dict
-                ):
-                    raise PaperError("Nguồn project không hợp lệ.")
-                files = source["files"]
-                if (
-                    not files
-                    or len(files) > 120
-                    or any(
-                        not isinstance(k, str)
-                        or not k.endswith(".tex")
-                        or not isinstance(v, str)
-                        for k, v in files.items()
-                    )
-                    or sum(len(v) for v in files.values()) > 400000
-                ):
-                    raise PaperError(
-                        "Nguồn LaTeX vượt giới hạn hoặc không đúng cấu trúc."
-                    )
-                images = source.get("images", {})
-                if not isinstance(images, dict) or any(
-                    not isinstance(k, str)
-                    or not isinstance(v, str)
-                    or not re.fullmatch(r"asset:[0-9a-f-]{36}", v)
-                    for k, v in images.items()
-                ):
-                    raise PaperError("Tài nguyên project không hợp lệ.")
-                project = LatexProject(files, source.get("main"), images)
+                files, main, images = _project_source({"_source": source})
+                project = LatexProject(files, main, images)
                 parsed = project.parse()
+                if source.get("engine") in {"pdflatex", "xelatex"}:
+                    parsed["_source"]["engine"] = source["engine"]
                 _check_assets(quiz, parsed)
                 return private(
                     JsonResponse(

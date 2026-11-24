@@ -84,7 +84,7 @@ Bộ nhập đọc cấu trúc cơ bản của exam và ex_test, các lệnh inp
 
 Với mẫu HNCode, quizpassage mở ngữ liệu chung và quizendpassage kết thúc nhóm. Các câu trong nhóm cùng di chuyển khi tráo. Lệnh chưa chuyển đổi hoặc ảnh còn thiếu được đánh dấu ở câu. Người soạn chỉnh nội dung, kiểm tra và xác nhận trước khi giao.
 
-Từ trình soạn, mở **⋯ → Nguồn LaTeX**, chọn file, sửa và **Phân tích và xem trước**. Bản phân tích là bản tạm. **Nhận nội dung vào bản nháp** có xác nhận vì thao tác này thay toàn bộ danh sách câu bằng kết quả từ nguồn. Bản nháp tự lưu. Các lượt làm đã cấp tiếp tục dùng phiên bản cũ.
+Project LaTeX được sửa và biên dịch trong chế độ **LaTeX** của trang soạn (mục cuối).
 
 Nguồn được giữ trong bản nháp dành cho người có quyền sửa. Phiên bản phát cho học sinh chứa các trường nội dung được chuẩn hóa. Bộ nhập đọc cú pháp trong giới hạn đã hỗ trợ, có giới hạn dung lượng và mức mở rộng file/macro. Mẫu tùy biến cần đối chiếu phần cảnh báo và xem trước.
 
@@ -147,7 +147,7 @@ Web chỉ gửi nguồn LaTeX và ảnh liên quan tới dịch vụ `docker/qui
 
 ```
 cd docker/quiz-tikz
-docker build -t hncode-quiz-tikz:dev .
+docker build -t hncode-quiz-tex:dev .
 sh run-local.sh
 docker network connect hncode-tikz <container web>
 ```
@@ -161,3 +161,18 @@ docker network connect hncode-tikz <container web>
 ## Xem lại bài
 
 Khi đề cho xem điểm từng câu hoặc đáp án và kết quả đã công bố, học sinh thấy lại đề, câu trả lời của mình và lọc câu chưa đúng. Đáp án và lời giải chỉ hiện khi bật **Đáp án và lời giải**. Trên màn hình rộng, ngữ liệu dài nằm cạnh câu hỏi khi làm bài và xem lại.
+
+## Chế độ LaTeX
+
+Nhập ZIP/.tex, hoặc **⋯ → Soạn bằng LaTeX**, rồi chọn phạm vi **LaTeX**:
+
+- Trái: danh sách tệp, trình soạn Ace (tô màu, gợi ý lệnh, tìm kiếm), menu **Chèn**, danh sách lỗi có giải thích và nhảy tới dòng.
+- Phải: **PDF** biên dịch thật hoặc **Câu hỏi**. Bấm vào PDF để tới dòng nguồn, **→ PDF** để tới vị trí con trỏ (SyncTeX). Ctrl+Enter biên dịch; có chế độ tự động; tải PDF; đổi pdfLaTeX/XeLaTeX.
+- Project giữ .tex, .sty, .cls, .bib và ảnh PNG/JPEG; thêm tệp, thêm ảnh, đặt file chính.
+- **Cập nhật câu hỏi** đọc lại nguồn và so với lần đọc trước: câu không đổi giữ bản hiện có, câu đã sửa tay được hỏi trước khi thay, hình TikZ đã dựng được giữ.
+
+Biên dịch chạy trong container `docker/quiz-tikz` (image khoảng 3,9 GB, TeX Live của Debian 12). Không có `ex_test.sty`: project dùng ex_test cần kèm tệp .sty. Trình soạn Ace và ô công thức MathLive tải từ CDN khi dùng.
+
+## Phím tắt trang soạn
+
+Ctrl+S lưu, Ctrl+B/I/U định dạng, Ctrl+M công thức, Ctrl+Enter thêm câu, Alt+↑/↓ đổi câu, Enter sang phương án kế. Bấm chữ cái để chọn đáp án. Dán cả câu vào câu trống sẽ tự tách.

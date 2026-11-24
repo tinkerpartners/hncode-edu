@@ -233,3 +233,32 @@ def _without(source, drawings, broken):
         first, last = drawings[index]
         text[first:last] = [" "] * (last - first)
     return "".join(text), drawings
+
+
+def build_project(main, files, engine, want=""):
+    """Compile a whole project. ``files`` maps a path to bytes."""
+    url = service_url()
+    if not url:
+        raise PaperError("Máy chủ chưa bật dịch vụ biên dịch LaTeX.")
+    try:
+        response = requests.post(
+            url,
+            json={
+                "mode": "project",
+                "main": main,
+                "engine": engine,
+                "want": want,
+                "files": {
+                    name: base64.b64encode(raw).decode() for name, raw in files.items()
+                },
+            },
+            timeout=(5, 150),
+        )
+        data = response.json()
+    except (requests.RequestException, ValueError) as error:
+        raise PaperError("Dịch vụ biên dịch chưa phản hồi. Thử lại sau.") from error
+    if response.status_code != 200 or not isinstance(data.get("pages"), list):
+        raise PaperError(
+            "Dịch vụ biên dịch từ chối project. Kiểm tra tên tệp và dung lượng ảnh."
+        )
+    return data

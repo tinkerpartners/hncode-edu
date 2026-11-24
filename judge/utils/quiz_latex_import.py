@@ -19,6 +19,16 @@ MAX_EXPANDED = 48 * 1024 * 1024
 MAX_SOURCE = 400_000
 MAX_FILES = 120
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
+EXTRA_EXTENSIONS = {
+    ".sty",
+    ".cls",
+    ".clo",
+    ".def",
+    ".cfg",
+    ".ldf",
+    ".bib",
+    ".bst",
+}
 TIKZ_MARK = "[HÌNH TIKZ CẦN THAY]"
 TIKZ = re.compile(r"\\begin\{tikzpicture\}.*?\\end\{tikzpicture\}", re.S)
 SIZES = (
@@ -95,7 +105,9 @@ def project_entries(raw):
                 if name in files:
                     raise PaperError(f"Project có đường dẫn trùng: {name}.")
                 suffix = PurePosixPath(name).suffix.lower()
-                if suffix in IMAGE_EXTENSIONS | {".tex", ".md", ".txt"}:
+                if suffix in (
+                    IMAGE_EXTENSIONS | EXTRA_EXTENSIONS | {".tex", ".md", ".txt"}
+                ):
                     files[name] = archive.read(entry)
     except (BadZipFile, RuntimeError, NotImplementedError) as error:
         raise PaperError(
@@ -113,7 +125,8 @@ def project_files(filename, raw):
         files = {
             name: content
             for name, content in project_entries(raw).items()
-            if PurePosixPath(name).suffix.lower() in IMAGE_EXTENSIONS | {".tex"}
+            if PurePosixPath(name).suffix.lower()
+            in IMAGE_EXTENSIONS | EXTRA_EXTENSIONS | {".tex"}
         }
     sources = {}
     for name, content in files.items():
@@ -174,6 +187,13 @@ def group_at(source, start, opening="{", closing="}"):
 
 class LatexProject:
     def __init__(self, sources, main, image_refs=None):
+        # Styles and bibliographies only matter to the compiler.
+        self.extra = {
+            name: value
+            for name, value in sources.items()
+            if not name.lower().endswith(".tex")
+        }
+        sources = {k: v for k, v in sources.items() if k not in self.extra}
         self.sources = sources
         self.main = choose_main(sources, main)
         self.image_refs = image_refs or {}
@@ -295,12 +315,15 @@ class LatexProject:
     def clean_markers(source):
         return re.sub(r"\x01\d+\x02", "", source)
 
-    def tag(self):
-        """Short name of this source, so marks never point at another project."""
-        joined = "\0".join(
-            [self.main] + [f"{k}\0{v}" for k, v in sorted(self.sources.items())]
-        )
-        return hashlib.sha256(joined.encode()).hexdigest()[:4]
+    def drawing_names(self, source, drawings):
+        """Name each drawing after its code and its turn among equal names."""
+        names, turns = [], {}
+        for first, last in drawings:
+            code = re.sub(r"\s+", " ", self.clean_markers(source[first:last])).strip()
+            stem = hashlib.sha256(code.encode()).hexdigest()[:4]
+            turns[stem] = turns.get(stem, 0) + 1
+            names.append(f"{stem}-{turns[stem]}")
+        return names
 
     def expanded(self):
         """Return the joined source with its drawing spans and drawing macros."""
@@ -320,7 +343,7 @@ class LatexProject:
             self.warnings.append(
                 f"Project có {len(drawings)} hình; chỉ dựng {MAX_DRAWINGS} hình đầu."
             )
-        tag, output, at = self.tag(), [], 0
+        names, output, at = self.drawing_names(source, drawings), [], 0
         spans = [(a, b, i) for i, (a, b) in enumerate(drawings)]
         spans += [(a, b, None) for a, b in hidden]
         for first, last, index in sorted(spans, key=lambda s: s[0]):
@@ -333,7 +356,7 @@ class LatexProject:
             if index >= MAX_DRAWINGS:
                 output.append(TIKZ_MARK)
                 continue
-            name = f"{tag}-{index + 1}"
+            name = names[index]
             self.codes[name] = self.clean_markers(source[first:last])
             output.append(f"\x05{name}\x06")
         output.append(source[at:])
@@ -763,7 +786,7 @@ class LatexProject:
             "_source": {
                 "format": "latex",
                 "main": self.main,
-                "files": self.sources,
+                "files": {**self.sources, **self.extra},
                 "images": self.image_refs,
                 "warnings": self.warnings,
             },
@@ -772,7 +795,14 @@ class LatexProject:
 
 def read_latex(filename, raw, save_image, main=None):
     files, sources = project_files(filename, raw)
-    project = LatexProject(sources, main)
+    extra, budget = {}, MAX_SOURCE - sum(len(s) for s in sources.values())
+    for name, content in files.items():
+        if PurePosixPath(name).suffix.lower() in EXTRA_EXTENSIONS:
+            value = content.decode("utf-8", errors="replace")
+            if len(value) <= budget:
+                extra[name] = value
+                budget -= len(value)
+    project = LatexProject({**sources, **extra}, main)
     used = [strip_comments(source) for source in sources.values()]
     for name, content in files.items():
         path = PurePosixPath(name)

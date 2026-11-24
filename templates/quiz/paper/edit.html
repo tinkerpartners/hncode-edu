@@ -1,6 +1,6 @@
 {% extends "quiz/paper/base.html" %}
 {% from "quiz/paper/import-guide.html" import import_guide, label_fields with context %}
-{% block js_media %}<script defer src="{{ static('quiz_paper_edit.js') }}?v=20261125f"></script>{% endblock %}
+{% block js_media %}<script defer src="{{ static('quiz_paper_latex.js') }}?v=20261125j"></script><script defer src="{{ static('quiz_paper_edit.js') }}?v=20261125i"></script>{% endblock %}
 {% block paper_content %}
   <div id="paper-builder" class="pe" data-save="{{ url('paper_save', quiz.code) }}" data-import="{{ url('paper_import', quiz.code) }}" data-bank="{{ url('paper_bank', quiz.code) }}" data-revision="{{ draft.revision }}"{% if can_draw %} data-draw="1"{% endif %}>
     <form id="paper-csrf" hidden>{% csrf_token %}</form>
@@ -8,36 +8,39 @@
     <script id="paper-kinds" type="application/json">{{ kinds|tojson }}</script>
     <header class="pe-bar">
       <div class="pe-bar-title">
-        <a class="paper-back" href="{{ url('paper_library') }}">← Kho đề</a>
-        <h1>{{ quiz.title }}</h1>
-        <p><span id="paper-totals"></span> · <span id="paper-version">{% if version %}Đã chốt v{{ version.number }}{% else %}Bản nháp{% endif %}</span> · <span id="paper-status" role="status" aria-live="polite">Đã lưu</span></p>
+        <a class="paper-back" href="{{ url('paper_library') }}" aria-label="Về Kho đề">←</a>
+        <div><h1>{{ quiz.title }}</h1>
+        <p><span id="paper-totals"></span> · <span id="paper-version">{% if version %}Đã chốt v{{ version.number }}{% else %}Bản nháp{% endif %}</span> · <span id="paper-status" role="status" aria-live="polite">Đã lưu</span></p></div>
+      </div>
+      <div class="pe-tabs" role="tablist" aria-label="Các bước làm đề">
+        <button type="button" role="tab" id="pe-tab-questions" data-paper-tab="questions" aria-controls="pe-panel-questions" aria-selected="true">Câu hỏi <span id="paper-tab-count"></span></button>
+        <button type="button" role="tab" id="pe-tab-settings" data-paper-tab="settings" aria-controls="pe-panel-settings" aria-selected="false">Thiết lập</button>
+        <button type="button" role="tab" id="pe-tab-assignments" data-paper-tab="assignments" aria-controls="pe-panel-assignments" aria-selected="false">Giao bài{% if deliveries %} <span>{{ deliveries|length }}</span>{% endif %}</button>
       </div>
       <div class="paper-inline">
         <button type="button" id="paper-save-draft" class="paper-quiet">Lưu</button>
-        <button type="button" id="paper-preview">Xem trước</button>
+        <button type="button" id="paper-preview">Xem như học sinh</button>
         <button type="button" id="paper-publish" class="paper-primary">Giao bài</button>
       </div>
     </header>
-    <div class="pe-tabs" role="tablist" aria-label="Các bước làm đề">
-      <button type="button" role="tab" id="pe-tab-questions" data-paper-tab="questions" aria-controls="pe-panel-questions" aria-selected="true">Câu hỏi <span id="paper-tab-count"></span></button>
-      <button type="button" role="tab" id="pe-tab-settings" data-paper-tab="settings" aria-controls="pe-panel-settings" aria-selected="false">Thiết lập</button>
-      <button type="button" role="tab" id="pe-tab-assignments" data-paper-tab="assignments" aria-controls="pe-panel-assignments" aria-selected="false">Giao bài{% if deliveries %} <span>{{ deliveries|length }}</span>{% endif %}</button>
-    </div>
     <p id="paper-import-notice" class="pe-notice" role="status" hidden></p>
     <div class="pe-notice paper-inline" id="paper-draw" hidden><span id="paper-draw-text" role="status"></span> <button type="button" id="paper-draw-run">Dựng hình</button></div>
     <div class="pe-notice" id="paper-undo" hidden><span id="paper-undo-text"></span> <button type="button" id="paper-undo-action">Hoàn tác</button></div>
 
     <section id="pe-panel-questions" data-paper-panel="questions" role="tabpanel" aria-labelledby="pe-tab-questions">
       <div class="pe-toolbar">
-        <div class="pe-scope" role="group" aria-label="Phạm vi sửa"><span>Sửa theo</span>
+        <div class="pe-scope" role="group" aria-label="Phạm vi sửa">
           <button type="button" data-scope="q" aria-pressed="true">Câu</button>
           <button type="button" data-scope="p" aria-pressed="false">Phần</button>
           <button type="button" data-scope="a" aria-pressed="false">Cả đề</button>
+          <button type="button" data-scope="l" aria-pressed="false" hidden>LaTeX</button>
         </div>
-        <div class="pe-switch" role="group" aria-label="Khung đang xem">
-          <button type="button" data-pane="edit" aria-pressed="true">Sửa</button>
+        <div class="pe-switch" role="group" aria-label="Bố cục">
+          <button type="button" data-pane="edit" aria-pressed="false">Sửa</button>
+          <button type="button" data-pane="both" aria-pressed="true">Chia đôi</button>
           <button type="button" data-pane="view" aria-pressed="false">Xem</button>
         </div>
+        <button type="button" id="paper-full" class="paper-quiet" aria-pressed="false">Toàn màn hình</button>
         <span class="pe-grow"></span>
         <span id="paper-builder-check" hidden><button type="button" id="paper-open-issue" class="pe-filter"></button></span>
         <button type="button" id="paper-open-import"><i class="fa fa-upload" aria-hidden="true"></i> Nhập tệp</button>
@@ -45,15 +48,15 @@
         <details class="pe-menu pe-menu-end"><summary aria-label="Công cụ khác">⋯</summary><div class="pe-menu-list">
           <button type="button" id="paper-add-section" class="paper-quiet">Thêm phần mới</button>
           <a class="paper-button paper-quiet" href="{{ url('paper_import_review', quiz.code) }}">Xem dạng bảng</a>
-          <button type="button" id="paper-open-source" class="paper-quiet" hidden>Nguồn LaTeX</button>
+          <button type="button" id="paper-start-latex" class="paper-quiet">Soạn bằng LaTeX</button>
         </div></details>
       </div>
       <nav class="pe-outline" aria-label="Danh sách câu"><div id="paper-outline"></div></nav>
-      <div class="pe-split" id="paper-split" data-show="edit">
+      <div class="pe-split" id="paper-split" data-show="both">
         <div class="pe-pane pe-pane-edit" id="paper-pane" aria-label="Khung sửa"></div>
         <div class="pe-divider" id="paper-divider" role="separator" aria-orientation="vertical" aria-label="Độ rộng khung sửa" aria-valuemin="25" aria-valuemax="75" aria-valuenow="46" tabindex="0"></div>
         <div class="pe-pane pe-pane-view" aria-label="Khung xem trước">
-          <div class="pe-view-head"><strong>Xem trước</strong><label class="paper-check"><input type="checkbox" id="paper-only-current"> Chỉ câu này</label></div>
+          <div class="pe-view-head"><strong>Xem trước</strong><span class="pe-grow"></span><label class="paper-check"><input type="checkbox" id="paper-hide-keys"> Ẩn đáp án</label><label class="paper-check"><input type="checkbox" id="paper-only-current"> Chỉ câu này</label></div>
           <div id="paper-sections"></div>
         </div>
       </div>
@@ -117,13 +120,14 @@
       <div class="paper-heading"><h2 id="paper-preview-title">Xem trước như học sinh</h2><button type="button" data-close>Đóng</button></div>
       <iframe id="paper-preview-frame" title="Bản xem trước đề" referrerpolicy="same-origin"></iframe>
     </dialog>
-    <dialog class="paper-dialog paper-source-dialog" id="paper-source-dialog" aria-labelledby="paper-source-title">
-      <div class="paper-heading"><h2 id="paper-source-title">Nguồn LaTeX</h2><button type="button" data-close>Đóng</button></div>
-      <div class="paper-form-grid"><label>File đang sửa<select id="paper-source-file"></select></label><label>File chính<select id="paper-source-main"></select></label></div>
-      <label>Nội dung nguồn<textarea id="paper-source-text" rows="20" spellcheck="false"></textarea></label>
-      <p id="paper-source-status" role="status"></p>
-      <p>Phân tích lại tạo bản xem tạm từ nguồn. Khi nhận bản đó, các câu hiện tại được thay bằng nội dung vừa phân tích.</p>
-      <div class="paper-inline"><button type="button" id="paper-source-parse">Phân tích và xem trước</button><button type="button" id="paper-source-apply" class="paper-primary" disabled>Nhận nội dung vào bản nháp</button></div>
+    <dialog class="paper-dialog" id="paper-math-dialog" aria-labelledby="paper-math-title">
+      <div class="paper-form">
+        <div class="paper-heading"><h2 id="paper-math-title">Công thức</h2><button type="button" data-close aria-label="Đóng">×</button></div>
+        <div id="paper-math-host" class="pe-math"></div>
+        <label>LaTeX<textarea id="paper-math-source" rows="2" spellcheck="false"></textarea></label>
+        <label class="paper-check"><input type="checkbox" id="paper-math-block"> Đặt riêng một dòng</label>
+        <button type="button" id="paper-math-insert" class="paper-primary">Chèn công thức</button>
+      </div>
     </dialog>
   </div>
   <section class="paper-card paper-form" id="pe-panel-assignments" data-paper-panel="assignments" role="tabpanel" aria-labelledby="pe-tab-assignments" hidden>

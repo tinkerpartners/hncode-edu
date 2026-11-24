@@ -34,6 +34,9 @@
     let saveBlocked = false;
     let undo = null;
     const rendered = new Map();
+    const lastHtml = new WeakMap();
+    let hideKeys = false;
+    let lastField = null;
     const bankOrigins = new WeakMap();
     const questionForms = new WeakMap();
     const cards = new Map();
@@ -145,6 +148,11 @@
     }
 
     function openQuestion(q, focus = true) {
+        if (scope === 'l') {
+            if (q.source) latex.goto(q.source.file, q.source.line);
+            select(q);
+            return;
+        }
         if (scope !== 'q') {
             const spot = place(q);
             if (scope === 'p' && spot && textBase && spot.section.id !== textBase.id) loadText(spot.section).then(() => jumpText(q));
@@ -161,9 +169,14 @@
         if (focus) byId('paper-pane').querySelector('textarea')?.focus({preventScroll: true});
     }
 
-    function showPane(name) {
-        byId('paper-split').dataset.show = name;
+    function showPane(name, chosen = false) {
+        const split = byId('paper-split');
+        // On a wide screen both panes stay unless the teacher picks one.
+        if (!chosen && split.dataset.show === 'both') return;
+        if (!chosen && split.dataset.show === name) return;
+        split.dataset.show = name;
         for (const button of root.querySelectorAll('[data-pane]')) button.setAttribute('aria-pressed', button.dataset.pane === name);
+        window.dispatchEvent(new Event('resize'));
     }
 
     function mark() {
@@ -171,7 +184,7 @@
         generation += 1;
         updateTotals();
         clearTimeout(previewTimer);
-        previewTimer = setTimeout(renderPreview, 350);
+        previewTimer = setTimeout(refreshPreview, 220);
         clearTimeout(autosave);
         if (saveBlocked) return;
         message('Đang soạn…');
@@ -393,6 +406,105 @@
         return box;
     }
 
+    function growField(field) {
+        const fit = () => {
+            field.style.height = 'auto';
+            field.style.height = Math.min(520, field.scrollHeight + 2) + 'px';
+        };
+        field.addEventListener('input', fit);
+        requestAnimationFrame(fit);
+    }
+
+    function watchField(field, part) {
+        field.pePart = part;
+        field.addEventListener('focus', () => { lastField = field; });
+        growField(field);
+        return field;
+    }
+
+    function wrapText(before, after = before, sample = '') {
+        const field = lastField?.isConnected ? lastField : byId('paper-pane').querySelector('textarea');
+        if (!field) return;
+        const picked = field.value.slice(field.selectionStart, field.selectionEnd) || sample;
+        const start = field.selectionStart;
+        field.focus();
+        field.setRangeText(before + picked + after, field.selectionStart, field.selectionEnd, 'end');
+        if (picked) field.setSelectionRange(start + before.length, start + before.length + picked.length);
+        field.dispatchEvent(new Event('input', {bubbles: true}));
+    }
+
+    let mathTarget = null;
+    async function openMath() {
+        const field = lastField?.isConnected ? lastField : byId('paper-pane').querySelector('textarea');
+        if (!field) return;
+        // Edit the formula under the cursor, or start a new one.
+        let from = field.selectionStart, to = field.selectionEnd, value = field.value.slice(from, to);
+        for (const m of field.value.matchAll(/\$\$([\s\S]+?)\$\$|\$([^$\n]+)\$/g)) {
+            if (m.index <= from && from < m.index + m[0].length) { from = m.index; to = m.index + m[0].length; value = m[1] ?? m[2]; }
+        }
+        mathTarget = {field, from, to};
+        const dialog = byId('paper-math-dialog');
+        const host = byId('paper-math-host');
+        byId('paper-math-source').value = value;
+        dialog.showModal();
+        try {
+            if (!window.customElements.get('math-field')) {
+                host.textContent = 'Đang tải ô công thức…';
+                await new Promise((done, fail) => {
+                    const node = element('script');
+                    node.src = 'https://cdn.jsdelivr.net/npm/mathlive@0.105.3/mathlive.min.js';
+                    node.onload = done;
+                    node.onerror = fail;
+                    document.head.append(node);
+                });
+                await window.customElements.whenDefined('math-field');
+                window.MathfieldElement.fontsDirectory = 'https://cdn.jsdelivr.net/npm/mathlive@0.105.3/fonts';
+                window.MathfieldElement.soundsDirectory = null;
+            }
+            if (!host.querySelector('math-field')) {
+                host.replaceChildren();
+                const math = document.createElement('math-field');
+                math.mathVirtualKeyboardPolicy = 'manual';
+                math.addEventListener('input', () => { byId('paper-math-source').value = math.getValue('latex'); });
+                host.append(math);
+            }
+            const math = host.querySelector('math-field');
+            math.setValue(value, {silenceNotifications: true});
+            math.focus();
+        } catch { host.textContent = 'Chưa tải được ô công thức trực quan. Gõ LaTeX ở ô dưới.'; }
+    }
+
+    function insertMath() {
+        const value = byId('paper-math-source').value.trim();
+        const {field, from, to} = mathTarget;
+        byId('paper-math-dialog').close();
+        if (!value) return;
+        const block = byId('paper-math-block').checked;
+        field.focus();
+        field.setRangeText(block ? '\n$$' + value + '$$\n' : '$' + value + '$', from, to, 'end');
+        field.dispatchEvent(new Event('input', {bubbles: true}));
+    }
+
+    function formatBar(take) {
+        const bar = element('div', null, 'pe-format');
+        const tool = (label, title, run, cls = '') => {
+            const button = action(label, run, cls);
+            button.title = title;
+            button.setAttribute('aria-label', title);
+            // Keep the caret where the teacher left it.
+            button.addEventListener('mousedown', event => event.preventDefault());
+            bar.append(button);
+        };
+        tool('B', 'Đậm (Ctrl+B)', () => wrapText('**', '**', 'đậm'), 'pe-b');
+        tool('I', 'Nghiêng (Ctrl+I)', () => wrapText('*', '*', 'nghiêng'), 'pe-i');
+        tool('U', 'Gạch chân (Ctrl+U)', () => wrapText('<u>', '</u>', 'gạch chân'), 'pe-u');
+        tool('∑ Công thức', 'Công thức (Ctrl+M)', openMath);
+        tool('Ảnh', 'Chèn ảnh', () => take.click());
+        tool('Bảng', 'Chèn bảng', () => wrapText('\n\n| Cột 1 | Cột 2 |\n|---|---|\n| ', ' | 2 |\n\n', '1'));
+        tool('• Danh sách', 'Danh sách', () => wrapText('\n- ', '', 'mục'));
+        return bar;
+    }
+
     function mediaInput(label, object, key, rows) {
         const wrapper = element('div', null, 'paper-form');
         const set = value => {
@@ -400,12 +512,9 @@
             settleDrawings(object);
         };
         const field = input(label, object[key], set, {rows});
-        const textarea = field.querySelector('textarea');
-        const take = acceptImages(textarea, value => { set(value); renderAgain(); });
-        const upload = picker('image/png,image/jpeg,image/webp,image/gif', take);
-        const bar = element('div', null, 'paper-inline');
-        bar.append(action('Chèn ảnh', () => upload.click(), 'paper-quiet'), element('small', 'hoặc dán ảnh vào ô', 'pe-meta'));
-        wrapper.append(field, bar, upload);
+        const textarea = watchField(field.querySelector('textarea'), key === 'prompt' ? 'prompt' : key);
+        acceptImages(textarea, value => { set(value); renderAgain(); });
+        wrapper.append(field);
         return wrapper;
     }
 
@@ -464,15 +573,30 @@
         if (sorted) entries.sort((left, right) => q.key.indexOf(left.id) - q.key.indexOf(right.id));
         const choiceName = 'paper-answer-' + ++choiceGroup;
         const storeOrder = () => { q.key = entries.map(opt => opt.id); };
-        holder.append(element('legend', target ? 'Mục ghép bên phải' : q.kind === 'OR' ? 'Thứ tự đúng từ trên xuống' : q.kind === 'TG' ? 'Các mệnh đề' : q.kind === 'MT' ? 'Mục ghép bên trái' : 'Các phương án'));
+        const limit = q.kind === 'TG' ? 4 : 24;
+        const pickable = !target && ['MC', 'MA'].includes(q.kind);
+        holder.append(element('legend', target ? 'Mục ghép bên phải' : q.kind === 'OR' ? 'Thứ tự đúng từ trên xuống' : q.kind === 'TG' ? 'Các mệnh đề' : q.kind === 'MT' ? 'Mục ghép bên trái' : 'Phương án · bấm chữ cái để chọn đáp án'));
+        const add = (at = entries.length, text = '') => {
+            if (entries.length >= limit) return null;
+            const id = [...'abcdefghijklmnopqrstuvwxyz'].find(letter => !entries.some(opt => opt.id === letter));
+            const item = {id, text};
+            entries.splice(at, 0, item);
+            return item;
+        };
+        const focusOn = item => requestAnimationFrame(() => [...byId('paper-pane').querySelectorAll('textarea')].find(t => t.pePart === item)?.focus());
+        const remove = item => {
+            const index = entries.indexOf(item);
+            entries.splice(index, 1);
+            if (Array.isArray(q.key)) q.key = q.key.filter(id => id !== item.id);
+            else if (q.key && target) q.key = Object.fromEntries(Object.entries(q.key).filter(([, id]) => id !== item.id));
+            else if (q.key && typeof q.key === 'object') delete q.key[item.id];
+            renderAgain();
+        };
         entries.forEach((item, index) => {
             const label = String.fromCharCode(65 + index);
             const row = element('div', null, 'paper-choice-row');
-            const answerField = input(label, item.text, value => { item.text = value; }, {rows: 1, maxLength: 4000});
-            answerField.classList.add('pe-choice-text');
-            row.append(answerField);
-            if (!target && ['MC', 'MA'].includes(q.kind)) {
-                const choose = element('label', 'Đúng', 'paper-check');
+            if (pickable) {
+                const choose = element('label', null, 'pe-letter');
                 const box = element('input');
                 box.type = q.kind === 'MC' ? 'radio' : 'checkbox';
                 box.name = choiceName;
@@ -484,14 +608,59 @@
                     else { if (box.checked) keys.add(item.id); else keys.delete(item.id); q.key = [...keys]; }
                     mark();
                 });
-                choose.prepend(box);
+                choose.append(box, element('span', label));
+                choose.title = 'Chọn làm đáp án';
                 row.append(choose);
-            }
+            } else row.append(element('span', q.kind === 'TG' ? label.toLowerCase() : label, 'pe-letter-plain'));
+            const text = element('textarea');
+            text.rows = 1;
+            text.maxLength = 4000;
+            text.value = item.text;
+            text.setAttribute('aria-label', (target ? 'Đích ' : 'Mục ') + label);
+            text.addEventListener('input', () => { item.text = text.value; mark(); });
+            watchField(text, item);
+            acceptImages(text, value => { item.text = value; mark(); });
+            text.addEventListener('keydown', event => {
+                if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.isComposing) {
+                    event.preventDefault();
+                    const next = entries[index + 1] || add();
+                    if (!next) return;
+                    if (!entries[index + 2] && entries[index + 1] === next) renderAgain();
+                    focusOn(next);
+                } else if (event.key === 'Backspace' && !text.value && entries.length > 2) {
+                    event.preventDefault();
+                    const previous = entries[index - 1] || entries[index + 1];
+                    remove(item);
+                    focusOn(previous);
+                }
+            });
+            text.addEventListener('paste', event => {
+                const lines = (event.clipboardData?.getData('text') || '').split(/\n|\s{2,}(?=[A-H][.)])|\t(?=[A-H][.)])/).map(l => l.trim()).filter(Boolean);
+                if (lines.length < 2 || !lines.every(l => /^[*#]?[A-Ha-h][.)]\s*\S/.test(l))) return;
+                event.preventDefault();
+                lines.forEach((line, i) => {
+                    const value = line.replace(/^[*#]?[A-Ha-h][.)]\s*/, '');
+                    const place = entries[index + i];
+                    if (place) place.text = value;
+                    else add(entries.length, value);
+                });
+                renderAgain();
+            });
+            row.append(text);
             if (!target && q.kind === 'TG') {
-                row.append(answerSelect('Đáp án ' + label, q.key?.[item.id]?.toString(), [['true', 'Đúng'], ['false', 'Sai']], value => {
-                    q.key ||= {};
-                    if (value) q.key[item.id] = value === 'true'; else delete q.key[item.id];
-                }));
+                const truth = element('span', null, 'pe-truth');
+                for (const [value, caption] of [[true, 'Đúng'], [false, 'Sai']]) {
+                    const button = action(caption, () => {
+                        q.key = q.key && typeof q.key === 'object' && !Array.isArray(q.key) ? q.key : {};
+                        if (q.key[item.id] === value) delete q.key[item.id]; else q.key[item.id] = value;
+                        for (const other of truth.children) other.setAttribute('aria-pressed', other.peValue === q.key[item.id]);
+                        mark();
+                    });
+                    button.peValue = value;
+                    button.setAttribute('aria-pressed', q.key?.[item.id] === value);
+                    truth.append(button);
+                }
+                row.append(truth);
             }
             if (!target && q.kind === 'MT') {
                 row.append(answerSelect('Ghép với', q.key?.[item.id], (q.targets || []).map((opt, i) => [opt.id, 'Đích ' + String.fromCharCode(65 + i)]), value => {
@@ -500,22 +669,17 @@
                 }));
             }
             if (q.kind === 'OR') row.append(orderActions(entries, item, label, storeOrder));
-            const drop = action('×', () => {
-                entries.splice(index, 1);
-                if (Array.isArray(q.key)) q.key = q.key.filter(id => id !== item.id);
-                else if (q.key && target) q.key = Object.fromEntries(Object.entries(q.key).filter(([, id]) => id !== item.id));
-                else if (q.key && typeof q.key === 'object') delete q.key[item.id];
-                renderAgain();
-            }, 'paper-quiet paper-danger');
+            const drop = action('×', () => remove(item), 'paper-quiet paper-danger');
             drop.setAttribute('aria-label', 'Xóa mục ' + label);
+            drop.tabIndex = -1;
             row.append(drop);
             holder.append(row);
         });
-        if (entries.length < (q.kind === 'TG' ? 4 : 24)) holder.append(action(target ? 'Thêm mục ghép' : 'Thêm lựa chọn', () => {
-            const letters = [...'abcdefghijklmnopqrstuvwxyz'].find(id => !entries.some(opt => opt.id === id));
-            entries.push({id: letters, text: ''});
+        if (entries.length < limit) holder.append(action(target ? '+ Mục ghép' : '+ Phương án', () => {
+            const item = add();
             renderAgain();
-        }));
+            focusOn(item);
+        }, 'paper-quiet'));
         if (q.kind === 'OR' && entries.length && !sorted) holder.append(action('Dùng thứ tự này làm đáp án', () => {
             storeOrder();
             renderAgain();
@@ -599,14 +763,19 @@
         renderAgain();
     }
 
-    function paint(node, value) {
+    function paint(node, value, owner = null, field = 'body') {
         node.classList.add('md-typeset', 'pe-rich');
         if (rendered.has(value)) {
             node.innerHTML = rendered.get(value);
             if (window.katex && window.renderKatex) window.renderKatex(node);
+            if (owner) lastHtml.set(owner, {...lastHtml.get(owner), [field]: node.innerHTML});
         } else {
-            node.textContent = value;
+            const before = owner && lastHtml.get(owner)?.[field];
+            if (before) node.innerHTML = before;
+            else node.textContent = value;
             node.peSource = value;
+            node.peOwner = owner;
+            node.peField = field;
         }
         return node;
     }
@@ -625,7 +794,7 @@
             if (!node.isConnected) continue;
             const value = node.peSource;
             node.peSource = null;
-            paint(node, value);
+            paint(node, value, node.peOwner, node.peField);
         }
     }
     window.addEventListener('load', () => {
@@ -635,6 +804,38 @@
     function answerLine(q) {
         if (q.kind === 'TF') return q.key?.[0] === 'true' ? 'Đúng' : q.key?.[0] === 'false' ? 'Sai' : '';
         return keyText(q);
+    }
+
+    const openSolutions = new WeakSet();
+
+    // A click on a part of the preview opens that very part on the left.
+    function spot(node, q, part) {
+        node.classList.add('pe-spot');
+        node.addEventListener('click', event => {
+            if (event.target.closest('button,summary,a,audio,video') || String(window.getSelection())) return;
+            event.stopPropagation();
+            openQuestion(q, false);
+            if (scope !== 'q') return;
+            const field = [...byId('paper-pane').querySelectorAll('textarea')].find(t => t.pePart === part);
+            if (field) { field.focus(); field.setSelectionRange(field.value.length, field.value.length); }
+        });
+        return node;
+    }
+
+    function ordinal(q) {
+        return data.sections.flatMap(s => s.groups.flatMap(g => g.questions)).indexOf(q) + 1;
+    }
+
+    // Typing only redraws the card being edited, so the preview stays still.
+    function refreshPreview() {
+        const card = cards.get(editing);
+        const here = editing && !editing.questions && place(editing);
+        if (scope !== 'q' || !card?.isConnected || !here) { renderPreview(); return; }
+        const fresh = questionCard(here.section, here.group, editing, ordinal(editing));
+        card.replaceWith(fresh);
+        updateTotals();
+        refreshDrawings();
+        paintAll();
     }
 
     function questionCard(section, group, q, number) {
@@ -656,39 +857,40 @@
         tools.append(edit, menu('Thao tác khác với câu ' + number, [
             ['Đưa lên', () => move(items, item, -1), {disabled: at <= 0}],
             ['Đưa xuống', () => move(items, item, 1), {disabled: at >= items.length - 1}],
-            ['Nhân bản', () => {
-                const copy = structuredClone(q);
-                copy.id = newQuestion(section).id;
-                if (group.questions.length === 1 && !group.prompt) {
-                    section.groups.splice(section.groups.indexOf(group) + 1, 0, {id: nextId(section.groups, 'g'), title: '', prompt: '', questions: [copy]});
-                } else group.questions.splice(group.questions.indexOf(q) + 1, 0, copy);
-                renderAgain();
-            }],
+            ['Nhân bản', () => duplicate(q)],
+            ['Thêm câu sau', () => addAfter(q)],
             ['Lưu vào ngân hàng', () => storeGroup(group)],
             ['Xóa câu', () => removeQuestion(section, group, q), {danger: true}],
         ]));
         head.append(tools);
-        card.append(head, paint(element('div'), q.body || 'Chưa có nội dung'));
+        card.append(head, spot(paint(element('div'), q.body || 'Chưa có nội dung', q), q, 'body'));
         if (q.options?.length && q.kind !== 'TF') {
             const list = element('ol', null, 'pe-options');
             q.options.forEach((option, index) => {
                 const row = element('li');
-                const right = ['MC', 'MA'].includes(q.kind) && Array.isArray(q.key) && q.key.includes(option.id);
+                const right = !hideKeys && ['MC', 'MA'].includes(q.kind) && Array.isArray(q.key) && q.key.includes(option.id);
                 row.classList.toggle('is-key', right);
                 const letter = String.fromCharCode(65 + index);
-                row.append(element('b', letter), paint(element('div'), option.text === letter ? '(trong hình)' : option.text || '…'));
+                row.append(element('b', letter), paint(element('div'), option.text === letter ? '(trong hình)' : option.text || '…', option, 'text'));
+                spot(row, q, option);
                 if (right) row.append(element('span', '✓ Đáp án', 'pe-key'));
-                if (q.kind === 'TG' && typeof q.key?.[option.id] === 'boolean') row.append(element('span', q.key[option.id] ? 'Đúng' : 'Sai', 'pe-key'));
-                if (q.kind === 'MT' && q.key?.[option.id]) {
+                if (!hideKeys && q.kind === 'TG' && typeof q.key?.[option.id] === 'boolean') row.append(element('span', q.key[option.id] ? 'Đúng' : 'Sai', 'pe-key'));
+                if (!hideKeys && q.kind === 'MT' && q.key?.[option.id]) {
                     row.append(element('span', '→ ' + ((q.targets || []).find(t => t.id === q.key[option.id])?.text || '?'), 'pe-key'));
                 }
                 list.append(row);
             });
             card.append(list);
-        } else if (q.kind !== 'ES') {
+        } else if (q.kind !== 'ES' && !hideKeys) {
             card.append(element('p', 'Đáp án: ' + (answerLine(q) || 'chưa có'), 'pe-answer'));
         }
-        if (q.explanation?.trim()) card.append(element('p', 'Có lời giải', 'pe-answer'));
+        if (q.explanation?.trim() && !hideKeys) {
+            const solution = element('details', null, 'paper-solution');
+            solution.open = openSolutions.has(q);
+            solution.addEventListener('toggle', () => { if (solution.open) openSolutions.add(q); else openSolutions.delete(q); });
+            solution.append(element('summary', 'Lời giải'), spot(paint(element('div'), q.explanation, q, 'explanation'), q, 'explanation'));
+            card.append(solution);
+        }
         card.addEventListener('click', event => {
             if (!event.target.closest('button,summary,a,details,audio') && !String(window.getSelection())) openQuestion(q, false);
         });
@@ -699,10 +901,21 @@
         const card = element('article', null, 'pe-card pe-editing paper-form');
         card.tabIndex = -1;
         questionForms.set(q, card);
-        const heading = element('header', null, 'paper-heading');
-        heading.append(element('strong', 'Câu ' + number), stepper(q));
-        const grid = element('div', null, 'pe-basics');
-        const kind = element('label', 'Dạng câu');
+        const heading = element('header', null, 'pe-edit-head');
+        heading.append(element('strong', 'Câu ' + number));
+        const picker2 = picker('image/png,image/jpeg,image/webp,image/gif', async file => {
+            const field = lastField?.isConnected ? lastField : card.querySelector('textarea');
+            try {
+                const image = await uploadImage(file);
+                const swapped = replaceMark(field.value, image);
+                field.focus();
+                if (swapped !== null) field.value = swapped;
+                else field.setRangeText('\n\n' + image + '\n', field.selectionStart, field.selectionEnd, 'end');
+                field.dispatchEvent(new Event('input', {bubbles: true}));
+            } catch (err) { message(err.message, true); }
+        });
+        const kind = element('label', null);
+        kind.append(element('span', 'Dạng câu', 'paper-sr'));
         const select = element('select');
         for (const [id, label] of Object.entries(types)) {
             const option = element('option', label);
@@ -722,25 +935,18 @@
             renderAgain();
         });
         kind.append(select);
-        grid.append(kind, input('Điểm', q.points, v => { q.points = v; }));
-        const body = mediaInput('Nội dung', q, 'body', 3);
-        const live = element('div', null, 'pe-live md-typeset');
-        live.hidden = true;
-        let timer;
-        const refresh = async () => {
-            const value = q.body || '';
-            live.hidden = !/[$!\\*|]/.test(value);
-            if (live.hidden) return;
-            try {
-                const result = await api(root.dataset.save, {action: 'render', texts: [value]});
-                if (q.body !== value) return;
-                live.innerHTML = result.html[0];
-                if (window.katex && window.renderKatex) window.renderKatex(live);
-            } catch { /* the next keystroke retries */ }
-        };
-        body.querySelector('textarea').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(refresh, 600); });
-        refresh();
-        card.append(heading, grid, body, live);
+        const points = input('Điểm', q.points, v => { q.points = v; });
+        points.classList.add('pe-points');
+        points.querySelector('input').inputMode = 'decimal';
+        heading.append(kind, points, stepper(q));
+        const body = mediaInput('Nội dung', q, 'body', 2);
+        body.querySelector('textarea').addEventListener('paste', event => {
+            const text = event.clipboardData?.getData('text') || '';
+            if (String(q.body || '').trim() || !/(^|\n|\s{2,}|\t)\s*[*#]?A[.)]\s*\S[\s\S]*\bB[.)]\s*\S/.test(text)) return;
+            event.preventDefault();
+            pasteQuestion(q, text);
+        });
+        card.append(heading, formatBar(picker2), picker2, body);
         if (q.import_issues?.length) {
             const notice = element('div', null, 'paper-source-notice');
             notice.append(element('p', q.import_issues.join(' '), 'paper-error'));
@@ -754,7 +960,7 @@
         if (q.kind === 'TF') card.append(answerSelect('Đáp án', q.key?.[0], [['true', 'Đúng'], ['false', 'Sai']], v => { q.key = v ? [v] : []; }));
         if (['SA', 'NU'].includes(q.kind)) card.append(input(q.kind === 'NU' ? 'Đáp số' : 'Đáp án (nhiều cách viết cách nhau bằng " / ")', keyText(q), v => { q.key = parseKey(q, v); }, {placeholder: hints[q.kind]}));
         if (q.kind === 'FB') card.append(editBlanks(q, body));
-        card.append(input('Lời giải (hiện sau khi công bố)', q.explanation, v => { q.explanation = v; }, {rows: 2}));
+        card.append(mediaInput('Lời giải', q, 'explanation', 1));
         const more = element('details', null, 'pe-more');
         more.append(element('summary', 'Tùy chọn khác'));
         const extra = element('div', null, 'paper-form paper-expand');
@@ -782,6 +988,25 @@
         return card;
     }
 
+    // A whole question pasted into an empty one is split into its parts.
+    async function pasteQuestion(q, text) {
+        const here = place(q);
+        try {
+            const result = await api(root.dataset.save, {action: 'from_text', sections: [], text: 'Phần X. X\nCâu ' + (/^\d+$/.test(q.id) ? q.id : '1') + '. ' + text.trim().replace(/^(câu|question)\s+\d+\s*[.:)]\s*/i, '')});
+            const found = result.sections[0].groups.flatMap(g => g.questions);
+            if (found.length !== 1 || !here) throw new Error('Chuyển sang Phần hoặc Cả đề để dán nhiều câu.');
+            const {id, points, ...rest} = found[0];
+            for (const field of ['options', 'targets', 'key']) delete q[field];
+            Object.assign(q, rest);
+            renderAgain();
+            message('Đã tách câu hỏi, phương án và đáp án.');
+        } catch (err) {
+            q.body = text;
+            renderAgain();
+            message(err.message, true);
+        }
+    }
+
     function stepper(q) {
         const all = data.sections.flatMap(s => s.groups.flatMap(g => g.questions));
         const at = all.indexOf(q);
@@ -792,7 +1017,37 @@
             button.disabled = !all[at + dir];
             bar.append(button);
         }
+        const here = place(q);
+        if (here) bar.append(menu('Thao tác với câu đang sửa', [
+            ['Thêm câu sau câu này', () => addAfter(q)],
+            ['Nhân bản', () => duplicate(q)],
+            ['Lưu vào ngân hàng', () => storeGroup(here.group)],
+            ['Xóa câu', () => removeQuestion(here.section, here.group, q), {danger: true}],
+        ]));
         return bar;
+    }
+
+    function duplicate(q) {
+        const {section, group} = place(q);
+        const copy = structuredClone(q);
+        copy.id = newQuestion(section).id;
+        if (group.questions.length === 1 && !group.prompt && !group.audio) {
+            section.groups.splice(section.groups.indexOf(group) + 1, 0, {id: nextId(section.groups, 'g'), title: '', prompt: '', questions: [copy]});
+        } else group.questions.splice(group.questions.indexOf(q) + 1, 0, copy);
+        selected = editing = copy;
+        renderAgain();
+        select(copy);
+    }
+
+    function addAfter(q) {
+        const {section, group} = place(q);
+        const fresh = newQuestion(section, q.kind);
+        if (group.questions.length === 1 && !group.prompt && !group.audio) {
+            section.groups.splice(section.groups.indexOf(group) + 1, 0, {id: nextId(section.groups, 'g'), title: '', prompt: '', questions: [fresh]});
+        } else group.questions.splice(group.questions.indexOf(q) + 1, 0, fresh);
+        mark();
+        renderPreview();
+        openQuestion(fresh);
     }
 
     function passageBlock(section, group) {
@@ -826,7 +1081,16 @@
 
     function groupFields(group) {
         const box = element('div', null, 'paper-form pe-editing');
-        box.append(element('strong', 'Ngữ liệu chung'), input('Tên (tùy chọn)', group.title, v => { group.title = v; }),
+        const pick = picker('image/png,image/jpeg,image/webp,image/gif', async file => {
+            const field = [...box.querySelectorAll('textarea')].find(t => t.pePart === 'prompt');
+            try {
+                const image = await uploadImage(file);
+                field.focus();
+                field.setRangeText('\n\n' + image + '\n', field.selectionStart, field.selectionEnd, 'end');
+                field.dispatchEvent(new Event('input', {bubbles: true}));
+            } catch (err) { message(err.message, true); }
+        });
+        box.append(element('strong', 'Ngữ liệu chung'), formatBar(pick), pick, input('Tên (tùy chọn)', group.title, v => { group.title = v; }),
             mediaInput('Nội dung ngữ liệu', group, 'prompt', 10), audioInput(group),
             input('Giữ vị trí khi tráo câu', group.fixed, v => { group.fixed = v; }, {type: 'checkbox'}));
         return box;
@@ -878,13 +1142,22 @@
         }
     }
 
-    function setScope(name) {
+    function setScope(name, location = null) {
+        if (name === 'l' && !data._source) return;
         if (textPending && !window.confirm('Văn bản đang có thay đổi chưa nhận được. Bỏ phần chưa nhận?')) return;
         textPending = false;
         clearTimeout(textTimer);
         textRun++;
+        if (scope === 'l' && name !== 'l') latex.leave();
         scope = name;
+        root.classList.toggle('is-text', name === 'p' || name === 'a');
         for (const button of root.querySelectorAll('[data-scope]')) button.setAttribute('aria-pressed', button.dataset.scope === name);
+        if (name === 'l') {
+            textBase = null;
+            editing = editingSection = null;
+            latex.open(location);
+            return;
+        }
         if (name === 'q') {
             textBase = null;
             if (selected && place(selected)) editing = selected;
@@ -1096,6 +1369,7 @@
     function renderPane() {
         if (scope !== 'q') return;
         const pane = byId('paper-pane');
+        if (lastField && !lastField.isConnected) lastField = null;
         const top = pane.scrollTop;
         const same = pane.peShown === (editingSection || editing);
         pane.replaceChildren();
@@ -1285,7 +1559,7 @@
         }
         if (next._source) data._source = next._source;
         if (next._tikz) data._tikz = next._tikz;
-        byId('paper-open-source').hidden = !data._source;
+        if (next._source) { latex.reset(); showLatexChoice(); }
         if (next.scale10) byId('paper-scale').checked = data.scale10 = true;
     }
 
@@ -1467,14 +1741,47 @@
         for (const box of root.querySelectorAll('.pe-menu[open]')) if (!box.contains(event.target)) box.open = false;
     });
     for (const button of root.querySelectorAll('[data-scope]')) button.addEventListener('click', () => setScope(button.dataset.scope));
-    for (const button of root.querySelectorAll('[data-pane]')) button.addEventListener('click', () => showPane(button.dataset.pane));
+    for (const button of root.querySelectorAll('[data-pane]')) button.addEventListener('click', () => showPane(button.dataset.pane, true));
+    byId('paper-hide-keys').addEventListener('change', event => {
+        hideKeys = event.target.checked;
+        renderPreview();
+    });
+    byId('paper-full').addEventListener('click', () => setFull(!root.classList.contains('is-full')));
+    function setFull(on) {
+        root.classList.toggle('is-full', on);
+        document.documentElement.classList.toggle('pe-lock', on);
+        byId('paper-full').setAttribute('aria-pressed', on);
+        byId('paper-full').textContent = on ? 'Thu nhỏ' : 'Toàn màn hình';
+        window.dispatchEvent(new Event('resize'));
+    }
+    byId('paper-math-insert').addEventListener('click', insertMath);
+    byId('paper-math-source').addEventListener('input', event => byId('paper-math-host').querySelector('math-field')?.setValue(event.target.value, {silenceNotifications: true}));
+    document.addEventListener('keydown', event => {
+        if (byId('pe-panel-questions').hidden || document.querySelector('dialog[open]')) return;
+        const key = event.key.toLowerCase();
+        const command = event.ctrlKey || event.metaKey;
+        if (command && key === 's') { event.preventDefault(); save('save'); return; }
+        if (event.key === 'Escape' && root.classList.contains('is-full') && !event.target.closest('.ace_editor')) { setFull(false); return; }
+        if (scope !== 'q') return;
+        if (command && key === 'b') { event.preventDefault(); wrapText('**', '**', 'đậm'); }
+        else if (command && key === 'i') { event.preventDefault(); wrapText('*', '*', 'nghiêng'); }
+        else if (command && key === 'u') { event.preventDefault(); wrapText('<u>', '</u>', 'gạch chân'); }
+        else if (command && key === 'm') { event.preventDefault(); openMath(); }
+        else if (command && key === 'enter' && editing && !editing.questions) { event.preventDefault(); addAfter(editing); }
+        else if (event.altKey && ['arrowup', 'arrowdown'].includes(key) && editing && !editing.questions) {
+            event.preventDefault();
+            const all = data.sections.flatMap(x => x.groups.flatMap(g => g.questions));
+            const next = all[all.indexOf(editing) + (key === 'arrowdown' ? 1 : -1)];
+            if (next) openQuestion(next);
+        }
+    });
     byId('paper-only-current').addEventListener('change', event => {
         onlyCurrent = event.target.checked;
         renderPreview();
     });
     const split = byId('paper-split');
     const fitSplit = () => {
-        if (split.offsetParent) split.style.setProperty('--pe-height', Math.max(440, window.innerHeight - split.getBoundingClientRect().top - window.scrollY - 14) + 'px');
+        if (split.offsetParent) split.style.setProperty('--pe-height', Math.max(440, window.innerHeight - split.getBoundingClientRect().top - (root.classList.contains('is-full') ? 0 : window.scrollY) - 14) + 'px');
     };
     window.addEventListener('resize', fitSplit, {passive: true});
     if (window.ResizeObserver) new ResizeObserver(fitSplit).observe(byId('paper-outline'));
@@ -1675,87 +1982,39 @@
         });
     }
 
-    let sourceEdit, sourceFile, sourceParsed;
-    function storeSourceFile() {
-        if (sourceEdit && sourceFile) sourceEdit.files[sourceFile] = byId('paper-source-text').value;
-    }
-    function selectSourceFile(filename, line = 1) {
-        storeSourceFile();
-        sourceFile = filename;
-        const textarea = byId('paper-source-text');
-        textarea.value = sourceEdit.files[filename];
-        byId('paper-source-file').value = filename;
-        const offset = textarea.value.split('\n').slice(0, Math.max(0, line - 1)).join('\n').length;
-        textarea.focus();
-        textarea.setSelectionRange(offset, offset);
-        textarea.scrollTop = Math.max(0, line - 3) * 24;
-    }
     function openSource(location) {
         if (!data._source) return;
-        sourceEdit = structuredClone(data._source);
-        sourceFile = null;
-        sourceParsed = null;
-        for (const id of ['paper-source-file', 'paper-source-main']) {
-            const select = byId(id);
-            select.replaceChildren();
-            for (const name of Object.keys(sourceEdit.files)) {
-                const option = element('option', name);
-                option.value = name;
-                select.append(option);
-            }
-        }
-        byId('paper-source-main').value = sourceEdit.main;
-        byId('paper-source-status').textContent = (sourceEdit.warnings || []).join(' ');
-        byId('paper-source-apply').disabled = true;
-        byId('paper-source-dialog').showModal();
-        selectSourceFile(location?.file || sourceEdit.main, location?.line || 1);
+        showTab('questions');
+        setScope('l', location);
     }
-    byId('paper-open-source').hidden = !data._source;
-    byId('paper-open-source').addEventListener('click', () => openSource());
-    byId('paper-source-file').addEventListener('change', event => selectSourceFile(event.target.value));
-    const invalidateSource = () => {
-        sourceParsed = null;
-        byId('paper-source-apply').disabled = true;
-    };
-    byId('paper-source-text').addEventListener('input', invalidateSource);
-    byId('paper-source-main').addEventListener('change', invalidateSource);
-    byId('paper-source-parse').addEventListener('click', async () => {
-        storeSourceFile();
-        sourceEdit.main = byId('paper-source-main').value;
-        const button = byId('paper-source-parse');
-        button.disabled = true;
-        const status = byId('paper-source-status');
-        status.textContent = 'Đang phân tích…';
-        try {
-            const fd = new FormData();
-            fd.set('latex_source', JSON.stringify(sourceEdit));
-            const result = await api(root.dataset.import, fd);
-            sourceParsed = result.paper;
-            const before = data.sections.flatMap(s => s.groups.flatMap(g => g.questions.map(q => s.id + '/' + q.id)));
-            const after = sourceParsed.sections.flatMap(s => s.groups.flatMap(g => g.questions.map(q => s.id + '/' + q.id)));
-            const added = after.filter(id => !before.includes(id)).length;
-            const removed = before.filter(id => !after.includes(id)).length;
-            status.textContent = before.length + ' → ' + after.length + ' câu · ' + added + ' mã mới · ' + removed + ' mã bị bỏ. ' +
-                'Rà toàn bộ câu có nội dung thay đổi trước khi nhận. ' + result.warnings.join(' ');
-            byId('paper-source-apply').disabled = false;
-            const html = await api(root.dataset.save, {
-                action:'preview', title:byId('paper-title').value,
-                description:byId('paper-description').value, paper:sourceParsed,
-            }, true);
-            showPreview(html);
-        } catch (err) { status.textContent += ' ' + err.message; }
-        finally { button.disabled = false; }
+
+    function showLatexChoice() {
+        root.querySelector('[data-scope=l]').hidden = !data._source;
+        byId('paper-start-latex').hidden = Boolean(data._source);
+    }
+
+    const latex = window.quizLatex({
+        root, data, element, action, api, message, mark, byId,
+        scope: () => scope,
+        settle: settleDrawings,
+        merged: (before, restore) => {
+            undo = () => { data.sections = before; restore(); };
+            selected = null;
+            editing = null;
+            mark();
+            clearTimeout(previewTimer);
+            renderPreview();
+            byId('paper-undo').hidden = false;
+            byId('paper-undo-text').textContent = 'Đã cập nhật câu hỏi từ nguồn.';
+        },
     });
-    byId('paper-source-apply').addEventListener('click', () => {
-        if (!sourceParsed || !window.confirm('Thay toàn bộ nội dung câu trong bản nháp bằng kết quả vừa phân tích? Các chỉnh sửa câu hiện tại chỉ được giữ nếu đã có trong nguồn.')) return;
-        data.sections = sourceParsed.sections;
-        data._source = sourceParsed._source;
-        data._tikz = sourceParsed._tikz;
-        if (scope !== 'q') { textPending = false; setScope('q'); }
-        byId('paper-source-dialog').close();
-        renderAgain();
-        message('Đã nhận nội dung từ nguồn.');
+    byId('paper-start-latex').addEventListener('click', event => {
+        event.target.closest('details').open = false;
+        latex.start();
+        showLatexChoice();
+        setScope('l');
     });
+    showLatexChoice();
     const openFromHash = () => {
         const opened = window.location.hash.replace('#paper-', '');
         showTab(['settings', 'assignments'].includes(opened) ? opened : 'questions');
@@ -1776,6 +2035,7 @@
         }
     }
     byId('paper-draw-run').addEventListener('click', () => draw(pendingDrawings()));
+    showPane(window.matchMedia('(max-width:900px)').matches ? 'edit' : 'both', true);
     selected = editing = data.sections.flatMap(s => s.groups.flatMap(g => g.questions))[0] || null;
     render();
     // A fresh import draws once by itself; later runs are the teacher's choice.
