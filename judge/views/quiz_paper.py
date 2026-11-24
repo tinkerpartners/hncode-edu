@@ -1,3 +1,4 @@
+from base64 import b64encode
 import io
 import json
 import re
@@ -11,6 +12,7 @@ from uuid import UUID, uuid4, uuid5
 from bs4 import BeautifulSoup, NavigableString
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
@@ -111,6 +113,12 @@ from judge.utils.quiz_paper_sessions import (
     sync_attempt_score,
 )
 from judge.utils.quiz_paper_text import read_text, write_text
+from judge.utils.quiz_tikz import (
+    MAX_DRAWINGS,
+    clean as clean_drawing,
+    render as render_drawings,
+    service_url as drawing_service,
+)
 from judge.utils.quiz_workspace import (
     can_grade_paper,
     editable_contests,
@@ -823,6 +831,7 @@ def edit(request, code):
         lessons=lessons.order_by("course__name", "order", "pk")[:100],
         deliveries=deliveries,
         delivery_configs=delivery_configs,
+        can_draw=bool(drawing_service()),
     )
 
 
@@ -864,6 +873,105 @@ def _publish(quiz, data, count, total, settings):
     )
 
 
+def _render_drawings(request, quiz, data):
+    """Render TikZ drawings of the imported project and keep them as pictures."""
+    paper, ids = data.get("paper"), data.get("ids")
+    source = paper.get("_source") if isinstance(paper, dict) else None
+    if (
+        not isinstance(source, dict)
+        or not isinstance(source.get("files"), dict)
+        or not isinstance(ids, list)
+        or not 0 < len(ids) <= MAX_DRAWINGS
+        or any(
+            not isinstance(k, str) or not isinstance(v, str)
+            for k, v in source["files"].items()
+        )
+        or sum(len(v) for v in source["files"].values()) > 400000
+    ):
+        raise PaperError("Đề không còn nguồn LaTeX để dựng hình. Dán ảnh thay thế.")
+    edited = paper.get("_tikz")
+    edited = edited if isinstance(edited, dict) else {}
+    project = LatexProject(source["files"], source.get("main"))
+    joined, drawings, _ = project.expanded()
+    tag, wanted = project.tag(), {}
+    for item in ids:
+        name, _, number = str(item).partition("-")
+        if name != tag or not number.isdigit() or not 0 < int(number) <= len(drawings):
+            raise PaperError("Hình không thuộc nguồn LaTeX đang mở.")
+        first, last = drawings[int(number) - 1]
+        code = edited.get(item)
+        if not isinstance(code, str) or not code.strip():
+            code = clean_drawing(joined[first:last])
+        if len(code) > 60000:
+            raise PaperError("Mã hình quá dài.")
+        wanted[int(number) - 1] = code
+    # One heavy run per person at a time.
+    lock = f"quiz-tikz:{request.user.pk}"
+    if not cache.add(lock, 1, 130):
+        raise PaperError("Đang dựng hình khác. Chờ xong rồi thử lại.")
+    try:
+        images, problems = render_drawings(
+            joined, drawings, wanted, _drawing_files(quiz, source, wanted)
+        )
+    finally:
+        cache.delete(lock)
+    saved = {}
+    with transaction.atomic():
+        for index, raw in images.items():
+            try:
+                saved[f"{tag}-{index + 1}"] = _save_image(quiz, raw)
+            except PaperError as err:
+                problems[index] = str(err)
+    return {
+        "images": saved,
+        "errors": {f"{tag}-{i + 1}": reason for i, reason in problems.items()},
+    }
+
+
+def _drawing_files(quiz, source, wanted):
+    """Pictures that the drawings themselves include, renamed to plain names."""
+    files, total = {}, 0
+    images = source.get("images")
+    images = images if isinstance(images, dict) else {}
+    for index, code in wanted.items():
+
+        def swap(match):
+            nonlocal total
+            path = match[2].strip()
+            token = next(
+                (
+                    v
+                    for k, v in images.items()
+                    if isinstance(v, str) and (k == path or k.rsplit(".", 1)[0] == path)
+                ),
+                "",
+            )
+            found = ASSET.fullmatch(token)
+            record = (
+                QuizPaperAsset.objects.filter(quiz=quiz, token=found[1]).first()
+                if found
+                else None
+            )
+            ending = {"image/png": "png", "image/jpeg": "jpg"}.get(
+                record.mime if record else ""
+            )
+            if not ending:
+                return ""
+            raw = bytes(record.content)
+            name = f"p{found[1]}.{ending}"
+            if name not in files:
+                total += len(raw)
+                if total > 6_000_000:
+                    raise PaperError("Ảnh trong hình vẽ quá lớn để dựng.")
+                files[name] = b64encode(raw).decode()
+            return f"\\includegraphics{match[1] or ''}{{{name}}}"
+
+        wanted[index] = re.sub(
+            r"\\includegraphics\s*(\[[^\]]*\])?\s*\{([^{}]*)\}", swap, code
+        )
+    return files
+
+
 def _text_view(data):
     """Show draft sections as plain exam text, or read edited text back."""
     old = data.get("sections")
@@ -884,6 +992,8 @@ def save(request, code):
     editor(request, quiz)
     try:
         data = payload(request)
+        if data.get("action") == "tikz":
+            return private(JsonResponse(_render_drawings(request, quiz, data)))
         if data.get("action") in {"to_text", "from_text"}:
             return private(JsonResponse(_text_view(data)))
         if data.get("action") == "render":

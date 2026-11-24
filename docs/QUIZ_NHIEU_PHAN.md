@@ -127,7 +127,7 @@ Bấm câu ở khung xem để tới đúng chỗ sửa. Dán hoặc kéo ảnh 
 - `Đáp án: 3,14 ± 0,01`, `[[Hà Nội / Hanoi]]`, `Phương án trong hình: A-D`, `Loại: Ghép cặp` với `trái = phải`, `Loại: Sắp xếp` với các dòng `1.` `2.`.
 - Ngữ liệu theo khoảng câu, chỗ trống đánh số, câu sắp xếp có ý a. b. c., mục `LỜI GIẢI` cuối đề. `\` đầu dòng để giữ nguyên dòng giống cấu trúc.
 - ZIP gồm một tệp `.md` và ảnh; ZIP LaTeX tối đa 30 MB, ảnh lớn tự thu nhỏ.
-- LaTeX: thêm mẫu `problem` / `proof` / `solution` với đáp án `{{{...}}}`. TikZ không được chạy trên máy chủ, hiện chỗ cần thay ảnh. Một câu lỗi không dừng cả tệp.
+- LaTeX: thêm mẫu `problem` / `proof` / `solution` với đáp án `{{{...}}}`. TikZ được dựng ở dịch vụ riêng (mục dưới). Một câu lỗi không dừng cả tệp.
 
 Trả lời ngắn coi `2,5` và `2.5` là cùng một số.
 
@@ -138,3 +138,18 @@ Gắn MP3/M4A (tối đa 7 MB) vào ngữ liệu, chọn số lượt nghe. Lư�
 ## Khung đề tốt nghiệp
 
 Trong **Thiết lập**, khung đặt thời lượng và điểm mỗi câu theo phần, hiện số câu còn thiếu cạnh tên phần.
+
+## Dựng hình TikZ
+
+Nhập ZIP LaTeX xong, hình được dựng một lần tự động; các lần sau bấm **Dựng hình**. Mã từng hình sửa được ở **Mã hình TikZ** trong câu. Hình lỗi không chặn hình khác và giữ ảnh cũ. Hình lời giải chưa dựng không chặn việc giao đề.
+
+Web chỉ gửi nguồn LaTeX và ảnh liên quan tới dịch vụ `docker/quiz-tikz`, nhận PNG, kiểm lại rồi lưu như ảnh riêng của đề. Web không chạy TeX. Container không có đường ra Internet, không mount thư mục, không biến bí mật, hệ tệp chỉ đọc, người dùng thường, bỏ mọi capability, giới hạn CPU, RAM, tiến trình, dung lượng và 30 giây mỗi lần; `pdflatex` tắt shell-escape và chỉ đọc/ghi trong thư mục tạm.
+
+```
+cd docker/quiz-tikz
+docker build -t hncode-quiz-tikz:dev .
+sh run-local.sh
+docker network connect hncode-tikz <container web>
+```
+
+Đặt biến môi trường `QUIZ_TIKZ_URL=http://hncode-quiz-tikz:8080/` cho web. Không đặt thì nút dựng hình ẩn và giáo viên dán ảnh thay thế. Yêu cầu dựng có thể mất tới khoảng 110 giây, cần đối chiếu thời hạn của uWSGI/nginx trước khi đưa lên máy chủ.

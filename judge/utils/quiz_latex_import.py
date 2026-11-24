@@ -3,6 +3,7 @@
 This parser reads supported markup without executing TeX or project code.
 """
 
+import hashlib
 import io
 import posixpath
 import re
@@ -11,6 +12,7 @@ from pathlib import PurePosixPath
 from zipfile import BadZipFile, ZipFile
 
 from judge.utils.quiz_paper import MAX_QUESTIONS, PaperError
+from judge.utils.quiz_tikz import MAX_DRAWINGS, scan
 
 MAX_UPLOAD = 30 * 1024 * 1024
 MAX_EXPANDED = 48 * 1024 * 1024
@@ -180,6 +182,7 @@ class LatexProject:
         self.macros = {}
         self.image_dirs = []
         self.drawings = set()
+        self.codes = {}
         self.points = None
         self.expanded_chars = 0
 
@@ -292,9 +295,54 @@ class LatexProject:
     def clean_markers(source):
         return re.sub(r"\x01\d+\x02", "", source)
 
+    def tag(self):
+        """Short name of this source, so marks never point at another project."""
+        joined = "\0".join(
+            [self.main] + [f"{k}\0{v}" for k, v in sorted(self.sources.items())]
+        )
+        return hashlib.sha256(joined.encode()).hexdigest()[:4]
+
+    def expanded(self):
+        """Return the joined source with its drawing spans and drawing macros."""
+        source = self.expand(self.main)
+        opening = re.search(r"\\begin\{document\}", source)
+        start = opening.end() if opening else 0
+        stop = source.find(r"\end{document}", start)
+        drawings, hidden = scan(source, start)
+        if stop >= 0:
+            drawings = [span for span in drawings if span[0] < stop]
+        return source, drawings, hidden
+
+    def mark_drawings(self):
+        """Swap every drawing for a short token that the converter keeps."""
+        source, drawings, hidden = self.expanded()
+        if len(drawings) > MAX_DRAWINGS:
+            self.warnings.append(
+                f"Project có {len(drawings)} hình; chỉ dựng {MAX_DRAWINGS} hình đầu."
+            )
+        tag, output, at = self.tag(), [], 0
+        spans = [(a, b, i) for i, (a, b) in enumerate(drawings)]
+        spans += [(a, b, None) for a, b in hidden]
+        for first, last, index in sorted(spans, key=lambda s: s[0]):
+            if first < at:
+                continue
+            output.append(source[at:first])
+            at = last
+            if index is None:
+                continue
+            if index >= MAX_DRAWINGS:
+                output.append(TIKZ_MARK)
+                continue
+            name = f"{tag}-{index + 1}"
+            self.codes[name] = self.clean_markers(source[first:last])
+            output.append(f"\x05{name}\x06")
+        output.append(source[at:])
+        return "".join(output)
+
     def drop_drawings(self, raw, issues):
         """Replace TikZ with a visible mark. No TeX is executed here."""
         raw, found = TIKZ.subn(TIKZ_MARK, raw)
+        found += raw.count("\x05")
         output, position = [], 0
         for match in re.finditer(r"\\tikz(?![A-Za-z])", raw):
             if match.start() < position:
@@ -323,7 +371,7 @@ class LatexProject:
         raw = re.sub(r"(?:" + re.escape(TIKZ_MARK) + r"\s*){2,}", TIKZ_MARK + "\n", raw)
         if found:
             issues.append(
-                "Câu có hình vẽ bằng TikZ. Chụp hình từ PDF và chèn thay vào chỗ đánh dấu."
+                "Câu có hình vẽ bằng TikZ. Bấm Dựng hình, hoặc dán ảnh thay vào chỗ đánh dấu."
             )
         return raw.strip()
 
@@ -412,6 +460,7 @@ class LatexProject:
             issues.append("Rà các lệnh chưa chuyển đổi: " + ", ".join(unknown[:8]))
         raw = re.sub(r"\x03(\d+)\x04", lambda m: maths[int(m[1])], raw)
         raw = "\n".join(line.strip() for line in raw.splitlines())
+        raw = re.sub(r"\x05([^\x06]*)\x06", r"[HÌNH TIKZ \1]", raw)
         return re.sub(r"\n{3,}", "\n\n", raw).strip()
 
     def boxed_question(self, content, qid, points, location):
@@ -436,7 +485,6 @@ class LatexProject:
                 pass
         body = self.convert(stem, location, issues)
         explanation = self.convert(proof[1], location, notes) if proof else ""
-        explanation = explanation.replace(TIKZ_MARK, "[Hình trong lời giải chưa dựng]")
         if notes:
             self.warnings.append(f"Câu {qid}: lời giải có nội dung cần xem lại.")
         answer, full = "", ""
@@ -507,7 +555,11 @@ class LatexProject:
                 "key": None,
                 "points": points or "1",
                 "source": location,
-                "body": self.clean_markers(content).strip()[:4000],
+                "body": re.sub(
+                    r"\x05([^\x06]*)\x06",
+                    r"[HÌNH TIKZ \1]",
+                    self.clean_markers(content),
+                ).strip()[:4000],
                 "explanation": "",
                 "import_issues": [f"Chưa chuyển đổi được câu này: {error}"],
             }
@@ -599,7 +651,7 @@ class LatexProject:
         return q
 
     def parse(self):
-        source = self.expand(self.main)
+        source = self.mark_drawings()
         self.collect_macros(source)
         document = re.search(r"\\begin\{document\}(.*?)\\end\{document\}", source, re.S)
         if document:
@@ -707,6 +759,7 @@ class LatexProject:
         return {
             "sections": sections,
             "scale10": False,
+            "_tikz": self.codes,
             "_source": {
                 "format": "latex",
                 "main": self.main,

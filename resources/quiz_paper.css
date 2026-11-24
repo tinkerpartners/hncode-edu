@@ -354,3 +354,6 @@ html[data-appearance="pink"] .paper-page { --paper-card:#fff8fc; --paper-surface
     .paper-page .pe-numbers button { flex:none; min-width:40px; min-height:40px; }
 }
 .paper-page .pe-bar { position:static; background:none; }
+.paper-page .pe-code { font-family:Consolas,monospace; font-size:.88rem; }
+.paper-page .pe-rich img,.paper-page .pe-live img { max-width:100%; height:auto; background:#fff; }
+.paper-page .md-typeset img[alt^="Hình "] { background:#fff; border-radius:6px; }

@@ -259,9 +259,8 @@
     };
 
     function replaceMark(value, image) {
-        const marks = ['[HÌNH TIKZ CẦN THAY]', '[ẢNH WORD CẦN SỬA]'];
-        const mark = marks.find(m => value.includes(m));
-        return mark ? value.replace(mark, image) : null;
+        const mark = /\[HÌNH TIKZ [^\]]*\]|\[ẢNH WORD CẦN SỬA\]/.exec(value);
+        return mark ? value.replace(mark[0], () => image) : null;
     }
 
     async function uploadImage(file) {
@@ -306,14 +305,99 @@
         return upload;
     }
 
+    function settleDrawings(q) {
+        if (!q.import_issues) return;
+        const shown = [q.body, ...(q.options || []).map(o => o.text), ...(q.targets || []).map(o => o.text)].join('\n');
+        if (shown.includes('[HÌNH TIKZ ')) return;
+        q.import_issues = q.import_issues.filter(text => !text.startsWith('Câu có hình vẽ bằng TikZ'));
+        if (!q.import_issues.length) delete q.import_issues;
+    }
+
+    // Every text of the paper that may hold a drawing mark or a rendered drawing.
+    function eachText(visit) {
+        for (const section of data.sections) {
+            visit(section, 'instructions');
+            for (const group of section.groups) {
+                visit(group, 'prompt');
+                for (const q of group.questions) {
+                    visit(q, 'body');
+                    visit(q, 'explanation');
+                    for (const item of [...(q.options || []), ...(q.targets || [])]) visit(item, 'text');
+                }
+            }
+        }
+    }
+
+    function pendingDrawings() {
+        const ids = new Set();
+        eachText((object, key) => { for (const m of String(object[key] || '').matchAll(/\[HÌNH TIKZ ([a-z0-9]{4}-\d{1,3})\]/g)) if (data._tikz?.[m[1]]) ids.add(m[1]); });
+        return [...ids];
+    }
+
+    const drawErrors = {};
+    function refreshDrawings() {
+        const bar = byId('paper-draw');
+        const ids = pendingDrawings();
+        bar.hidden = !ids.length || !root.dataset.draw;
+        const failed = ids.filter(id => drawErrors[id]).length;
+        byId('paper-draw-text').textContent = ids.length + ' hình TikZ chưa dựng' + (failed ? ' (' + failed + ' hình lỗi mã, mở câu để xem)' : '') + '.';
+    }
+
+    async function draw(ids) {
+        const button = byId('paper-draw-run');
+        button.disabled = true;
+        byId('paper-draw').hidden = false;
+        byId('paper-draw-text').textContent = 'Đang dựng ' + ids.length + ' hình…';
+        try {
+            const result = await api(root.dataset.save, {action: 'tikz', ids, paper: {_source: data._source, _tikz: data._tikz}});
+            for (const id of ids) delete drawErrors[id];
+            Object.assign(drawErrors, result.errors);
+            eachText((object, key) => {
+                let value = String(object[key] || '');
+                for (const [id, asset] of Object.entries(result.images)) {
+                    const image = '![Hình ' + id + '](' + asset + ')';
+                    value = value.split('[HÌNH TIKZ ' + id + ']').join(image)
+                        .replace(new RegExp('!\\[Hình ' + id + '\\]\\(asset:[a-f0-9-]{36}\\)', 'g'), image);
+                }
+                if (value !== String(object[key] || '')) object[key] = value;
+            });
+            for (const s of data.sections) for (const g of s.groups) for (const q of g.questions) settleDrawings(q);
+            renderAgain();
+            const failed = Object.keys(result.errors).length;
+            message('Đã dựng ' + Object.keys(result.images).length + ' hình' + (failed ? ', ' + failed + ' hình lỗi' : '') + '.', failed > 0);
+            if (scope !== 'q' && !textPending) loadText(data.sections.find(s => s.id === textBase?.id) || data.sections[0]);
+        } catch (err) {
+            message(err.message, true);
+        } finally {
+            button.disabled = false;
+            refreshDrawings();
+            window.dispatchEvent(new Event('resize'));
+        }
+    }
+
+    function drawingFields(q) {
+        const texts = [q.body, q.explanation, ...(q.options || []).map(o => o.text)].join('\n');
+        const ids = [...new Set([...texts.matchAll(/\[HÌNH TIKZ ([a-z0-9]{4}-\d{1,3})\]|!\[Hình ([a-z0-9]{4}-\d{1,3})\]/g)].map(m => m[1] || m[2]))].filter(id => data._tikz?.[id]);
+        if (!ids.length) return null;
+        const box = element('details', null, 'pe-more');
+        box.open = ids.some(id => drawErrors[id]);
+        box.append(element('summary', 'Mã hình TikZ (' + ids.length + ')'));
+        const list = element('div', null, 'paper-form paper-expand');
+        for (const id of ids) {
+            list.append(input('Hình ' + id, data._tikz[id], v => { data._tikz[id] = v; }, {rows: 6}));
+            list.lastChild.querySelector('textarea').classList.add('pe-code');
+            if (drawErrors[id]) list.append(element('p', drawErrors[id], 'paper-error'));
+            if (root.dataset.draw) list.append(action('Dựng lại hình này', () => draw([id])));
+        }
+        box.append(list);
+        return box;
+    }
+
     function mediaInput(label, object, key, rows) {
         const wrapper = element('div', null, 'paper-form');
         const set = value => {
             object[key] = value;
-            if (object.import_issues && !value.includes('[HÌNH TIKZ CẦN THAY]')) {
-                object.import_issues = object.import_issues.filter(text => !text.startsWith('Câu có hình vẽ bằng TikZ'));
-                if (!object.import_issues.length) delete object.import_issues;
-            }
+            settleDrawings(object);
         };
         const field = input(label, object[key], set, {rows});
         const textarea = field.querySelector('textarea');
@@ -692,6 +776,8 @@
         extra.append(metadata);
         if (q.source && data._source) extra.append(action('Mở nguồn: ' + q.source.file + ' · dòng ' + q.source.line, () => openSource(q.source), 'paper-quiet'));
         more.append(extra);
+        const drawings = drawingFields(q);
+        if (drawings) card.append(drawings);
         card.append(more);
         return card;
     }
@@ -1092,6 +1178,7 @@
             if (box.childElementCount) area.append(box);
         });
         updateTotals();
+        refreshDrawings();
         paintAll();
         area.scrollTop = top;
     }
@@ -1197,6 +1284,7 @@
             }
         }
         if (next._source) data._source = next._source;
+        if (next._tikz) data._tikz = next._tikz;
         byId('paper-open-source').hidden = !data._source;
         if (next.scale10) byId('paper-scale').checked = data.scale10 = true;
     }
@@ -1561,6 +1649,7 @@
         if (!sourceParsed || !window.confirm('Thay toàn bộ nội dung câu trong bản nháp bằng kết quả vừa phân tích? Các chỉnh sửa câu hiện tại chỉ được giữ nếu đã có trong nguồn.')) return;
         data.sections = sourceParsed.sections;
         data._source = sourceParsed._source;
+        data._tikz = sourceParsed._tikz;
         if (scope !== 'q') { textPending = false; setScope('q'); }
         byId('paper-source-dialog').close();
         renderAgain();
@@ -1585,6 +1674,9 @@
             return;
         }
     }
+    byId('paper-draw-run').addEventListener('click', () => draw(pendingDrawings()));
     selected = editing = data.sections.flatMap(s => s.groups.flatMap(g => g.questions))[0] || null;
     render();
+    // A fresh import draws once by itself; later runs are the teacher's choice.
+    if (root.dataset.draw && revision === 0 && pendingDrawings().length) draw(pendingDrawings());
 })();

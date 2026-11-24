@@ -228,7 +228,8 @@ Mỗi câu trả lời đúng được 20 điểm.
         self.assertEqual((one["kind"], one["key"], one["points"]), ("NU", "12", "20"))
         self.assertNotIn("import_issues", one)
         self.assertEqual((two["kind"], two["key"]), ("MC", ["d"]))
-        self.assertIn("[HÌNH TIKZ CẦN THAY]", two["body"])
+        self.assertRegex(two["body"], r"\[HÌNH TIKZ [a-z0-9]{4}-2\]")
+        self.assertEqual(len(data["_tikz"]), 2)
         self.assertEqual((three["kind"], three["key"]), ("MC", ["b"]))
         self.assertEqual((four["kind"], four["key"]), ("SA", [["LOVE"]]))
 

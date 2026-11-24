@@ -114,7 +114,12 @@ def normalize_question(q):
         "kind": kind,
         "body": text(q.get("body", ""), required=True),
         "points": str(points(q.get("points", "1"))),
-        "explanation": text(q.get("explanation", "")),
+        # A drawing missing from a solution must not stop the exam.
+        "explanation": re.sub(
+            r"\[HÌNH TIKZ [^\]]*\]",
+            "[Hình trong lời giải chưa dựng]",
+            text(q.get("explanation", "")),
+        ),
         "fixed": q.get("fixed") is True,
         **{key: value for key, value in quiz_labels(q).items() if value},
     }
@@ -267,7 +272,7 @@ def normalize_paper(raw, *, allow_zero_total=False):
         for marker in (
             "[CÔNG THỨC WORD CẦN SỬA]",
             "[ẢNH WORD CẦN SỬA]",
-            "[HÌNH TIKZ CẦN THAY]",
+            "[HÌNH TIKZ ",
         )
     ):
         raise PaperError("Còn ảnh hoặc công thức Word cần sửa trước khi phát hành.")
