@@ -357,3 +357,31 @@ html[data-appearance="pink"] .paper-page { --paper-card:#fff8fc; --paper-surface
 .paper-page .pe-code { font-family:Consolas,monospace; font-size:.88rem; }
 .paper-page .pe-rich img,.paper-page .pe-live img { max-width:100%; height:auto; background:#fff; }
 .paper-page .md-typeset img[alt^="Hình "] { background:#fff; border-radius:6px; }
+
+.paper-page .pe-take-dialog { width:min(820px,calc(100% - 1rem)); }
+.paper-page .pe-take-dialog[open] { display:flex; flex-direction:column; gap:.7rem; }
+.paper-page .pe-take-dialog .pe-take-list { flex:1; min-height:8rem; overflow:auto; margin:0; }
+.paper-page .pe-take-row { display:flex; gap:.7rem; align-items:flex-start; width:100%; font-weight:400; cursor:pointer; }
+.paper-page .pe-take-row > input { margin-top:.3rem; }
+.paper-page .pe-take-row .pe-rich { max-height:7rem; overflow:hidden; }
+.paper-page .paper-review { display:grid; gap:.8rem; margin-bottom:1rem; }
+.paper-page .paper-review .paper-question[hidden],.paper-page .paper-review .paper-group[hidden] { display:none !important; }
+.paper-page .paper-mark { font-weight:650; }
+.paper-page .paper-question header .paper-mark.is-right { color:var(--paper-ok); }
+.paper-page .paper-question header .paper-mark.is-wrong { color:var(--paper-danger); }
+.paper-page .paper-question header > span:last-child { margin-left:auto; }
+.paper-page .paper-review-options { list-style:none; margin:.3rem 0; padding:0; display:grid; gap:.3rem; }
+.paper-page .paper-review-options li { display:flex; flex-wrap:wrap; align-items:center; gap:.3rem .7rem; padding:.2rem .6rem; border:1px solid var(--paper-line); border-radius:7px; }
+.paper-page .paper-review-options li > div { flex:1 1 8rem; min-width:0; }
+.paper-page .paper-review-options em { font-style:normal; font-size:.88rem; font-weight:600; }
+.paper-page .paper-review-options .is-given { border-color:var(--paper-danger); }
+.paper-page .paper-review-options .is-right { border-color:var(--paper-ok); background:var(--paper-ok-bg); }
+.paper-page .paper-solution { margin-top:.5rem; padding:.5rem .8rem; border-left:3px solid var(--paper-accent); background:var(--paper-surface); }
+.paper-page .paper-solution summary { cursor:pointer; font-weight:650; }
+.paper-page .paper-essay-inline { white-space:pre-wrap; overflow-wrap:anywhere; }
+@media (min-width:1150px) {
+    .paper-page:has(.paper-group.has-side) { max-width:1480px; }
+    .paper-page .paper-group.has-side { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:1rem; align-items:start; }
+    .paper-page .paper-group.has-side > .paper-side { position:sticky; top:var(--paper-sticky-offset,70px); max-height:calc(100dvh - var(--paper-sticky-offset,70px) - 1rem); overflow:auto; }
+    .paper-page .paper-group.has-side .paper-prompt { margin-top:0; }
+}

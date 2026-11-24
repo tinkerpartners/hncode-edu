@@ -1,6 +1,6 @@
 {% extends "quiz/paper/base.html" %}
 {% from "quiz/paper/import-guide.html" import import_guide, label_fields with context %}
-{% block js_media %}<script defer src="{{ static('quiz_paper_edit.js') }}?v=20261125e"></script>{% endblock %}
+{% block js_media %}<script defer src="{{ static('quiz_paper_edit.js') }}?v=20261125f"></script>{% endblock %}
 {% block paper_content %}
   <div id="paper-builder" class="pe" data-save="{{ url('paper_save', quiz.code) }}" data-import="{{ url('paper_import', quiz.code) }}" data-bank="{{ url('paper_bank', quiz.code) }}" data-revision="{{ draft.revision }}"{% if can_draw %} data-draw="1"{% endif %}>
     <form id="paper-csrf" hidden>{% csrf_token %}</form>
@@ -41,7 +41,7 @@
         <span class="pe-grow"></span>
         <span id="paper-builder-check" hidden><button type="button" id="paper-open-issue" class="pe-filter"></button></span>
         <button type="button" id="paper-open-import"><i class="fa fa-upload" aria-hidden="true"></i> Nhập tệp</button>
-        <button type="button" id="paper-open-bank"><i class="fa fa-database" aria-hidden="true"></i> Ngân hàng</button>
+        <button type="button" id="paper-open-bank"><i class="fa fa-database" aria-hidden="true"></i> Lấy câu có sẵn</button>
         <details class="pe-menu pe-menu-end"><summary aria-label="Công cụ khác">⋯</summary><div class="pe-menu-list">
           <button type="button" id="paper-add-section" class="paper-quiet">Thêm phần mới</button>
           <a class="paper-button paper-quiet" href="{{ url('paper_import_review', quiz.code) }}">Xem dạng bảng</a>
@@ -91,12 +91,18 @@
         <button class="paper-primary" type="submit">Thêm vào đề</button>
       </form>
     </dialog>
-    <dialog class="paper-dialog" id="paper-bank-dialog">
-      <div class="paper-heading"><h2>Ngân hàng câu hỏi</h2><button type="button" data-close aria-label="Đóng">×</button></div>
-      <form id="paper-bank-search" class="paper-inline"><label><span class="paper-sr">Tìm câu</span><input name="q" placeholder="Tên, môn hoặc chủ đề"></label><button type="submit">Tìm</button></form>
+    <dialog class="paper-dialog pe-take-dialog" id="paper-bank-dialog" aria-labelledby="paper-take-title">
+      <div class="paper-heading"><h2 id="paper-take-title">Lấy câu có sẵn</h2><button type="button" data-close aria-label="Đóng">×</button></div>
+      <div class="pe-scope" role="group" aria-label="Nguồn câu">
+        <button type="button" data-take="papers" aria-pressed="true">Từ đề của tôi</button>
+        <button type="button" data-take="bank" aria-pressed="false">Từ ngân hàng</button>
+      </div>
+      <form id="paper-bank-search" class="paper-inline"><label class="pe-grow"><span class="paper-sr">Tìm</span><input name="q" placeholder="Tên đề hoặc nội dung câu"></label><button type="submit">Tìm</button></form>
+      <div class="paper-inline"><button type="button" id="paper-take-back" class="paper-quiet" hidden>← Danh sách đề</button><strong id="paper-take-from"></strong></div>
       <label>Thêm vào phần<select id="paper-bank-section"></select></label>
       <p id="paper-bank-status" role="status"></p>
-      <ul id="paper-bank-items" class="paper-list"></ul>
+      <ul id="paper-bank-items" class="paper-list pe-take-list"></ul>
+      <div class="paper-inline" id="paper-take-bar" hidden><button type="button" id="paper-take-run" class="paper-primary">Thêm vào đề</button><button type="button" id="paper-take-all" class="paper-quiet">Chọn tất cả</button></div>
     </dialog>
     <dialog class="paper-dialog" id="paper-bank-save-dialog">
       <form id="paper-bank-save-form" class="paper-form">

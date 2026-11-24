@@ -1,7 +1,7 @@
 {% extends "quiz/workspace.html" %}
 {% from "quiz/paper/import-guide.html" import label_fields with context %}
 {% set workspace_tab = 'questions' %}
-{% block workspace_actions %}<a class="paper-button" href="{{ url('question_bank_list') }}?kind=groups">Về danh sách đã lưu</a>{% endblock %}
+{% block workspace_actions %}<a class="paper-button" href="{{ url('question_bank_list') }}">Về Ngân hàng</a>{% endblock %}
 {% block workspace_content %}
 <section class="paper-card">
   <form method="post" class="paper-form">

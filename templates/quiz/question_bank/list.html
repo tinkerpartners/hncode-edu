@@ -8,14 +8,8 @@
 {% endblock %}
 {% block workspace_content %}
   <section class="paper-card quiz-workspace-panel">
-    {% if not in_contest %}
-      <nav class="quiz-workspace-subnav" aria-label="Nội dung ngân hàng">
-        <a class="paper-button{{ ' paper-primary' if not show_groups }}" href="{{ url('question_bank_list') }}"{% if not show_groups %} aria-current="page"{% endif %}>Câu hỏi</a>
-        <a class="paper-button{{ ' paper-primary' if show_groups }}" href="{{ url('question_bank_list') }}?kind=groups"{% if show_groups %} aria-current="page"{% endif %}>Câu và cụm đã lưu</a>
-      </nav>
-    {% endif %}
-    <form class="quiz-workspace-filters{% if not show_groups %} quiz-compact-filters{% endif %}" id="filter-form" method="get">
-      <label>{{ 'Tìm mục đã lưu' if show_groups else 'Tìm câu hỏi' }}<input type="search" id="search-question" name="search" value="{{ search or '' }}" placeholder="Tên, kiến thức hoặc thẻ"></label>
+    <form class="quiz-workspace-filters quiz-compact-filters" id="filter-form" method="get">
+      <label>Tìm câu hoặc cụm<input type="search" id="search-question" name="search" value="{{ search or '' }}" placeholder="Tên, kiến thức hoặc thẻ"></label>
       {% if show_groups %}<input type="hidden" name="kind" value="groups">{% endif %}
       <label>Dạng câu hỏi<select name="type" id="question-type">
         <option value="">Tất cả dạng</option>
@@ -41,11 +35,11 @@
         <thead><tr><th scope="col">STT</th><th scope="col">Câu hoặc cụm</th><th scope="col">Phân loại</th><th scope="col">Dạng</th><th scope="col">Hiển thị</th><th scope="col">Thao tác</th></tr></thead>
         <tbody>{% for item in questions %}<tr>
           <td class="quiz-table-index" data-label="STT">{{ loop.index + page_obj.start_index() - 1 }}</td>
-          <td class="quiz-table-title" data-label="Câu hoặc cụm"><a class="quiz-workspace-name" href="{{ url('paper_saved_group', item.pk) if show_groups else url('question_bank_detail', item.pk) }}">{{ item.title }}</a><small class="quiz-table-meta">#{{ item.pk }}</small></td>
+          <td class="quiz-table-title" data-label="Câu hoặc cụm"><a class="quiz-workspace-name" href="{{ url('paper_saved_group', item.pk) if item.saved else url('question_bank_detail', item.pk) }}">{{ item.title }}</a></td>
           <td data-label="Phân loại">{{ item.subject or '—' }}{% if item.topic %}<small class="quiz-table-meta">{{ item.topic }}</small>{% endif %}{% if item.tags %}<small class="quiz-table-meta">{{ item.tags }}</small>{% endif %}</td>
-          <td data-label="Dạng">{{ paper_kinds.get(item.kind, 'Cụm ngữ liệu') if show_groups else item.get_question_type_display() }}</td>
-          <td data-label="Hiển thị">{{ 'Cá nhân' if show_groups else ('Công khai' if item.is_public else 'Riêng tư') }}</td>
-          <td class="quiz-table-actions" data-label="Thao tác">{% if show_groups %}<a class="paper-button" href="{{ url('paper_saved_group', item.pk) }}">Quản lý</a>{% elif item.may_edit %}<a class="paper-button" href="{{ url('question_bank_edit', item.pk) }}">Sửa câu</a>{% else %}<a class="paper-button" href="{{ url('question_bank_detail', item.pk) }}">Xem câu</a>{% endif %}</td>
+          <td data-label="Dạng">{{ paper_kinds.get(item.kind, 'Cụm ngữ liệu') if item.saved else item.get_question_type_display() }}</td>
+          <td data-label="Hiển thị">{{ 'Cá nhân' if item.saved else ('Công khai' if item.is_public else 'Riêng tư') }}</td>
+          <td class="quiz-table-actions" data-label="Thao tác">{% if item.saved %}<a class="paper-button" href="{{ url('paper_saved_group', item.pk) }}">Quản lý</a>{% elif item.may_edit %}<a class="paper-button" href="{{ url('question_bank_edit', item.pk) }}">Sửa câu</a>{% else %}<a class="paper-button" href="{{ url('question_bank_detail', item.pk) }}">Xem câu</a>{% endif %}</td>
         </tr>{% else %}<tr><td colspan="6" class="quiz-empty">Không có câu hoặc cụm phù hợp.</td></tr>{% endfor %}</tbody>
       </table>
     </div>

@@ -153,3 +153,11 @@ docker network connect hncode-tikz <container web>
 ```
 
 Đặt biến môi trường `QUIZ_TIKZ_URL=http://hncode-quiz-tikz:8080/` cho web. Không đặt thì nút dựng hình ẩn và giáo viên dán ảnh thay thế. Yêu cầu dựng có thể mất tới khoảng 110 giây, cần đối chiếu thời hạn của uWSGI/nginx trước khi đưa lên máy chủ.
+
+## Quản lý theo đề
+
+Đề là đơn vị làm việc. **Lấy câu có sẵn** trong trang soạn chép câu hoặc cả cụm từ đề mình quản lý hoặc từ ngân hàng, kèm bản sao ảnh; sửa nguồn về sau không đổi đề đã chép. Ngân hàng là một danh sách gồm câu lẻ và cụm đã lưu.
+
+## Xem lại bài
+
+Khi đề cho xem điểm từng câu hoặc đáp án và kết quả đã công bố, học sinh thấy lại đề, câu trả lời của mình và lọc câu chưa đúng. Đáp án và lời giải chỉ hiện khi bật **Đáp án và lời giải**. Trên màn hình rộng, ngữ liệu dài nằm cạnh câu hỏi khi làm bài và xem lại.

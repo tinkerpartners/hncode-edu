@@ -1,4 +1,14 @@
 {% extends "quiz/paper/base.html" %}
+{% block js_media %}<script>
+  document.addEventListener('DOMContentLoaded', () => {
+    const box = document.getElementById('paper-only-wrong');
+    if (!box) return;
+    box.addEventListener('change', () => {
+      for (const card of document.querySelectorAll('.paper-review .paper-question')) card.hidden = box.checked && card.dataset.state === 'right';
+      for (const group of document.querySelectorAll('.paper-review .paper-group')) group.hidden = ![...group.querySelectorAll('.paper-question')].some(card => !card.hidden);
+    });
+  });
+</script>{% endblock %}
 {% block paper_content %}
   <header class="paper-heading"><div><a class="paper-back" href="{{ source_url }}">← {{ source }}</a><h1>{{ session.version.data.get('title', quiz.title) }}</h1></div><span class="paper-chip">Đã nộp</span></header>
   <section class="paper-card">
@@ -8,15 +18,39 @@
     {% else %}<h2>Đã ghi nhận bài làm</h2><p>Kết quả chưa được công bố.</p>{% endif %}
   </section>
   {% if details %}
-    <section class="paper-card">
-      <h2>Chi tiết bài làm</h2>
-      <ul class="paper-list paper-result-details">{% for item in details %}<li><div><strong>Câu {{ item.ordinal }}</strong>
-        {% if item.given %}<p>Bạn chọn <span>{{ item.given }}</span></p>{% endif %}
-        {% if item.key %}<p>Đáp án <strong>{{ item.key }}</strong></p>{% endif %}
-        {% if item.explanation %}{{ item.explanation|safe }}{% endif %}
-        {% if item.comment %}<p class="paper-teacher-comment"><strong>Nhận xét của giáo viên</strong><br>{{ item.comment }}</p>{% endif %}
-      </div><span>{{ item.earned if item.earned is not none else 'Chờ chấm' }} / {{ item.points }}</span></li>{% endfor %}</ul>
-    </section>
+    <div class="paper-review">
+      <div class="paper-heading"><h2>Xem lại bài làm</h2><label class="paper-check"><input type="checkbox" id="paper-only-wrong"> Chỉ câu chưa đúng</label></div>
+      {% for section in details %}
+        {% if details|length > 1 %}<h3>{{ section.title }}</h3>{% endif %}
+        {% for block in section.blocks %}
+          <div class="paper-group{{ ' has-side' if block.prompt_html|length > 600 }}">
+            {% if block.title or block.prompt_html or block.audio %}<div class="paper-side"><div class="paper-prompt">{% if block.title %}<h3>{{ block.title }}</h3>{% endif %}{{ block.prompt_html|safe }}{% if block.audio %}<audio controls preload="none" src="{{ block.audio.url }}"></audio>{% endif %}</div></div>{% endif %}
+            <div class="paper-items">
+            {% for q in block['items'] %}
+              <article class="paper-question" data-state="{{ q.state }}">
+                <header><strong>Câu {{ q.ordinal }}</strong><span class="paper-mark is-{{ q.state }}">{{ {'right': 'Đúng', 'wrong': 'Chưa đúng', 'partly': 'Đúng một phần', 'pending': 'Chờ chấm'}[q.state] }}</span><span>{{ q.detail.earned if q.detail.earned is not none else '—' }} / {{ q.points }}</span></header>
+                {{ q.body_html|safe }}
+                {% if q.kind in ('MC', 'MA', 'TF') %}
+                  <ul class="paper-review-options">{% for option in q.options %}
+                    <li class="{{ 'is-right' if option.right }}{{ ' is-given' if option.given }}">{% if q.kind != 'TF' and not q.bare %}<span class="paper-letter">{{ 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[loop.index0] }}</span>{% endif %}<div>{{ option.html|safe }}</div>{% if option.given %}<em>Bạn chọn</em>{% endif %}{% if option.right %}<em>✓ Đáp án</em>{% endif %}</li>
+                  {% endfor %}</ul>
+                {% elif q.kind == 'TG' %}
+                  <ul class="paper-review-options">{% for option in q.options %}
+                    <li class="{{ 'is-right' if option.truth is not none and option.said == option.truth }}"><div>{{ option.html|safe }}</div><em>Bạn: {{ 'Đúng' if option.said is sameas true else ('Sai' if option.said is sameas false else 'bỏ trống') }}</em>{% if option.truth is not none %}<em>Đáp án: {{ 'Đúng' if option.truth else 'Sai' }}</em>{% endif %}</li>
+                  {% endfor %}</ul>
+                {% else %}
+                  <p>Bạn trả lời: {% if q.detail.given %}<span class="paper-essay-inline">{{ q.detail.given }}</span>{% else %}<em>bỏ trống</em>{% endif %}</p>
+                  {% if q.detail.key %}<p>Đáp án: <strong>{{ q.detail.key }}</strong></p>{% endif %}
+                {% endif %}
+                {% if q.detail.explanation %}<details class="paper-solution"{{ ' open' if q.state != 'right' }}><summary>Lời giải</summary>{{ q.detail.explanation|safe }}</details>{% endif %}
+                {% if q.detail.comment %}<p class="paper-teacher-comment"><strong>Nhận xét của giáo viên</strong><br>{{ q.detail.comment }}</p>{% endif %}
+              </article>
+            {% endfor %}
+            </div>
+          </div>
+        {% endfor %}
+      {% endfor %}
+    </div>
   {% endif %}
   <a class="paper-button" href="{{ url('quiz_my_attempts') }}">Bài đã làm</a>
 {% endblock %}

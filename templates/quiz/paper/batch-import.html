@@ -4,7 +4,7 @@
 {% block media %}{{ super() }}<link rel="stylesheet" href="{{ static('quiz_import_table.css') }}?v=20261124q7">{% endblock %}
 {% block js_media %}<script defer src="{{ static('quiz_import_table.js') }}?v=20261124q70261124q3"></script>{% endblock %}
 {% block workspace_actions %}
-  {% if mode == 'bank' %}<a class="paper-button" href="{{ url('question_bank_list') }}?kind=groups">Về Ngân hàng</a>
+  {% if mode == 'bank' %}<a class="paper-button" href="{{ url('question_bank_list') }}">Về Ngân hàng</a>
   {% else %}<a class="paper-button" href="{{ url('paper_library') }}">Về Kho đề</a>{% endif %}
 {% endblock %}
 {% block workspace_content %}

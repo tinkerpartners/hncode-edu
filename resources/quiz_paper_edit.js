@@ -611,8 +611,8 @@
         return node;
     }
 
-    async function paintAll() {
-        const nodes = [...byId('paper-sections').querySelectorAll('.pe-rich')].filter(n => n.peSource);
+    async function paintAll(area = byId('paper-sections')) {
+        const nodes = [...area.querySelectorAll('.pe-rich')].filter(n => n.peSource);
         const wanted = [...new Set(nodes.map(n => n.peSource))].filter(v => !rendered.has(v));
         try {
             for (let i = 0; i < wanted.length; i += 80) {
@@ -1289,46 +1289,147 @@
         if (next.scale10) byId('paper-scale').checked = data.scale10 = true;
     }
 
+    let takeFrom = 'papers';
+    let takePaper = null;
+
+    function addGroup(section, group, item) {
+        const existing = section.groups.flatMap(g => g.questions);
+        group.id = nextId(section.groups, 'g');
+        for (const q of group.questions) {
+            q.id = newQuestion(section).id;
+            while (existing.some(old => old.id === q.id)) q.id = String(Number(q.id) + 1);
+            existing.push(q);
+        }
+        section.groups.push(group);
+        if (item?.source === 'paper') bankOrigins.set(group, item);
+        selected = group.questions[0] || selected;
+    }
+
+    function takeSection() {
+        return data.sections[Number(byId('paper-bank-section').value)] || ensureSection();
+    }
+
+    function finishTake(count) {
+        if (scope !== 'q') setScope('q');
+        editing = selected;
+        renderAgain();
+        byId('paper-bank-dialog').close();
+        message('Đã thêm ' + count + ' mục.');
+    }
+
+    function countTaken() {
+        const count = byId('paper-bank-items').querySelectorAll('input:checked').length;
+        byId('paper-take-run').textContent = count ? 'Thêm ' + count + ' mục vào đề' : 'Chọn câu để thêm';
+        byId('paper-take-run').disabled = !count;
+    }
+
     async function fetchBank() {
-        const input = byId('paper-bank-search').querySelector('[name=q]');
+        const field = byId('paper-bank-search').querySelector('[name=q]');
         const status = byId('paper-bank-status');
         const list = byId('paper-bank-items');
+        field.placeholder = takeFrom === 'bank' ? 'Tên, môn hoặc chủ đề' : takePaper ? 'Nội dung câu trong đề này' : 'Tên đề hoặc nội dung câu';
+        byId('paper-take-back').hidden = !takePaper;
+        byId('paper-take-bar').hidden = true;
         status.textContent = 'Đang tìm…';
+        list.replaceChildren();
         try {
-            const response = await api(root.dataset.bank + '?q=' + encodeURIComponent(input.value));
-            list.replaceChildren();
-            status.textContent = response.items.length ? '' : 'Không tìm thấy câu hoặc cụm.';
-            for (const item of response.items) {
-                const row = element('li');
-                const left = element('div');
-                left.append(element('strong', item.title), element('small', [item.subject, item.topic, item.tags].filter(Boolean).join(' · ')));
-                const right = element('div', null, 'paper-inline');
-                right.append(action('Thêm', async () => {
-                    const section = data.sections[Number(byId('paper-bank-section').value)] || ensureSection();
-                    try {
-                        const {group} = await api(root.dataset.bank, {action: 'load', id: item.id, source: item.source});
-                        const existing = section.groups.flatMap(g => g.questions);
-                        group.id = nextId(section.groups, 'g');
-                        for (const q of group.questions) {
-                            if (existing.some(old => old.id === q.id)) q.id = nextId(existing, 'q');
-                            existing.push(q);
-                        }
-                        section.groups.push(group);
-                        if (item.source === 'paper') bankOrigins.set(group, item);
-                        renderAgain();
-                        byId('paper-bank-dialog').close();
-                    } catch (err) { status.textContent = err.message; }
-                }));
-                if (item.source === 'paper') right.append(action('Xóa', async () => {
-                    if (!window.confirm('Xóa mục này khỏi ngân hàng?')) return;
-                    try { await api(root.dataset.bank, {action: 'remove', id: item.id}); await fetchBank(); }
-                    catch (err) { status.textContent = err.message; }
-                }, 'paper-quiet paper-danger'));
-                row.append(left, right);
-                list.append(row);
-            }
+            const query = new URLSearchParams({q: field.value});
+            if (takeFrom === 'papers') query.set('from', 'papers');
+            if (takePaper) query.set('paper', takePaper);
+            const response = await api(root.dataset.bank + '?' + query);
+            byId('paper-take-from').textContent = response.title || '';
+            if (response.papers) showPapers(list, response.papers);
+            else if (response.groups) showGroups(list, response.groups);
+            else showBank(list, response.items);
+            status.textContent = list.children.length ? '' : 'Không tìm thấy mục phù hợp.';
         } catch (err) { status.textContent = err.message; }
     }
+
+    function showPapers(list, papers) {
+        for (const paper of papers) {
+            const row = element('li');
+            const left = element('div');
+            left.append(element('strong', paper.title), element('small', paper.subject));
+            row.append(left, action('Xem câu', () => { takePaper = paper.code; fetchBank(); }));
+            list.append(row);
+        }
+    }
+
+    function showGroups(list, groups) {
+        for (const group of groups) {
+            const row = element('li');
+            const label = element('label', null, 'pe-take-row');
+            const box = element('input');
+            box.type = 'checkbox';
+            box.peAt = group.at;
+            box.addEventListener('change', countTaken);
+            const left = element('div');
+            left.append(element('strong', group.label), element('small', [group.part, group.kind].filter(Boolean).join(' · ')), paint(element('div'), group.hint));
+            label.append(box, left);
+            row.append(label);
+            list.append(row);
+        }
+        byId('paper-take-bar').hidden = !groups.length;
+        countTaken();
+        paintAll(list);
+    }
+
+    function showBank(list, items) {
+        for (const item of items) {
+            const row = element('li');
+            const left = element('div');
+            left.append(element('strong', item.title), element('small', [item.subject, item.topic, item.tags].filter(Boolean).join(' · ')));
+            const right = element('div', null, 'paper-inline');
+            right.append(action('Thêm', async () => {
+                try {
+                    const {group} = await api(root.dataset.bank, {action: 'load', id: item.id, source: item.source});
+                    addGroup(takeSection(), group, item);
+                    finishTake(1);
+                } catch (err) { byId('paper-bank-status').textContent = err.message; }
+            }));
+            if (item.source === 'paper') right.append(action('Xóa', async () => {
+                if (!window.confirm('Xóa mục này khỏi ngân hàng?')) return;
+                try { await api(root.dataset.bank, {action: 'remove', id: item.id}); await fetchBank(); }
+                catch (err) { byId('paper-bank-status').textContent = err.message; }
+            }, 'paper-quiet paper-danger'));
+            row.append(left, right);
+            list.append(row);
+        }
+    }
+
+    byId('paper-take-run').addEventListener('click', async () => {
+        const chosen = [...byId('paper-bank-items').querySelectorAll('input:checked')];
+        const button = byId('paper-take-run');
+        const section = takeSection();
+        button.disabled = true;
+        let done = 0;
+        try {
+            for (const box of chosen) {
+                byId('paper-bank-status').textContent = 'Đang thêm ' + (done + 1) + ' / ' + chosen.length + '…';
+                const {group} = await api(root.dataset.bank, {action: 'load', source: 'draft', paper: takePaper, at: box.peAt});
+                addGroup(section, group);
+                box.checked = false;
+                done++;
+            }
+            finishTake(done);
+        } catch (err) {
+            if (done) renderAgain();
+            byId('paper-bank-status').textContent = (done ? 'Đã thêm ' + done + ' mục. ' : '') + err.message;
+        } finally { countTaken(); }
+    });
+    byId('paper-take-all').addEventListener('click', () => {
+        const boxes = [...byId('paper-bank-items').querySelectorAll('input')];
+        const all = boxes.every(box => box.checked);
+        for (const box of boxes) box.checked = !all;
+        countTaken();
+    });
+    byId('paper-take-back').addEventListener('click', () => { takePaper = null; fetchBank(); });
+    for (const button of root.querySelectorAll('[data-take]')) button.addEventListener('click', () => {
+        takeFrom = button.dataset.take;
+        takePaper = null;
+        for (const other of root.querySelectorAll('[data-take]')) other.setAttribute('aria-pressed', other === button);
+        fetchBank();
+    });
 
     byId('paper-open-issue').addEventListener('click', () => {
         onlyIssues = !onlyIssues;

@@ -10,7 +10,7 @@ from django.contrib.auth.views import redirect_to_login
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from django.db.models import Q, Max, Avg, Count, Exists, OuterRef, Value
+from django.db.models import Q, Max, Avg, Count, Exists, F, OuterRef, Value
 from django.http import (
     Http404,
     HttpResponse,
@@ -351,7 +351,10 @@ class QuestionBankList(
                 )
             return groups.defer("data")
 
-        queryset = QuizQuestion.objects.all()
+        if question_type == "group" and not self.in_contest:
+            queryset = QuizQuestion.objects.none()
+        else:
+            queryset = QuizQuestion.objects.all()
 
         # In contest mode, show only questions from quizzes in the current contest
         if self.in_contest:
@@ -393,7 +396,7 @@ class QuestionBankList(
             queryset = queryset.filter(subject__iexact=subject)
 
         # Filter by question type
-        if question_type:
+        if question_type and question_type != "group":
             queryset = queryset.filter(question_type=question_type)
 
         # Filter by author
@@ -416,7 +419,70 @@ class QuestionBankList(
                     Q(authors=profile) | Q(curators=profile)
                 )
             )
-        return queryset.annotate(may_edit=may_edit).order_by("-created_at", "-pk")
+        queryset = queryset.annotate(may_edit=may_edit).order_by("-created_at", "-pk")
+        if self.in_contest or self.request.GET.get("kind") == "questions" or author:
+            return queryset
+        return self._with_saved_groups(queryset, search, subject, question_type)
+
+    def _with_saved_groups(self, queryset, search, subject, question_type):
+        """One list: single questions and the clusters saved from papers."""
+        groups = QuizPaperBankItem.objects.filter(owner=self.request.profile)
+        if self.request.GET.get("public") == "true":
+            groups = groups.none()
+        if search:
+            groups = groups.filter(
+                Q(title__icontains=search)
+                | Q(subject__icontains=search)
+                | Q(topic__icontains=search)
+                | Q(tags__icontains=search)
+            )
+        if subject:
+            groups = groups.filter(subject__iexact=subject)
+        if question_type:
+            groups = groups.filter(
+                kind="" if question_type == "group" else question_type
+            )
+        rows = (
+            queryset.order_by()
+            .annotate(stamp=F("created_at"), saved=Value(0))
+            .values_list("stamp", "pk", "saved")
+        )
+        # Paged as ids in one query; only the rows of the page are loaded.
+        return rows.union(
+            groups.order_by()
+            .annotate(stamp=F("updated_at"), saved=Value(1))
+            .values_list("stamp", "pk", "saved")
+        ).order_by("-stamp", "-pk")
+
+    def _load_rows(self, rows):
+        rows = list(rows)
+        if rows and not isinstance(rows[0], tuple):
+            for row in rows:
+                row.saved = isinstance(row, QuizPaperBankItem)
+            return rows
+        profile = self.request.profile
+        may_edit = Value(True)
+        if not self.request.user.is_superuser:
+            may_edit = Exists(
+                QuizQuestion.objects.filter(pk=OuterRef("pk")).filter(
+                    Q(authors=profile) | Q(curators=profile)
+                )
+            )
+        questions = QuizQuestion.objects.annotate(may_edit=may_edit).in_bulk(
+            [pk for _, pk, saved in rows if not saved]
+        )
+        groups = (
+            QuizPaperBankItem.objects.filter(owner=profile)
+            .defer("data")
+            .in_bulk([pk for _, pk, saved in rows if saved])
+        )
+        found = []
+        for _, pk, saved in rows:
+            row = (groups if saved else questions).get(pk)
+            if row is not None:
+                row.saved = bool(saved)
+                found.append(row)
+        return found
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -437,7 +503,8 @@ class QuestionBankList(
         ) or self.request.user.has_perm("judge.add_quizquestion")
         from judge.utils.quiz_paper import KINDS
 
-        if context["show_groups"]:
+        context["questions"] = self._load_rows(context["questions"])
+        if not self.in_contest:
             context["question_types"] = [("group", "Cụm ngữ liệu"), *KINDS.items()]
         context["paper_kinds"] = KINDS
         if self.in_contest:

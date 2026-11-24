@@ -1451,12 +1451,133 @@ def _ordinary_group(question):
     return {"id": f"bank{question.id}", "title": "", "prompt": "", "questions": [q]}
 
 
+def _own_papers(request):
+    return editable_quizzes(request.user).filter(is_sectioned=True)
+
+
+def _draft_groups(data):
+    """Yield every readable group of a draft with its position."""
+    sections = data.get("sections") if isinstance(data, dict) else None
+    for si, section in enumerate(sections if isinstance(sections, list) else []):
+        groups = section.get("groups") if isinstance(section, dict) else None
+        for gi, group in enumerate(groups if isinstance(groups, list) else []):
+            found = group.get("questions") if isinstance(group, dict) else None
+            if isinstance(found, list) and all(isinstance(q, dict) for q in found):
+                yield si, gi, section, group
+
+
+def _group_text(group):
+    return " ".join(
+        str(part or "")
+        for part in [group.get("title"), group.get("prompt")]
+        + [
+            part
+            for q in group["questions"]
+            for part in (
+                [q.get("body"), q.get("topic"), q.get("tags")]
+                + [o.get("text") for o in q.get("options") or [] if isinstance(o, dict)]
+            )
+        ]
+    )
+
+
+def _paper_source(request, quiz):
+    """List papers to take from, or the questions of one paper."""
+    search = request.GET.get("q", "").strip()[:100]
+    needle = search.casefold()
+    chosen = request.GET.get("paper", "").strip()
+    if chosen:
+        source = get_object_or_404(_own_papers(request), code=chosen)
+        draft = get_object_or_404(QuizPaperDraft, quiz=source)
+        rows = []
+        number = 0
+        for si, gi, section, group in _draft_groups(draft.data):
+            first = number + 1
+            number += len(group["questions"])
+            if needle and needle not in _group_text(group).casefold():
+                continue
+            body = str(
+                (group["questions"][0].get("body") if group["questions"] else "") or ""
+            )
+            cluster = bool(group.get("prompt") or len(group["questions"]) > 1)
+            rows.append(
+                {
+                    "at": [si, gi],
+                    "label": (
+                        f"Câu {first}–{number}" if number > first else f"Câu {first}"
+                    ),
+                    "kind": (
+                        f"Cụm {len(group['questions'])} câu"
+                        if cluster
+                        else KINDS.get(group["questions"][0].get("kind"), "")
+                    ),
+                    "part": str(section.get("title") or ""),
+                    "hint": str((group.get("prompt") if cluster else body) or body)[
+                        :220
+                    ],
+                }
+            )
+        return {"title": source.title, "groups": rows[:400]}
+    papers = _own_papers(request).exclude(pk=quiz.pk).order_by("-id")
+    if not search:
+        found = list(papers[:30])
+    else:
+        found = list(
+            papers.filter(
+                Q(title__icontains=search)
+                | Q(subject__icontains=search)
+                | Q(topic__icontains=search)
+                | Q(tags__icontains=search)
+            )[:30]
+        )
+        known = {p.pk for p in found}
+        # Recent drafts are also searched by the text of their questions.
+        recent = QuizPaperDraft.objects.filter(
+            quiz_id__in=list(papers.values_list("pk", flat=True)[:60])
+        ).select_related("quiz")
+        for draft in recent:
+            if draft.quiz_id not in known and any(
+                needle in _group_text(group).casefold()
+                for *_, group in _draft_groups(draft.data)
+            ):
+                found.append(draft.quiz)
+    return {
+        "papers": [
+            {
+                "code": p.code,
+                "title": p.title,
+                "subject": " · ".join(v for v in (p.subject, p.topic) if v),
+            }
+            for p in found
+        ]
+    }
+
+
+def _take_group(request, quiz, data):
+    """Copy one question or cluster, with its pictures, from another draft."""
+    source = get_object_or_404(_own_papers(request), code=str(data.get("paper", "")))
+    draft = get_object_or_404(QuizPaperDraft, quiz=source)
+    at = data.get("at")
+    group = next(
+        (g for si, gi, _, g in _draft_groups(draft.data) if [si, gi] == at), None
+    )
+    if group is None:
+        raise PaperError("Đề nguồn vừa thay đổi. Mở lại danh sách câu.")
+    group = json.loads(json.dumps(group, ensure_ascii=False))
+    for q in group["questions"]:
+        q.pop("source", None)
+    tokens = set(ASSET.findall(json.dumps(group, ensure_ascii=False)))
+    return _copy_assets(quiz, group, source.paper_assets.filter(token__in=tokens))
+
+
 @login_required
 @require_http_methods(["GET", "POST"])
 def bank(request, code):
     quiz = get_paper(code)
     editor(request, quiz)
     if request.method == "GET":
+        if request.GET.get("from") == "papers":
+            return private(JsonResponse(_paper_source(request, quiz)))
         search = request.GET.get("q", "").strip()[:100]
         subject = request.GET.get("subject", "").strip()[:100]
         items = _bank(request)
@@ -1543,6 +1664,10 @@ def bank(request, code):
                 get_object_or_404(_bank(request), pk=data.get("id")).delete()
                 return private(JsonResponse({"ok": True}))
             if action == "load":
+                if data.get("source") == "draft":
+                    return private(
+                        JsonResponse({"group": _take_group(request, quiz, data)})
+                    )
                 if data.get("source") == "quiz":
                     group = _ordinary_group(
                         get_object_or_404(_ordinary_bank(request), pk=data.get("id"))
@@ -1902,12 +2027,29 @@ def _inline_blanks(html, count, answer):
     return str(tree), True
 
 
-def display(quiz, paper, layout, answers=None, session_results=None, work_session=None):
+def display(
+    quiz,
+    paper,
+    layout,
+    answers=None,
+    session_results=None,
+    work_session=None,
+    review_session=None,
+):
     answers = answers or {}
     sections = []
     ordinal = 0
     render = lru_cache(maxsize=256)(
-        lambda value: _html(quiz, value, work_session=work_session) if value else ""
+        lambda value: (
+            _html(
+                quiz,
+                value,
+                review_session=review_session,
+                work_session=work_session,
+            )
+            if value
+            else ""
+        )
     )
     for section in paper["sections"]:
         sl = layout[section["id"]]
@@ -1937,7 +2079,15 @@ def display(quiz, paper, layout, answers=None, session_results=None, work_sessio
                     "url": reverse(
                         "paper_asset", args=[quiz.code, group["audio"]["asset"][6:]]
                     )
-                    + (f"?work={work_session}" if work_session is not None else ""),
+                    + (
+                        f"?work={work_session}"
+                        if work_session is not None
+                        else (
+                            f"?review={review_session}"
+                            if review_session is not None
+                            else ""
+                        )
+                    ),
                 }
             sections[-1]["blocks"].append(block)
             for q in group["questions"]:
@@ -2203,6 +2353,47 @@ def _review_details(quiz, session, show_keys):
     ]
 
 
+def _review_sections(quiz, session, show_keys):
+    """The paper as the student saw it, with the answer given to each question."""
+    details = {d["ordinal"]: d for d in _review_details(quiz, session, show_keys)}
+    by_id = {qid: q for qid, q, _ in index_in_order(session)}
+    sections = display(
+        quiz,
+        session.version.data,
+        session.layout,
+        session.answers,
+        session_results=session.results["questions"],
+        review_session=session.pk,
+    )
+    for section in sections:
+        for block in section["blocks"]:
+            for item in block["items"]:
+                detail = details[item["ordinal"]]
+                q = by_id[item["key"]]
+                given = session.answers.get(item["key"])
+                key = q.get("key") if show_keys else None
+                earned = detail["earned"]
+                item["detail"] = detail
+                item["state"] = (
+                    "pending"
+                    if earned is None
+                    else (
+                        "right"
+                        if Decimal(earned) >= Decimal(q["points"])
+                        else "wrong" if Decimal(earned) == 0 else "partly"
+                    )
+                )
+                for option in item["options"]:
+                    oid = option["id"]
+                    if q["kind"] in {"MC", "MA", "TF"}:
+                        option["given"] = bool(given) and oid in given
+                        option["right"] = bool(key) and oid in key
+                    elif q["kind"] == "TG":
+                        option["said"] = (given or {}).get(oid)
+                        option["truth"] = (key or {}).get(oid)
+    return sections
+
+
 def index_in_order(session):
     for section in session.version.data["sections"]:
         sid = section["id"]
@@ -2263,7 +2454,7 @@ def result(request, code, pk):
             )
         review = session.version.data.get("review", {})
         if review.get("correctness") or review.get("answers"):
-            details = _review_details(quiz, session, review.get("answers"))
+            details = _review_sections(quiz, session, review.get("answers"))
     return page(
         request,
         "result",
@@ -2303,10 +2494,21 @@ def asset(request, code, token):
         if not (
             session.finished_at
             and _visible(request, quiz, session)
-            and data.get("review", {}).get("answers")
-            and any(
-                str(token) in ASSET.findall(q["explanation"])
-                for _, _, q in questions(data)
+            and (
+                (
+                    data.get("review", {}).get("answers")
+                    and any(
+                        str(token) in ASSET.findall(q["explanation"])
+                        for _, _, q in questions(data)
+                    )
+                )
+                or (
+                    (
+                        data.get("review", {}).get("answers")
+                        or data.get("review", {}).get("correctness")
+                    )
+                    and str(token) in data.get("assets", [])
+                )
             )
         ):
             raise Http404
