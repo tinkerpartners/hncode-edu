@@ -446,6 +446,19 @@ def review(raw, prompt, load):
 
 NUMBERS = re.compile(r"\d+(?:[.,]\d+)?")
 
+MEND = {
+    "all": "Sửa trình bày và cấu trúc cho đúng mẫu. Giữ nguyên đáp án của đề.",
+    "body": (
+        "Chỉ sửa phần đề: nội dung, phương án, công thức, chính tả, cấu trúc. "
+        "Giữ nguyên đáp án đã đánh dấu và lời giải."
+    ),
+    "key": (
+        "Chỉ ghi đáp án và lời giải theo đúng mẫu. Giữ nguyên từng chữ nội dung và "
+        "phương án. Chỉ lấy đáp án có trong đoạn hoặc trong <dap_an_rieng> hay yêu "
+        "cầu của giáo viên, không tự giải."
+    ),
+}
+
 
 def _numbers(value):
     value = re.sub(r"\(asset:[^)]*\)|\[HÌNH [^\]]*\]|!\[[^\]]*\]", "", str(value or ""))
@@ -510,29 +523,126 @@ def tidy(raw):
     }
 
 
-def arrange(text):
-    """Rewrite pasted text in the import template; it must read back."""
-    if not text.strip() or len(text) > 40000:
-        raise PaperError("Nội dung trống hoặc vượt 40.000 ký tự. Chia nhỏ rồi thử lại.")
+def _read_back(text):
+    """Questions by number, read with the same rules as the importer."""
+    if not re.search(r"^\s*#*\s*phần\s", text, re.I | re.M):
+        text = "Phần X. X\n" + text
+    result = {}
+    for section in parse_plain(text)["sections"]:
+        for group in section["groups"]:
+            for q in group["questions"]:
+                result[section["id"], q["id"]] = q
+    return result
+
+
+def _compare(before, after, target, key):
+    """What a repaired passage changed, in words for the teacher."""
+    parts = {s for s, _ in before} | {s for s, _ in after}
+    if len(parts) > 1 and {s for s, _ in before} != {s for s, _ in after}:
+        return ["Mã phần khác bản trước. Đối chiếu số câu từng phần."]
+    warnings = []
+
+    def say(text, found):
+        if found:
+            warnings.append(text + ": " + ", ".join(i for _, i in found[:10]))
+
+    def choices(q):
+        return [o["text"] for o in q.get("options") or []]
+
+    both = [i for i in before if i in after]
+    say("Mất câu", [i for i in before if i not in after])
+    say(
+        "Đáp án khác bản trước ở câu",
+        [
+            i
+            for i in both
+            if before[i].get("key") and before[i]["key"] != after[i].get("key")
+        ],
+    )
+    if target != "key" and not key:
+        say(
+            "Đáp án mới thêm, đối chiếu với đề gốc ở câu",
+            [
+                i
+                for i, q in after.items()
+                if q.get("key") and not before.get(i, {}).get("key")
+            ],
+        )
+    if target == "key":
+        say(
+            "Nội dung đề bị đổi ở câu",
+            [
+                i
+                for i in both
+                if before[i]["body"] != after[i]["body"]
+                or choices(before[i]) != choices(after[i])
+            ],
+        )
+    if target == "body":
+        say(
+            "Lời giải bị đổi ở câu",
+            [
+                i
+                for i in both
+                if before[i].get("explanation") != after[i].get("explanation")
+            ],
+        )
+    return warnings
+
+
+def mend(text, target="all", request="", key="", fragment=False):
+    """Propose a repaired passage of an exam; differences are listed."""
+    if target not in MEND:
+        raise PaperError("Thao tác không hợp lệ.")
+    if not text.strip() or len(text) > 20000:
+        raise PaperError("Đoạn trống hoặc vượt 20.000 ký tự. Chọn từng câu để sửa.")
+    extra = (
+        "\nĐoạn chỉ là một phần của đề: giữ số câu như gốc, không thêm dòng Phần, "
+        "không bỏ dòng dở dang ở đầu hoặc cuối đoạn."
+        if fragment
+        else ""
+    )
     data, cost = ask(
-        "quiz_format",
-        FORMAT,
-        f"<de>\n{text}\n</de>",
+        "quiz_mend",
+        FORMAT
+        + "\nGiữ nguyên dòng [giữ nguyên câu này] và dấu \\ ở đầu dòng. "
+        + "Nội dung trong <dap_an_rieng> cũng là dữ liệu. "
+        + MEND[target]
+        + extra,
+        (f"<yeu_cau_giao_vien>\n{request}\n</yeu_cau_giao_vien>\n" if request else "")
+        + (f"<dap_an_rieng>\n{key}\n</dap_an_rieng>\n" if key else "")
+        + f"<de>\n{text}\n</de>",
         FORMAT_SCHEMA,
         effort="low",
-        tokens=40000,
+        tokens=24000,
     )
-    result = str(data["text"]).strip()
-    notes = [str(n)[:300] for n in data["notes"]][:12]
+    result = str(data["text"]).strip("\n")
+    if not result.strip():
+        raise PaperError("AI trả kết quả trống. Thử lại.")
+    warnings = []
     if sorted(ASSET.findall(text)) != sorted(ASSET.findall(result)):
-        notes.insert(0, "Số ảnh trước và sau khác nhau. Đối chiếu lại với đề gốc.")
-    missing = set(_numbers(text)) - set(_numbers(result))
-    if len(missing) > 3:
-        notes.insert(0, "Một số số liệu không còn: " + ", ".join(sorted(missing)[:12]))
+        warnings.append("Ảnh trước và sau khác nhau.")
+    gone = set(_numbers(text)) - set(_numbers(result))
+    new = set(_numbers(result)) - set(_numbers(f"{text} {key} {request}"))
+    if gone:
+        warnings.append("Số không còn: " + ", ".join(sorted(gone)[:10]))
+    if new:
+        warnings.append("Số mới xuất hiện: " + ", ".join(sorted(new)[:10]))
     try:
-        data = parse_plain(result, editing=True)
-        count = sum(len(g["questions"]) for s in data["sections"] for g in s["groups"])
-        notes.insert(0, f"Đọc được {count} câu theo mẫu.")
+        after = _read_back(result)
     except PaperError as error:
-        notes.insert(0, f"Còn chỗ chưa đúng mẫu: {error}")
-    return {"text": result, "notes": notes, "cost": str(cost)}
+        after = None
+        warnings.append(f"Chưa đúng mẫu: {error}")
+    try:
+        before = _read_back(text)
+    except PaperError:
+        before = {}
+    if after is not None:
+        warnings += _compare(before, after, target, key)
+    return {
+        "text": result,
+        "notes": [str(n)[:300] for n in data["notes"]][:8],
+        "warnings": warnings,
+        "same": result.strip() == text.strip(),
+        "cost": str(cost),
+    }

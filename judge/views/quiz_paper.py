@@ -64,7 +64,7 @@ from judge.models import (
 )
 from judge.models.quiz import get_fill_blanks
 from judge.models.course import EDITABLE_ROLES
-from judge.utils import quiz_ai
+from judge.utils import quiz_ai, quiz_intake
 from judge.utils.permissions import can_use_ai_features
 from judge.utils.contest_strict import strict_quiz_gate, strict_session_ok
 from judge.utils.course_prerequisites import get_lesson_lock_status
@@ -316,6 +316,20 @@ def _generated_code(title):
     return f"{prefix}_{token_hex(3)}"
 
 
+def _unclear(data, warnings):
+    """Reading went wrong somewhere; a missing answer alone is not that."""
+    for _, _, question in questions(data):
+        if question.get("import_issues"):
+            return True
+        if question.get("key"):
+            try:
+                normalize_question(question)
+            except PaperError:
+                return True
+    lost = [re.match(r"(\d+) dòng ngoài câu hỏi", w) for w in warnings]
+    return any(int(m[1]) >= 20 for m in lost if m)
+
+
 def _create_uploaded_paper(request):
     upload = request.FILES.get("source")
     markdown_source = request.POST.get("markdown", "")
@@ -334,13 +348,28 @@ def _create_uploaded_paper(request):
             None,
         )
         Quiz.objects.filter(pk=quiz.pk).update(**quiz_labels(request.POST))
-        data, warnings = _read_paper(
-            quiz,
-            upload,
-            markdown_source,
-            request.FILES.get("key"),
-            main=request.POST.get("main_file"),
-        )
+        staged = None
+        try:
+            with transaction.atomic():
+                data, warnings = _read_paper(
+                    quiz,
+                    upload,
+                    markdown_source,
+                    request.FILES.get("key"),
+                    main=request.POST.get("main_file"),
+                )
+                unclear = request.POST.get("review") == "1" or _unclear(data, warnings)
+        except PaperError:
+            # Nothing readable yet: keep the text so it can be repaired.
+            unclear, data, warnings = True, {}, []
+        if unclear and "_source" not in data:
+            for part in (upload, request.FILES.get("key")):
+                if part:
+                    part.seek(0)
+            quiz.paper_assets.all().delete()
+            staged = _intake_text(
+                quiz, upload, markdown_source, request.FILES.get("key")
+            )
         meta = data.pop("_meta", {})
         if meta.get("title") and not given_title:
             quiz.title = meta["title"][:255]
@@ -356,6 +385,13 @@ def _create_uploaded_paper(request):
         if minutes and 0 < int(minutes[0]) <= 1440:
             data["minutes"] = int(minutes[0])
         draft = quiz.paper_draft
+        if staged:
+            # Questions are made from this text once the teacher accepts it.
+            minutes = data.get("minutes")
+            data = {**draft.data, "_intake": staged}
+            if minutes:
+                data["minutes"] = minutes
+            warnings = []
         draft.data = data
         draft.save(update_fields=["data"])
     return quiz, warnings
@@ -1015,9 +1051,9 @@ def _ai(request, quiz, data):
     if not quiz_ai.enabled():
         raise PaperError("Máy chủ chưa có khóa AI.")
     task, question = data.get("task"), data.get("question")
-    if task not in {"review", "tidy", "arrange"}:
+    if task not in {"review", "tidy", "mend"}:
         raise PaperError("Thao tác không hợp lệ.")
-    if task != "arrange" and (
+    if task != "mend" and (
         not isinstance(question, dict) or len(json.dumps(question)) > 120000
     ):
         raise PaperError("Câu hỏi không hợp lệ.")
@@ -1033,8 +1069,14 @@ def _ai(request, quiz, data):
     if lock is None:
         raise PaperError("AI đang xử lý các câu trước. Chờ một chút.")
     try:
-        if task == "arrange":
-            return quiz_ai.arrange(text(data.get("text", ""), 40000))
+        if task == "mend":
+            return quiz_ai.mend(
+                text(data.get("text", ""), 20000),
+                data.get("target"),
+                text(data.get("request", ""), 1000),
+                text(data.get("key", ""), 8000),
+                data.get("fragment") is True,
+            )
         if task == "tidy":
             return quiz_ai.tidy(question)
 
@@ -1049,6 +1091,30 @@ def _ai(request, quiz, data):
         raise PaperError("Câu hỏi có phần bị lỗi cấu trúc.") from error
     finally:
         cache.delete(lock)
+
+
+def _intake(data):
+    """Check exam text block by block before it becomes questions."""
+    raw, key, step = data.get("text"), data.get("key", ""), data.get("step")
+    if not isinstance(raw, str) or not isinstance(key, str):
+        raise PaperError("Nội dung không hợp lệ.")
+    if len(raw) > quiz_intake.MAX_TEXT or len(key) > quiz_intake.MAX_KEY:
+        raise PaperError("Nội dung vượt giới hạn nhập.")
+    if step == "answer":
+        return {"text": quiz_intake.set_answer(raw, data.get("value") or "")}
+    if step == "answers":
+        answers = quiz_intake.read_answers(str(data.get("value") or "")[:20000])
+        return {"text": quiz_intake.set_answers(raw, answers), "count": len(answers)}
+    if step == "take":
+        paper = parse_markdown(raw)
+        paper.pop("_meta", None)
+        warnings = paper.pop("_warnings", [])
+        if sum(1 for _ in questions(paper)) > MAX_QUESTIONS:
+            raise PaperError(f"Mỗi tệp nhập tối đa {MAX_QUESTIONS} câu.")
+        if key.strip():
+            apply_key(paper, key)
+        return {"paper": paper, "warnings": warnings + _question_warnings(paper)}
+    return quiz_intake.inspect(raw, key)
 
 
 PRINT_FILE = "de-in.tex"
@@ -1310,6 +1376,8 @@ def save(request, code):
             return private(JsonResponse(_compile_project(request, quiz, data)))
         if data.get("action") == "ai":
             return private(JsonResponse(_ai(request, quiz, data)))
+        if data.get("action") == "intake":
+            return private(JsonResponse(_intake(data)))
         if data.get("action") == "print":
             return private(JsonResponse(_print_paper(request, quiz, data)))
         if data.get("action") == "tikz":
@@ -1428,6 +1496,41 @@ def _read_paper(quiz, upload, markdown_source, key_upload, main=None):
     return data, warnings
 
 
+def _intake_text(quiz, upload, pasted, key_upload):
+    """Exam text to check by hand, with its pictures already stored."""
+    if upload and pasted.strip():
+        raise PaperError("Chọn một nguồn nội dung: tệp đề hoặc phần đã dán.")
+
+    def save_image(raw):
+        return _save_image(quiz, raw)
+
+    source, key, warnings = pasted, "", []
+    if upload and upload.name.lower().endswith(".tex"):
+        if upload.size > MAX_FILE:
+            raise PaperError("Tệp phải nhỏ hơn 10 MB.")
+        try:
+            source = upload.read().decode("utf-8-sig")
+        except UnicodeDecodeError as err:
+            raise PaperError("Tệp văn bản cần dùng mã hóa UTF-8.") from err
+    elif upload:
+        source, warnings = _read_upload(upload, save_image)
+        if not isinstance(source, str):
+            raise PaperError(
+                "Project LaTeX được nhập thẳng. Sửa nguồn trong chế độ LaTeX."
+            )
+    if key_upload:
+        key, more = _read_upload(key_upload, save_image)
+        warnings = warnings + more
+        if not isinstance(key, str):
+            raise PaperError("Tệp đáp án rời dùng Word, Markdown hoặc văn bản.")
+    source, key = quiz_intake.clean_source(source), quiz_intake.clean_source(key)
+    if not source.strip():
+        raise PaperError("Tệp không có nội dung văn bản để đọc.")
+    if len(source) > quiz_intake.MAX_TEXT or len(key) > quiz_intake.MAX_KEY:
+        raise PaperError("Nội dung vượt giới hạn nhập.")
+    return {"text": source, "key": key, "warnings": warnings}
+
+
 def _question_warnings(data):
     issues = []
     for qid, _, question in questions(data):
@@ -1484,6 +1587,14 @@ def ingest(request, code):
                     )
                 )
             upload, key_upload = request.FILES.get("source"), request.FILES.get("key")
+            if request.POST.get("intake") == "1":
+                return private(
+                    JsonResponse(
+                        _intake_text(
+                            quiz, upload, request.POST.get("markdown", ""), key_upload
+                        )
+                    )
+                )
             if request.POST.get("key_only") == "1":
                 raw = json.loads(request.POST.get("paper", "{}"))
                 # Validate the structural schema before indexing IDs in the key file.

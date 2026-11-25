@@ -42,6 +42,7 @@
     const cards = new Map();
     let choiceGroup = 0;
     let review = null;
+    let intake = null;
     let groupToSave;
     let issues = [];
 
@@ -1085,6 +1086,8 @@
         });
         card.append(heading, formatBar(picker2), picker2, body);
         card.append(mathErrors(card, q));
+        const assist = mendBar('AI sửa câu này', async () => questionText(q), async text => acceptQuestion(q, text));
+        if (assist) card.append(assist);
         card.addEventListener('keydown', window.quizMath.tab);
         if (q.import_issues?.length) {
             const notice = element('div', null, 'paper-source-notice');
@@ -1125,6 +1128,66 @@
         if (drawings) card.append(drawings);
         card.append(more);
         return card;
+    }
+
+    // AI repairs of what is on screen: a proposal with its differences first.
+    function mendBar(title, read, accept) {
+        if (root.dataset.ai !== '1') return null;
+        const box = element('details', null, 'pe-mend');
+        box.append(element('summary', title));
+        const inside = element('div', null, 'paper-form paper-expand');
+        const label = element('label', 'Yêu cầu thêm');
+        const request = element('input');
+        request.maxLength = 1000;
+        request.placeholder = 'Ví dụ: đổi công thức sang LaTeX, rút gọn câu dẫn';
+        label.append(request);
+        const out = element('div');
+        const bar = element('div', null, 'paper-inline');
+        const buttons = [['all', 'Sửa định dạng'], ['body', 'Chỉ sửa đề'], ['key', 'Chỉ sửa đáp án']].map(([target, text]) => action(text, async () => {
+            buttons.forEach(b => { b.disabled = true; });
+            out.replaceChildren(element('p', 'AI đang sửa…', 'pe-meta'));
+            try {
+                const before = await read();
+                const result = await api(root.dataset.save, {action: 'ai', task: 'mend', text: before, target, request: request.value.trim(), fragment: false});
+                const close = () => out.replaceChildren();
+                out.replaceChildren(intake.offer(before, result, async () => {
+                    try {
+                        if (await read() !== before) throw new Error('Nội dung vừa thay đổi. Nhờ AI sửa lại.');
+                        await accept(result.text);
+                        close();
+                    } catch (err) { out.append(element('p', err.message, 'paper-error')); }
+                }, close));
+            } catch (err) { out.replaceChildren(element('p', err.message, 'paper-error')); } finally { buttons.forEach(b => { b.disabled = false; }); }
+        }, target === 'all' ? '' : 'paper-quiet'));
+        bar.append(...buttons);
+        inside.append(label, bar, out);
+        box.append(inside);
+        return box;
+    }
+
+    const alone = q => {
+        const {section, group} = place(q);
+        return [{...section, instructions: '', groups: [{...group, prompt: '', title: '', audio: null, questions: [q]}]}];
+    };
+
+    async function questionText(q) {
+        const {text} = await api(root.dataset.save, {action: 'to_text', sections: alone(q)});
+        return text.trim();
+    }
+
+    async function acceptQuestion(q, text) {
+        const result = await api(root.dataset.save, {action: 'from_text', text, sections: alone(q)});
+        const found = result.sections.flatMap(s => s.groups.flatMap(g => g.questions));
+        if (found.length !== 1 || found[0].id !== q.id) throw new Error('Đề xuất không còn là đúng câu này.');
+        const before = structuredClone(q);
+        const put = value => {
+            for (const name of Object.keys(q)) delete q[name];
+            Object.assign(q, value);
+        };
+        put(found[0]);
+        mark();
+        renderAgain();
+        offerUndo('Đã nhận bản sửa câu ' + ordinal(q) + '.', () => put(before));
     }
 
     // A whole question pasted into an empty one is split into its parts.
@@ -1384,6 +1447,11 @@
         area.addEventListener('input', queueText);
         for (const type of ['click', 'keyup']) area.addEventListener(type, () => { const q = textQuestion(area); if (q && q !== selected) select(q); });
         pane.append(head, area, bar, state);
+        const assist = mendBar(scope === 'a' ? 'AI sửa cả đề' : 'AI sửa phần này', async () => area.value, async value => {
+            area.value = value;
+            queueText();
+        });
+        if (assist) area.before(assist);
         if (selected) jumpText(selected, false);
     }
 
@@ -1703,6 +1771,12 @@
         } finally {
             busy = false;
         }
+    }
+
+    function showNotice(warnings) {
+        const notice = byId('paper-import-notice');
+        notice.hidden = !warnings.length;
+        notice.textContent = warnings.join(' ');
     }
 
     function mergeImported(next) {
@@ -2046,10 +2120,8 @@
             form.reset();
             byId('paper-import-dialog').close();
             status.textContent = '';
-            const notice = byId('paper-import-notice');
-            notice.hidden = !result.warnings.length;
-            notice.textContent = result.warnings.join(' ');
-        } catch (err) { status.textContent = err.message; }
+            showNotice(result.warnings);
+        } catch (err) { status.textContent = err.message + ' Bấm “Rà từng câu trước” để sửa nội dung rồi nhập.'; }
         finally { submit.disabled = false; }
     });
     byId('paper-open-bank').addEventListener('click', () => {
@@ -2206,20 +2278,32 @@
         show: () => { if (scope === 'r') { review.render(byId('paper-pane'), selected); refreshOutline(); } },
         redraw: renderAgain,
     });
-    byId('paper-arrange')?.addEventListener('click', async event => {
-        const form = byId('paper-import-form');
-        const field = form.elements.namedItem('markdown');
-        const list = byId('paper-arrange-notes');
+    intake = window.quizIntake({
+        root, data, element, action, api, mark, byId, paint, paintAll,
+        take: result => {
+            mergeImported(result.paper);
+            if (scope !== 'q') { textPending = false; setScope('q'); }
+            selected = editing = data.sections.flatMap(s => s.groups.flatMap(g => g.questions))[0] || null;
+            renderAgain();
+            showNotice(result.warnings);
+        },
+    });
+    byId('paper-read-intake').addEventListener('click', async event => {
         const button = event.currentTarget;
+        const form = byId('paper-import-form');
+        const fd = new FormData(form);
+        fd.delete('key_only');
+        fd.set('intake', '1');
         button.disabled = true;
-        byId('paper-import-status').textContent = 'AI đang sắp xếp…';
+        byId('paper-import-status').textContent = 'Đang đọc tệp…';
         try {
-            const result = await api(root.dataset.save, {action: 'ai', task: 'arrange', text: field.value});
-            field.value = result.text;
-            field.rows = 14;
-            list.replaceChildren(...result.notes.map(text => element('li', text)));
-            byId('paper-import-status').textContent = 'Đã sắp xếp. Đối chiếu rồi bấm Thêm vào đề.';
-        } catch (err) { byId('paper-import-status').textContent = err.message; } finally { button.disabled = false; }
+            if (data._intake && !window.confirm('Thay văn bản đang rà bằng nội dung mới?')) return;
+            const result = await api(root.dataset.import, fd);
+            form.reset();
+            byId('paper-import-dialog').close();
+            intake.start(result);
+        } catch (err) { byId('paper-import-status').textContent = err.message; return; } finally { button.disabled = false; }
+        byId('paper-import-status').textContent = '';
     });
     window.quizPrint({
         root, data, element, action, api, mark, byId,

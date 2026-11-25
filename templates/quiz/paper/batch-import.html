@@ -26,7 +26,7 @@
           {{ label_fields(request.POST) }}
         </div></details>
         <details><summary>Cách viết và tệp mẫu</summary><div class="paper-expand">{{ import_guide() }}</div></details>
-        <button class="paper-primary" type="submit">Đọc đề</button>
+        <div class="paper-inline"><button class="paper-primary" type="submit">Đọc đề</button>{% if mode == 'paper' %}<button type="submit" name="review" value="1">Đọc và rà từng câu</button><span class="pe-meta">Đề chưa đúng mẫu sẽ mở màn rà để sửa, không mất nội dung.</span>{% endif %}</div>
       </form>
     </details>
   {% endif %}

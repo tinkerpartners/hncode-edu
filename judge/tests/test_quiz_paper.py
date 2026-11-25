@@ -369,8 +369,8 @@ class PaperContestTest(TestCase):
         response = self.client.post(
             url, {"action": "import", "title": "Lỗi", "markdown": "Thiếu cấu trúc"}
         )
-        self.assertContains(response, "Không tìm thấy đề theo mẫu")
-        self.assertFalse(Quiz.objects.filter(title="Lỗi").exists())
+        kept = Quiz.objects.get(title="Lỗi").paper_draft.data["_intake"]
+        self.assertEqual(kept["text"], "Thiếu cấu trúc")
 
     def test_saved_groups_visible_and_editable_only_to_the_owner(self):
         group = parse_markdown(SAMPLE_MD)["sections"][0]["groups"][0]

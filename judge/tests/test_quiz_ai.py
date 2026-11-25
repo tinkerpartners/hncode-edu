@@ -164,10 +164,44 @@ class QuizAITest(TestCase):
         changed = {**good, "body": f"A 12 {token} [[1]]"}
         self.assertTrue(self.tidy(changed, q)["numbers_changed"])
 
-    def test_arrange_is_read_back(self):
-        answer = {"text": "Phần I. A\nCâu 1. Hỏi?\nA. 1\n*B. 2", "notes": []}
-        result = self.run_with(Fake(answer), quiz_ai.arrange, "cau 1 hoi 1 2")
-        self.assertIn("Đọc được 1 câu", result["notes"][0])
+    def mend(self, answer, text, *args):
+        fake = Fake({"text": answer, "notes": []})
+        return self.run_with(fake, quiz_ai.mend, text, *args), fake
+
+    def test_mend_is_read_back_and_lists_every_risky_change(self):
+        source = "Câu 1. 2 + 3 = ?\nA. 4\n*B. 5\nC. 6"
+        result, fake = self.mend(source, source, "all", "", "", True)
+        self.assertEqual((result["same"], result["warnings"]), (True, []))
+        self.assertIn("không thêm dòng Phần", fake.requests[0].system)
+        other, _ = self.mend(source.replace("*B", "B").replace("A. 4", "*A. 4"), source)
+        self.assertIn("Đáp án khác bản trước ở câu: 1", other["warnings"])
+        plain = source.replace("*", "")
+        added, _ = self.mend(source, plain)
+        self.assertIn("Đáp án mới thêm", added["warnings"][0])
+        self.assertEqual(self.mend(source, plain, "key", "", "1B")[0]["warnings"], [])
+        moved, _ = self.mend(source.replace("2 + 3", "3 + 2"), plain, "key", "", "1B")
+        self.assertIn("Nội dung đề bị đổi ở câu: 1", moved["warnings"])
+        lost, _ = self.mend("Câu 2. Khác\nA. 1\nB. 2", source)
+        self.assertTrue(any("Mất câu: 1" in w for w in lost["warnings"]))
+        self.assertTrue(any("Số không còn" in w for w in lost["warnings"]))
+        broken, _ = self.mend("khong co gi", "bai 1 hoi gi")
+        self.assertIn("Chưa đúng mẫu", broken["warnings"][-1])
+        for target, text in (("xoa", source), ("all", " "), ("all", "x" * 20001)):
+            with self.assertRaises(PaperError):
+                self.mend(source, text, target)
+
+    def test_mend_keeps_the_request_outside_the_exam_text(self):
+        _, fake = self.mend("Câu 1. A", "Câu 1. A", "all", "đổi sang LaTeX", "1 | B")
+        user = fake.requests[0].user
+        self.assertLess(user.index("đổi sang LaTeX"), user.index("<de>"))
+        self.assertIn("<dap_an_rieng>\n1 | B", user)
+        body = {"action": "ai", "task": "mend", "text": "Câu 1. A", "target": "all"}
+        answer = Fake({"text": "Câu 1. A", "notes": []})
+        with patch.object(quiz_ai, "get_provider", return_value=answer):
+            self.assertEqual(self.post_json("save", body).status_code, 200)
+            self.assertEqual(
+                self.post_json("save", {**body, "target": "x"}).status_code, 400
+            )
 
     def test_daily_cap_and_plain_errors(self):
         for code, text in (("credentials", "Khóa AI"), ("quota", "hạn mức")):
