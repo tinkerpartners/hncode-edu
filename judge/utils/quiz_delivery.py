@@ -6,7 +6,9 @@ from judge.models import QuizAttempt, QuizPaperDelivery
 from judge.utils.quiz_paper import PaperError
 
 
-def configure_delivery(quiz, version, relation, slot, time_limit=0, settings=None):
+def configure_delivery(
+    quiz, version, relation, slot, time_limit=0, settings=None, rules=None
+):
     """The caller locks the Quiz and the Lesson/Contest in its transaction."""
     settings = settings or {}
     lookup = {relation: slot}
@@ -29,7 +31,7 @@ def configure_delivery(quiz, version, relation, slot, time_limit=0, settings=Non
     if changed and attempts.exists():
         raise PaperError(
             "Nơi giao này đã có lượt làm. Giữ phiên bản và cấu hình đã cấp. "
-            "Sao chép đề để tạo lần giao mới."
+            "Mở Sửa lần giao để đổi giờ, lượt và mức xem lại."
         )
     updated_fields = []
     for field, value in settings.items():
@@ -43,6 +45,6 @@ def configure_delivery(quiz, version, relation, slot, time_limit=0, settings=Non
             raise PaperError(" ".join(error.messages)) from error
         slot.save(update_fields=updated_fields)
     delivery, _ = QuizPaperDelivery.objects.update_or_create(
-        **lookup, defaults={"version": version, "time_limit": time_limit}
+        **lookup, defaults={"version": version, "time_limit": time_limit, **(rules or {})}
     )
     return delivery

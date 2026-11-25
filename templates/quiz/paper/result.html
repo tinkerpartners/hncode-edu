@@ -13,12 +13,14 @@
   <header class="paper-heading"><div><a class="paper-back" href="{{ source_url }}">← {{ source }}</a><h1>{{ session.version.data.get('title', quiz.title) }}</h1></div><span class="paper-chip">Đã nộp</span></header>
   <section class="paper-card">
     {% if visible %}
-      {% if session.pending %}<h2>Đang chờ chấm</h2>{% else %}<h2>{{ (session.attempt.score ~ ' / ' ~ session.attempt.max_score ~ '')|replace('.', ',') }} điểm</h2>{% endif %}
+      {% if session.pending %}<h2>Đang chờ chấm tự luận</h2><p>Phần đã chấm: <strong>{{ (partial ~ ' / ' ~ session.attempt.max_score)|replace('.', ',') }}</strong> điểm</p>{% else %}<h2>{{ (session.attempt.score ~ ' / ' ~ session.attempt.max_score ~ '')|replace('.', ',') }} điểm</h2>{% endif %}
       <ul class="paper-list">{% for title, earned, maximum in report %}<li><span>{{ title }}</span><strong>{{ ((earned if earned is not none else 'Chờ chấm') ~ ' / ' ~ maximum ~ '')|replace('.', ',') }}</strong></li>{% endfor %}</ul>
+      {% if notice %}<p class="pe-meta">{{ notice }}</p>{% endif %}
     {% else %}<h2>Đã ghi nhận bài làm</h2><p>Kết quả chưa được công bố.</p>{% endif %}
   </section>
   {% if details %}
     <div class="paper-review">
+      <nav class="qr-map" aria-label="Các câu">{% for section in details %}{% for block in section.blocks %}{% for q in block['items'] %}<a class="is-{{ q.state }}" href="#cau-{{ q.ordinal }}" aria-label="Câu {{ q.ordinal }}, {{ {'right': 'đúng', 'wrong': 'chưa đúng', 'partly': 'đúng một phần', 'pending': 'chờ chấm'}[q.state] }}">{{ q.ordinal }}</a>{% endfor %}{% endfor %}{% endfor %}</nav>
       <div class="paper-heading"><h2>Xem lại bài làm</h2><label class="paper-check"><input type="checkbox" id="paper-only-wrong"> Chỉ câu chưa đúng</label></div>
       {% for section in details %}
         {% if details|length > 1 %}<h3>{{ section.title }}</h3>{% endif %}
@@ -27,7 +29,7 @@
             {% if block.title or block.prompt_html or block.audio %}<div class="paper-side"><div class="paper-prompt">{% if block.title %}<h3>{{ block.title }}</h3>{% endif %}{{ block.prompt_html|safe }}{% if block.audio %}<audio controls preload="none" src="{{ block.audio.url }}"></audio>{% endif %}</div></div>{% endif %}
             <div class="paper-items">
             {% for q in block['items'] %}
-              <article class="paper-question" data-state="{{ q.state }}">
+              <article class="paper-question" id="cau-{{ q.ordinal }}" data-state="{{ q.state }}">
                 <header><strong>Câu {{ q.ordinal }}</strong><span class="paper-mark is-{{ q.state }}">{{ {'right': 'Đúng', 'wrong': 'Chưa đúng', 'partly': 'Đúng một phần', 'pending': 'Chờ chấm'}[q.state] }}</span><span>{{ ((q.detail.earned if q.detail.earned is not none else '—') ~ ' / ' ~ q.points ~ '')|replace('.', ',') }}</span></header>
                 {{ q.body_html|safe }}
                 {% if q.kind in ('MC', 'MA', 'TF') %}
@@ -42,6 +44,7 @@
                   <p>Bạn trả lời: {% if q.detail.given %}<span class="paper-essay-inline">{{ q.detail.given }}</span>{% else %}<em>bỏ trống</em>{% endif %}</p>
                   {% if q.detail.key %}<p>Đáp án: <strong>{{ q.detail.key }}</strong></p>{% endif %}
                 {% endif %}
+                {% if q.detail.free %}<p class="pe-meta">Câu này được tính điểm cho mọi bài.</p>{% endif %}
                 {% if q.detail.explanation %}<details class="paper-solution"{{ ' open' if q.state != 'right' }}><summary>Lời giải</summary>{{ q.detail.explanation|safe }}</details>{% endif %}
                 {% if q.detail.comment %}<p class="paper-teacher-comment"><strong>Nhận xét của giáo viên</strong><br>{{ q.detail.comment }}</p>{% endif %}
               </article>
@@ -52,5 +55,5 @@
       {% endfor %}
     </div>
   {% endif %}
-  <a class="paper-button" href="{{ url('quiz_my_attempts') }}">Bài đã làm</a>
+  <div class="paper-inline">{% if again %}<a class="paper-button paper-primary" href="{{ again }}">Làm lại</a>{% endif %}<a class="paper-button" href="{{ url('quiz_my_attempts') }}">Bài đã làm</a></div>
 {% endblock %}

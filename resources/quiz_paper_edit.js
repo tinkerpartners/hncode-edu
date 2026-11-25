@@ -1741,7 +1741,7 @@
                 action: mode, revision: revision, title: byId('paper-title').value,
                 description: byId('paper-description').value,
                 labels: Object.fromEntries(['subject', 'topic', 'tags'].map(name => [name, byId('paper-label-' + name).value])),
-                settings: {answers: byId('paper-answers').checked, correctness: byId('paper-correctness').checked},
+                settings: data.review || {},
                 paper: data,
             }, mode === 'preview');
             if (mode === 'preview') {
@@ -2095,7 +2095,7 @@
     });
     byId('paper-scale').checked = data.scale10 === true;
     byId('paper-scale').addEventListener('change', () => { data.scale10 = byId('paper-scale').checked; mark(); });
-    for (const id of ['paper-title', 'paper-description', 'paper-answers', 'paper-correctness', 'paper-label-subject', 'paper-label-topic', 'paper-label-tags']) byId(id).addEventListener('input', mark);
+    for (const id of ['paper-title', 'paper-description', 'paper-label-subject', 'paper-label-topic', 'paper-label-tags']) byId(id).addEventListener('input', mark);
     byId('paper-bank-save-form').addEventListener('submit', saveBankItem);
     for (const [id, mode] of [['paper-save-draft', 'save'], ['paper-preview', 'preview']]) byId(id).addEventListener('click', () => save(mode));
     byId('paper-publish').addEventListener('click', () => {
@@ -2158,7 +2158,7 @@
     const assignmentForms = [...document.querySelectorAll('[data-assignment-target]')];
     const assignmentDefaults = new Map();
     for (const form of assignmentForms) {
-        const fields = ['time_limit', 'points', 'max_attempts', 'hide_results'];
+        const fields = ['time_limit', 'points', 'max_attempts', 'hide_results', 'review_what', 'review_when', 'review_at', 'open_at', 'close_at'];
         assignmentDefaults.set(form, Object.fromEntries(fields.map(name => {
             const field = form.elements.namedItem(name);
             return [name, field?.type === 'checkbox' ? field.checked : field?.value];
@@ -2179,9 +2179,10 @@
                 if (field.type === 'checkbox') field.checked = Boolean(values[name]);
                 else field.value = values[name];
             }
+            form.querySelector('[data-review-rules]')?.refresh?.();
             form.querySelector('[type=submit]').disabled = Boolean(config?.locked);
             note.textContent = config?.locked
-                ? 'Lần giao đã có người làm hoặc Contest đã bắt đầu. Mở nguồn để theo dõi, hoặc sao chép đề cho lần giao mới.'
+                ? 'Nơi này đã có người làm hoặc Contest đã bắt đầu. Bấm Sửa ở bảng trên để đổi giờ, lượt và mức xem lại.'
                 : config ? 'Đang sửa cấu hình lần giao đã chọn. Bản mới được chốt khi lưu và giao.' : '';
         };
         if (source?.dataset.sourceSearch && window.jQuery?.fn.select2) {
@@ -2204,27 +2205,6 @@
         for (const button of document.querySelectorAll('[data-choose-target]')) button.setAttribute('aria-pressed', button.dataset.chooseTarget === name);
     }
     for (const button of document.querySelectorAll('[data-choose-target]')) button.addEventListener('click', () => chooseTarget(button.dataset.chooseTarget));
-    for (const button of document.querySelectorAll('[data-configure-delivery]')) {
-        button.addEventListener('click', () => {
-            const config = deliveryConfigs.find(row=>String(row.id) === button.dataset.configureDelivery);
-            const form = assignmentForms.find(form=>form.dataset.assignmentTarget === config?.target);
-            if (!form) return;
-            const source = form.querySelector('[name=lesson],[name=contest]');
-            if (source) {
-                if (![...source.options].some(option=>option.value === String(config.source))) {
-                    const option = element('option', button.closest('tr').querySelector('.quiz-table-title').textContent.trim());
-                    option.value = config.source;
-                    source.append(option);
-                }
-                source.value = config.source;
-                if (window.jQuery?.fn.select2) window.jQuery(source).trigger('change');
-                else form.refreshDelivery();
-            } else form.refreshDelivery();
-            chooseTarget(form.dataset.assignmentTarget);
-            form.scrollIntoView({block:'center',behavior:'smooth'});
-        });
-    }
-
     for (const form of document.querySelectorAll('#paper-assignments form[data-assignment-target]')) {
         form.addEventListener('submit', async event => {
             event.preventDefault();

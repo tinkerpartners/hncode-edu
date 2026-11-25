@@ -86,6 +86,8 @@ from judge.models.quiz_paper import (
     QuizPaperAsset,
     QuizPaperBankItem,
     QuizPaperDelivery,
+    QuizPaperExtension,
+    QuizPaperRegrade,
     QuizPaperDraft,
     QuizPaperSession,
     QuizPaperVersion,

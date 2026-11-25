@@ -1,0 +1,196 @@
+"""When a delivery is open, how long one person has, and what they may review."""
+
+from datetime import datetime, timedelta
+
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+
+from judge.models import QuizAttempt, QuizPaperExtension, QuizPaperSession
+from judge.utils.quiz_paper import PaperError
+
+REVIEW_WHAT = {
+    "score": "Chỉ điểm tổng",
+    "marks": "Điểm từng câu",
+    "answers": "Đáp án và lời giải",
+}
+REVIEW_WHEN = {
+    "submit": "Ngay sau khi nộp",
+    "last": "Khi hết lượt hoặc đề đã đóng",
+    "date": "Từ thời điểm",
+}
+
+
+def whole(value, low, high, label):
+    try:
+        number = int(str(value).strip())
+    except ValueError as error:
+        raise PaperError(f"{label} phải là số nguyên.") from error
+    if not low <= number <= high:
+        raise PaperError(f"{label} phải từ {low} đến {high}.")
+    return number
+
+
+def moment(value, label):
+    """A date and time typed in the teacher's own time zone."""
+    value = str(value or "").strip()
+    if not value:
+        return None
+    try:
+        found = parse_datetime(value)
+    except ValueError:
+        found = None
+    if not isinstance(found, datetime) or not 2000 <= found.year <= 2200:
+        raise PaperError(f"{label} không hợp lệ.")
+    return timezone.make_aware(found) if timezone.is_naive(found) else found
+
+
+def read_rules(post, timed=True):
+    """Validated delivery fields from a form. Contests keep their own clock."""
+    rules = {}
+    if timed:
+        rules["open_at"] = moment(post.get("open_at"), "Giờ mở")
+        rules["close_at"] = moment(post.get("close_at"), "Giờ đóng")
+        if (
+            rules["open_at"]
+            and rules["close_at"]
+            and rules["close_at"] <= rules["open_at"]
+        ):
+            raise PaperError("Giờ đóng phải sau giờ mở.")
+    what, when = post.get("review_what", ""), post.get("review_when", "submit")
+    if what not in {"", *REVIEW_WHAT} or when not in REVIEW_WHEN:
+        raise PaperError("Chọn mức xem lại hợp lệ.")
+    if not timed and when == "last":
+        when = "submit"
+    at = moment(post.get("review_at"), "Thời điểm xem lại") if when == "date" else None
+    if when == "date" and at is None:
+        raise PaperError("Nhập thời điểm cho xem lại.")
+    return {**rules, "review_what": what, "review_when": when, "review_at": at}
+
+
+def extension_for(delivery, profile):
+    if delivery is None or profile is None:
+        return None
+    return QuizPaperExtension.objects.filter(delivery=delivery, user=profile).first()
+
+
+def closing(delivery, extension):
+    times = [delivery.close_at]
+    if extension and extension.close_at:
+        times.append(extension.close_at)
+    return max(times) if all(times) else None
+
+
+def attempt_limit(delivery, extension):
+    """Zero means no limit."""
+    if not delivery or not delivery.lesson_id or not delivery.lesson.max_attempts:
+        return 0
+    return delivery.lesson.max_attempts + (extension.attempts if extension else 0)
+
+
+def deadline_for(delivery, extension, start, minutes=None):
+    """The moment an attempt ends outside a contest, or None."""
+    minutes = delivery.time_limit if minutes is None else minutes
+    times = []
+    if minutes:
+        extra = extension.minutes if extension else 0
+        times.append(start + timedelta(minutes=minutes + extra))
+    close = closing(delivery, extension)
+    if close:
+        times.append(close)
+    return min(times) if times else None
+
+
+def check_open(delivery, extension, now):
+    if delivery.open_at and now < delivery.open_at:
+        local = timezone.localtime(delivery.open_at)
+        raise PaperError(f"Đề mở lúc {local:%H:%M %d/%m/%Y}.")
+    close = closing(delivery, extension)
+    if close and now >= close:
+        raise PaperError("Đề đã đóng.")
+
+
+def refresh_open_sessions(delivery, old_minutes):
+    """Move the end of attempts in progress. A shorter limit never cuts them."""
+    if delivery.contest_id:
+        return 0
+    now = timezone.now()
+    minutes = (
+        max(old_minutes, delivery.time_limit)
+        if old_minutes and delivery.time_limit
+        else 0
+    )
+    extensions = {e.user_id: e for e in delivery.extensions.all()}
+    moved = 0
+    for session in (
+        QuizPaperSession.objects.select_for_update()
+        .select_related("attempt")
+        .filter(delivery=delivery, finished_at__isnull=True)
+        .order_by("pk")
+    ):
+        if session.deadline and session.deadline <= now:
+            continue
+        end = deadline_for(
+            delivery,
+            extensions.get(session.attempt.user_id),
+            session.attempt.start_time,
+            minutes,
+        )
+        if end != session.deadline:
+            session.deadline = end
+            session.save(update_fields=["deadline", "updated_at"])
+            moved += 1
+    return moved
+
+
+def review_rights(session, now=None):
+    """(marks per question, answers and solutions) this student may see now."""
+    now = now or timezone.now()
+    delivery = session.delivery
+    what = delivery.review_what if delivery else ""
+    if what:
+        marks, answers = what in {"marks", "answers"}, what == "answers"
+    else:
+        review = session.version.data.get("review", {})
+        marks, answers = bool(review.get("correctness")), bool(review.get("answers"))
+    if not (marks or answers) or not what:
+        return marks, answers
+    attempt = session.attempt
+    if delivery.review_when == "date":
+        allowed = bool(delivery.review_at and now >= delivery.review_at)
+    elif delivery.review_when == "last" and not attempt.contest_participation_id:
+        allowed = _no_more_attempts(delivery, attempt, now)
+    else:
+        allowed = True
+    return (marks, answers) if allowed else (False, False)
+
+
+def _no_more_attempts(delivery, attempt, now):
+    # Late classmates with an extension must not find the answers online.
+    ends = [delivery.close_at] + [
+        e.close_at for e in delivery.extensions.all() if e.close_at
+    ]
+    if delivery.close_at and now >= max(ends):
+        return True
+    limit = attempt_limit(delivery, extension_for(delivery, attempt.user))
+    if not limit:
+        return False
+    done = QuizAttempt.objects.filter(
+        quiz_id=attempt.quiz_id,
+        user_id=attempt.user_id,
+        lesson_quiz_id=attempt.lesson_quiz_id,
+        contest_participation__isnull=True,
+    )
+    return done.count() >= limit and not done.filter(is_submitted=False).exists()
+
+
+def review_notice(session, now=None):
+    """Why the review is not open yet, for the result page."""
+    delivery = session.delivery
+    if not delivery or delivery.review_what not in {"marks", "answers"}:
+        return ""
+    if any(review_rights(session, now)):
+        return ""
+    if delivery.review_when == "date" and delivery.review_at:
+        local = timezone.localtime(delivery.review_at)
+        return f"Xem lại bài từ {local:%H:%M %d/%m/%Y}."
+    return "Xem lại bài khi đã hết lượt hoặc đề đã đóng."

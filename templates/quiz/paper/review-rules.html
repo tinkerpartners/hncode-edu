@@ -1,0 +1,38 @@
+{# Open and close times, and when students may look at their answers. #}
+{% macro review_rules(whats, whens, what='', when='submit', open_at='', close_at='', review_at='', timed=True, follow=False) %}
+  {% if timed %}
+    <div class="paper-form-grid">
+      <label>Mở lúc<input type="datetime-local" name="open_at" value="{{ open_at }}"><small>Để trống: mở ngay</small></label>
+      <label>Đóng lúc<input type="datetime-local" name="close_at" value="{{ close_at }}"><small>Bài đang làm được chốt lúc này</small></label>
+    </div>
+  {% endif %}
+  <div class="paper-form-grid" data-review-rules>
+    <label>Học sinh xem lại<select name="review_what">
+      {% if follow %}<option value="">Theo phiên bản đề</option>{% endif %}
+      {% for key, label in whats.items() %}<option value="{{ key }}"{{ ' selected' if key == what }}>{{ label }}</option>{% endfor %}
+    </select></label>
+    <label>Thời điểm<select name="review_when">
+      {% for key, label in whens.items() %}{% if timed or key != 'last' %}<option value="{{ key }}"{{ ' selected' if key == when }}>{{ label if timed or key != 'submit' else 'Khi công bố sau ca thi' }}</option>{% endif %}{% endfor %}
+    </select></label>
+    <label data-review-at>Cho xem từ<input type="datetime-local" name="review_at" value="{{ review_at }}"></label>
+  </div>
+{% endmacro %}
+
+{% macro review_script() %}
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      for (const box of document.querySelectorAll('[data-review-rules]')) {
+        const what = box.querySelector('[name=review_what]'), when = box.querySelector('[name=review_when]');
+        const at = box.querySelector('[data-review-at]');
+        const show = () => {
+          when.closest('label').hidden = what.value === 'score' || what.value === '';
+          at.hidden = when.closest('label').hidden || when.value !== 'date';
+          at.querySelector('input').required = !at.hidden;
+        };
+        for (const field of [what, when]) field.addEventListener('change', show);
+        box.refresh = show;
+        show();
+      }
+    });
+  </script>
+{% endmacro %}

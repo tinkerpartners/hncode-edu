@@ -244,7 +244,7 @@ class QuizManagementTests(TestCase):
             self.client.get(url, {"copy": self.quiz.code}), "Bản sao " + self.quiz.title
         )
         self.assertContains(
-            self.client.get(self.route("edit")), "data-configure-delivery"
+            self.client.get(self.route("edit")), "/rules/"
         )
         self.client.force_login(self.outside)
         self.assertNotContains(

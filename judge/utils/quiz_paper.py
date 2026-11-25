@@ -378,6 +378,18 @@ def norm_text(value, sensitive):
 
 
 def score(q, answer, manual=None):
+    """Points for one answer. A corrected paper may accept several keys."""
+    if q["kind"] != "ES":
+        if q.get("free"):
+            return Decimal(q["points"]).quantize(CENT)
+        return max(
+            _score({**q, "key": key}, answer)
+            for key in [q.get("key"), *q.get("alt_keys", [])]
+        )
+    return _score(q, answer, manual)
+
+
+def _score(q, answer, manual=None):
     kind = q["kind"]
     maximum = Decimal(q["points"])
     key = q.get("key")

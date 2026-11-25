@@ -17,6 +17,12 @@ from judge.models import (
     QuizPaperVersion,
 )
 from judge.utils.quiz_paper import PaperError, questions, score, make_layout
+from judge.utils.quiz_rules import (
+    attempt_limit,
+    check_open,
+    deadline_for,
+    extension_for,
+)
 
 logger = logging.getLogger(__name__)
 # Answers sent at the bell may still be on the way.
@@ -52,8 +58,8 @@ def start_session(quiz, participation=None, *, delivery=None, profile=None):
     else:
         Profile.objects.select_for_update().get(pk=profile.pk)
         current = timezone.now()
-        if lesson:
-            maximum = lesson.max_attempts
+        extension = extension_for(delivery, profile)
+        maximum = attempt_limit(delivery, extension)
     attempts = QuizAttempt.objects.filter(
         quiz=quiz, user=profile, lesson_quiz=lesson, contest_participation=participation
     )
@@ -79,9 +85,13 @@ def start_session(quiz, participation=None, *, delivery=None, profile=None):
     )
     if version is None:
         raise PaperError("Đề chưa được phát hành.")
-    if delivery and delivery.time_limit:
-        limit = current + timedelta(minutes=delivery.time_limit)
-        deadline = min(deadline, limit) if deadline else limit
+    if delivery and participation:
+        if delivery.time_limit:
+            limit = current + timedelta(minutes=delivery.time_limit)
+            deadline = min(deadline, limit)
+    elif delivery:
+        check_open(delivery, extension, current)
+        deadline = deadline_for(delivery, extension, current)
     attempt = QuizAttempt.objects.create(
         quiz=quiz,
         user=profile,
@@ -109,21 +119,31 @@ def update_contest(participation_id):
         raise
 
 
-def grade_session(session, manual=None):
+def grade_answers(data, answers, previous, manual=None):
+    """(points by question, points by section, whether an essay is waiting)."""
     results = {}
     subtotal = {}
     pending = False
-    previous = session.results.get("questions", {})
-    for qid, sid, q in questions(session.version.data):
+    for qid, sid, q in questions(data):
         updated = None
         if q["kind"] == "ES":
             value = (manual or {}).get(qid, previous.get(qid))
             if value is not None:
                 updated = Decimal(value)
-        earned = score(q, session.answers.get(qid), updated)
+        earned = score(q, answers.get(qid), updated)
         results[qid] = str(earned) if earned is not None else None
         pending |= earned is None
         subtotal[sid] = subtotal.get(sid, Decimal(0)) + (earned or Decimal(0))
+    return results, {sid: str(mark) for sid, mark in subtotal.items()}, pending
+
+
+def grade_session(session, manual=None):
+    results, sections, pending = grade_answers(
+        session.version.data,
+        session.answers,
+        session.results.get("questions", {}),
+        manual,
+    )
     retained = {
         name: session.results[name]
         for name in ("comments", "grading_log")
@@ -132,11 +152,13 @@ def grade_session(session, manual=None):
     session.results = {
         **retained,
         "questions": results,
-        "sections": {sid: str(mark) for sid, mark in subtotal.items()},
+        "sections": sections,
     }
     session.pending = pending
     attempt = session.attempt
-    attempt.score = None if pending else sum(subtotal.values(), Decimal(0))
+    attempt.score = (
+        None if pending else sum(map(Decimal, sections.values()), Decimal(0))
+    )
     return session
 
 

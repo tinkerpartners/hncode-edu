@@ -88,6 +88,16 @@ class QuizPaperDelivery(models.Model):
         related_name="paper_delivery",
     )
     time_limit = models.PositiveSmallIntegerField(default=0)
+    open_at = models.DateTimeField(null=True, blank=True)
+    close_at = models.DateTimeField(null=True, blank=True)
+    # Empty follows the version, as deliveries made before this field did.
+    review_what = models.CharField(
+        max_length=10, blank=True, default="", db_default=""
+    )
+    review_when = models.CharField(
+        max_length=10, default="submit", db_default="submit"
+    )
+    review_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         constraints = [
@@ -125,6 +135,44 @@ class QuizPaperSession(models.Model):
         indexes = [
             models.Index(fields=("finished_at", "deadline"), name="quiz_paper_due_idx")
         ]
+
+
+class QuizPaperExtension(models.Model):
+    """More time, attempts or a later end for one student at one place."""
+
+    delivery = models.ForeignKey(
+        QuizPaperDelivery, on_delete=models.CASCADE, related_name="extensions"
+    )
+    user = models.ForeignKey("Profile", on_delete=models.CASCADE, related_name="+")
+    minutes = models.PositiveSmallIntegerField(default=0)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    close_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("delivery", "user"), name="unique_quiz_extension"
+            )
+        ]
+
+
+class QuizPaperRegrade(models.Model):
+    """Who corrected which answers, why, and how many attempts changed."""
+
+    quiz = models.ForeignKey(
+        "Quiz", on_delete=models.CASCADE, related_name="paper_regrades"
+    )
+    user = models.ForeignKey(
+        "Profile", on_delete=models.SET_NULL, null=True, related_name="+"
+    )
+    created = models.DateTimeField(auto_now_add=True)
+    reason = models.CharField(max_length=500)
+    changes = models.JSONField()
+    attempts = models.PositiveIntegerField()
+    changed = models.PositiveIntegerField()
+
+    class Meta:
+        ordering = ["-pk"]
 
 
 class QuizPaperAsset(models.Model):

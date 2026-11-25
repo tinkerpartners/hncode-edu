@@ -1,6 +1,7 @@
 {% extends "quiz/paper/base.html" %}
+{% from "quiz/paper/review-rules.html" import review_rules, review_script %}
 {% from "quiz/paper/import-guide.html" import import_guide, label_fields with context %}
-{% block js_media %}<script defer src="{{ static('quiz_paper_math.js') }}?v=20261126i"></script><script defer src="{{ static('quiz_paper_latex.js') }}?v=20261126i"></script><script defer src="{{ static('quiz_paper_print.js') }}?v=20261126i"></script><script defer src="{{ static('quiz_paper_review.js') }}?v=20261126i"></script><script defer src="{{ static('quiz_paper_intake.js') }}?v=20261126i"></script><script defer src="{{ static('quiz_paper_edit.js') }}?v=20261126i"></script>{% endblock %}
+{% block js_media %}{{ review_script() }}<script defer src="{{ static('quiz_paper_math.js') }}?v=20261126k"></script><script defer src="{{ static('quiz_paper_latex.js') }}?v=20261126k"></script><script defer src="{{ static('quiz_paper_print.js') }}?v=20261126k"></script><script defer src="{{ static('quiz_paper_review.js') }}?v=20261126k"></script><script defer src="{{ static('quiz_paper_intake.js') }}?v=20261126k"></script><script defer src="{{ static('quiz_paper_edit.js') }}?v=20261126k"></script>{% endblock %}
 {% block paper_content %}
   <div id="paper-builder" class="pe" data-save="{{ url('paper_save', quiz.code) }}" data-import="{{ url('paper_import', quiz.code) }}" data-bank="{{ url('paper_bank', quiz.code) }}" data-revision="{{ draft.revision }}"{% if can_draw %} data-draw="1"{% endif %}{% if ai_state %} data-ai="{{ ai_state }}"{% endif %}>
     <form id="paper-csrf" hidden>{% csrf_token %}</form>
@@ -77,10 +78,6 @@
       <fieldset class="pe-fieldset"><legend>Điểm</legend>
         <button type="button" id="paper-split-ten">Chia đều 10 điểm</button>
         <label class="paper-check"><input type="checkbox" id="paper-scale"> Bắt buộc tổng điểm bằng 10 khi giao</label>
-      </fieldset>
-      <fieldset class="pe-fieldset"><legend>Sau khi công bố kết quả, học sinh xem được</legend>
-        <label class="paper-check"><input type="checkbox" id="paper-correctness" {% if draft.data.get('review', {}).get('correctness', quiz.is_shown_correctness) %}checked{% endif %}> Điểm từng câu</label>
-        <label class="paper-check"><input type="checkbox" id="paper-answers" {% if draft.data.get('review', {}).get('answers', quiz.is_shown_answer) %}checked{% endif %}> Đáp án và lời giải</label>
       </fieldset>
       <details><summary>Phân loại để dễ tìm</summary><div class="paper-expand">{{ label_fields({'subject': quiz.subject, 'topic': quiz.topic, 'tags': quiz.tags}, 'paper-label-') }}</div></details>
     </section>
@@ -185,20 +182,21 @@
     <div id="paper-assignments" class="paper-form">
     <p id="paper-assignment-status" role="status"></p>
     <script id="paper-deliveries" type="application/json">{{ delivery_configs|tojson }}</script>
-    {% if deliveries %}<h2>Đang giao</h2>
+    {% if deliveries %}<div class="paper-heading"><h2>Đang giao</h2>{% if has_attempts %}<div class="paper-inline"><a class="paper-button" href="{{ url('paper_regrade', quiz.code) }}">Sửa đáp án và chấm lại</a><a class="paper-button" href="{{ url('paper_stats', quiz.code) }}">Thống kê câu</a></div>{% endif %}</div>
       <div class="quiz-table-wrap" role="region" aria-label="Các lần giao đề" tabindex="0">
         <table class="quiz-management-table">
-          <thead><tr><th scope="col">Nơi giao</th><th scope="col">Phiên bản</th><th scope="col">Thời lượng / Lượt</th><th scope="col" class="quiz-table-number">Lượt làm</th><th scope="col">Thao tác</th></tr></thead>
+          <thead><tr><th scope="col">Nơi giao</th><th scope="col">Phiên bản</th><th scope="col">Giờ và lượt</th><th scope="col" class="quiz-table-number">Lượt làm</th><th scope="col">Thao tác</th></tr></thead>
           <tbody>{% for delivery in deliveries %}<tr>
             <td class="quiz-table-title" data-label="Nơi giao"><a class="quiz-workspace-name" href="{{ delivery.source_url }}">{% if delivery.lesson_id %}{{ delivery.lesson.lesson.title }}{% elif delivery.contest_id %}{{ delivery.contest.contest.name }}{% else %}Luyện tập{% endif %}</a>{% if delivery.lesson_id %}<small class="quiz-table-meta">{{ delivery.lesson.lesson.course.name }}</small>{% endif %}{% if not delivery.open %}<span class="paper-chip">Đã ngừng</span>{% endif %}</td>
             <td data-label="Phiên bản">v{{ delivery.version.number }}</td>
-            <td data-label="Thời lượng / Lượt">{% if delivery.contest_id %}Theo Contest{% else %}{{ (delivery.time_limit ~ ' phút') if delivery.time_limit else 'Không giới hạn giờ' }}{% endif %}{% if delivery.lesson_id %}<small class="quiz-table-meta">{{ (delivery.lesson.max_attempts ~ ' lượt') if delivery.lesson.max_attempts else 'Không giới hạn lượt' }} · {{ delivery.lesson.points }} điểm Lesson</small>{% endif %}</td>
+            <td data-label="Giờ và lượt">{% if delivery.contest_id %}Theo Contest{% else %}{{ (delivery.time_limit ~ ' phút') if delivery.time_limit else 'Không giới hạn giờ' }}{% endif %}{% if delivery.open_at or delivery.close_at %}<small class="quiz-table-meta">{{ delivery.open_at|date('H:i d/m') if delivery.open_at else '…' }} → {{ delivery.close_at|date('H:i d/m') if delivery.close_at else '…' }}</small>{% endif %}{% if delivery.lesson_id %}<small class="quiz-table-meta">{{ (delivery.lesson.max_attempts ~ ' lượt') if delivery.lesson.max_attempts else 'Không giới hạn lượt' }} · {{ delivery.lesson.points }} điểm Lesson</small>{% endif %}</td>
             <td class="quiz-table-number" data-label="Lượt làm">{{ delivery.attempt_count }}</td>
-            <td class="quiz-table-actions" data-label="Thao tác"><div class="quiz-row-actions"><a class="paper-button" href="{{ delivery.results_url }}">Theo dõi</a>{% if delivery.can_configure %}<button type="button" data-configure-delivery="{{ delivery.pk }}">Sửa cấu hình</button>{% else %}<a class="paper-button paper-quiet" href="{{ url('paper_library') }}?copy={{ quiz.code|urlencode }}">Sao chép đề</a>{% endif %}{% if not delivery.contest_id %}<form method="post" action="{{ url('paper_delivery_state', quiz.code, delivery.pk) }}" data-delivery-state>{% csrf_token %}<button type="submit" class="paper-quiet{{ ' paper-danger' if delivery.open }}" name="state" value="{{ 'stop' if delivery.open else 'open' }}"{% if delivery.open %} data-confirm="Ngừng giao ở đây? Bài đang làm sẽ được chốt với đáp án đã lưu."{% endif %}>{{ 'Ngừng giao' if delivery.open else 'Mở lại' }}</button></form>{% endif %}</div></td>
+            <td class="quiz-table-actions" data-label="Thao tác"><div class="quiz-row-actions"><a class="paper-button" href="{{ delivery.results_url }}">Theo dõi</a><a class="paper-button" href="{{ url('paper_delivery_rules', quiz.code, delivery.pk) }}">Sửa</a>{% if delivery.attempt_count %}<a class="paper-button paper-quiet" href="{{ url('paper_stats', quiz.code) }}?delivery={{ delivery.pk }}">Thống kê</a>{% endif %}{% if not delivery.contest_id %}<form method="post" action="{{ url('paper_delivery_state', quiz.code, delivery.pk) }}" data-delivery-state>{% csrf_token %}<button type="submit" class="paper-quiet{{ ' paper-danger' if delivery.open }}" name="state" value="{{ 'stop' if delivery.open else 'open' }}"{% if delivery.open %} data-confirm="Ngừng giao ở đây? Bài đang làm sẽ được chốt với đáp án đã lưu."{% endif %}>{{ 'Ngừng giao' if delivery.open else 'Mở lại' }}</button></form>{% endif %}</div></td>
           </tr>{% endfor %}</tbody>
         </table>
       </div>
     {% endif %}
+{% set draft_what = 'answers' if draft.data.get('review', {}).get('answers') else ('marks' if draft.data.get('review', {}).get('correctness') else 'score') %}
     <h2>Giao cho</h2>
     <div class="pe-targets">
       <button type="button" data-choose-target="lesson" aria-pressed="{{ 'true' if lessons else 'false' }}"{% if not lessons %} disabled{% endif %}><strong>Bài học</strong><span>{{ 'Giao trong khóa học, tính vào sổ điểm' if lessons else 'Chưa có bài học thuộc quyền quản lý' }}</span></button>
@@ -215,6 +213,7 @@
           <label>Điểm trong bài học<input type="number" name="points" min="0" max="1000" value="10"></label>
         </div>
         <label class="paper-check"><input name="hide_results" type="checkbox" value="1">Ẩn kết quả với học sinh</label>
+        <details class="pe-rules"><summary>Giờ mở, đóng và xem lại</summary><div class="paper-form paper-expand">{{ review_rules(review_whats, review_whens, draft_what, 'last', timed=True) }}</div></details>
         <button type="submit" class="paper-primary">Giao vào bài học</button>
       </form>
     {% endif %}
@@ -224,12 +223,14 @@
         <label>Ca thi<select name="contest" required data-source-search="{{ url('contest_select2') }}?editable=1&amp;upcoming=1"><option value="">Chọn Contest sắp tới</option>{% for contest in upcoming %}<option value="{{ contest.id }}">{{ contest.name }}</option>{% endfor %}</select></label>
         <label>Điểm trong Contest<input type="number" name="points" min="1" max="1000" value="10" required></label>
         <p class="pe-meta">Dùng giờ của Contest, mỗi học sinh làm một lượt.</p>
+        <details class="pe-rules"><summary>Học sinh xem lại</summary><div class="paper-form paper-expand">{{ review_rules(review_whats, review_whens, draft_what, 'submit', timed=False) }}</div></details>
         <button type="submit" class="paper-primary">Giao vào Contest</button>
       </form>
     {% endif %}
     <form action="{{ url('paper_assign', quiz.code) }}" method="post" class="paper-form" data-assignment-target="practice"{% if lessons %} hidden{% endif %}>
       {% csrf_token %}<input type="hidden" name="target" value="practice">
       <label>Thời lượng (phút)<input type="number" name="time_limit" min="0" max="1440" value="{{ draft.data.get('minutes', 0) }}"><small>0 là không giới hạn</small></label>
+        <details class="pe-rules"><summary>Giờ mở, đóng và xem lại</summary><div class="paper-form paper-expand">{{ review_rules(review_whats, review_whens, draft_what, 'submit', timed=True) }}</div></details>
       <button type="submit" class="paper-primary">Đăng luyện tập</button>
     </form>
     <p class="pe-meta">Khi giao, nội dung được chốt thành một phiên bản. Học sinh đang làm giữ nguyên phiên bản đã nhận.</p>

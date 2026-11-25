@@ -121,6 +121,16 @@ from judge.utils.quiz_paper_sessions import (
     start_session,
     sync_attempt_score,
 )
+from judge.utils.quiz_rules import (
+    REVIEW_WHAT,
+    REVIEW_WHEN,
+    attempt_limit,
+    closing,
+    extension_for,
+    read_rules,
+    review_notice,
+    review_rights,
+)
 from judge.utils.quiz_paper_text import read_text, write_text
 from judge.utils.quiz_print import document as print_document
 from judge.utils.quiz_tikz import (
@@ -875,6 +885,11 @@ def edit(request, code):
                 "hide_results": (
                     delivery.lesson.is_result_hidden if delivery.lesson_id else None
                 ),
+                "review_what": delivery.review_what,
+                "review_when": delivery.review_when,
+                "open_at": _local_input(delivery.open_at),
+                "close_at": _local_input(delivery.close_at),
+                "review_at": _local_input(delivery.review_at),
             }
         )
     return page(
@@ -890,11 +905,18 @@ def edit(request, code):
         lessons=lessons.order_by("course__name", "order", "pk")[:100],
         deliveries=deliveries,
         delivery_configs=delivery_configs,
+        review_whats=REVIEW_WHAT,
+        review_whens=REVIEW_WHEN,
+        has_attempts=any(d.attempt_count for d in deliveries),
         can_draw=bool(drawing_service()),
         ai_state=(
             "1" if quiz_ai.enabled() and can_use_ai_features(request.user) else ""
         ),
     )
+
+
+def _local_input(value):
+    return timezone.localtime(value).strftime("%Y-%m-%dT%H:%M") if value else ""
 
 
 def _publish(quiz, data, count, total, settings):
@@ -2251,7 +2273,12 @@ def attach(request, code):
         try:
             with transaction.atomic():
                 configure_delivery(
-                    quiz, version, "contest", slot, settings={"points": weight}
+                    quiz,
+                    version,
+                    "contest",
+                    slot,
+                    settings={"points": weight},
+                    rules=read_rules(request.POST, timed=False),
                 )
         except PaperError as error:
             messages.error(request, str(error))
@@ -2278,8 +2305,11 @@ def assign(request, code):
             if version is None:
                 raise PaperError("Hãy phát hành đề trước khi giao bài.")
             target = request.POST.get("target")
+            rules = read_rules(request.POST)
             if target == "practice":
-                configure_delivery(quiz, version, "practice", quiz, time_limit)
+                configure_delivery(
+                    quiz, version, "practice", quiz, time_limit, rules=rules
+                )
                 Quiz.objects.filter(pk=quiz.pk).update(is_public=True)
             elif target == "lesson":
                 lesson = get_object_or_404(
@@ -2304,7 +2334,9 @@ def assign(request, code):
                     quiz=quiz,
                     defaults={**settings, "order": last + 1},
                 )
-                configure_delivery(quiz, version, "lesson", slot, time_limit, settings)
+                configure_delivery(
+                    quiz, version, "lesson", slot, time_limit, settings, rules
+                )
             else:
                 raise PaperError("Chọn nơi giao bài.")
         messages.success(request, f"Đã giao phiên bản {version.number}.")
@@ -2405,6 +2437,8 @@ def _session(request, quiz, pk, lock=False):
             "version",
             "attempt__contest_participation__contest",
             "attempt__lesson_quiz__lesson__course",
+            "delivery__lesson__lesson__course",
+            "delivery__practice",
         )
     return get_object_or_404(
         query, pk=pk, attempt__quiz=quiz, attempt__user=request.profile
@@ -2438,6 +2472,28 @@ def intro(request, code, delivery_id=None):
             if not previous.finished_at or one_attempt:
                 return redirect("paper_take", code, previous.pk)
     version = delivery.version if delivery else quiz.paper_versions.first()
+    limits = {}
+    if delivery and not participation:
+        extension = extension_for(delivery, request.profile)
+        now, close = timezone.now(), closing(delivery, extension)
+        used = QuizAttempt.objects.filter(
+            quiz=quiz,
+            user=request.profile,
+            lesson_quiz_id=delivery.lesson_id,
+            contest_participation__isnull=True,
+        ).count()
+        maximum = attempt_limit(delivery, extension)
+        limits = {
+            "minutes": delivery.time_limit
+            and delivery.time_limit + (extension.minutes if extension else 0),
+            "opens": delivery.open_at,
+            "closes": close,
+            "used": used,
+            "maximum": maximum,
+            "early": bool(delivery.open_at and now < delivery.open_at),
+            "closed": bool(close and now >= close),
+            "spent": bool(maximum and used >= maximum),
+        }
     return page(
         request,
         "intro",
@@ -2446,7 +2502,9 @@ def intro(request, code, delivery_id=None):
         version=version,
         participation=participation,
         delivery=delivery,
-        can_begin=bool(participation or delivery),
+        limits=limits,
+        can_begin=bool(participation or delivery)
+        and not any(limits.get(x) for x in ("early", "closed", "spent")),
         start_url=(
             reverse("paper_delivery_begin", args=[code, delivery.pk])
             if delivery
@@ -2847,6 +2905,11 @@ def work(request, code, pk):
                 "revision": session.revision,
                 "saved": len(session.answers),
                 "accepted": normalized,
+                "seconds": (
+                    max(0, (session.deadline - now).total_seconds())
+                    if session.deadline
+                    else None
+                ),
             }
             if stale:
                 result["answers"] = session.answers
@@ -2900,7 +2963,8 @@ def _review_details(quiz, session, show_keys):
             comment=session.results.get("comments", {}).get(qid, ""),
             points=q["points"],
             given=_answer_label(q, session.answers.get(qid), variants),
-            key=_answer_label(q, q.get("key"), variants) if show_keys else "",
+            key=_key_label(q, variants) if show_keys else "",
+            free=bool(q.get("free")),
             explanation=(
                 _html(quiz, q["explanation"], review_session=session.pk)
                 if show_keys and q["explanation"]
@@ -2945,11 +3009,18 @@ def _review_sections(quiz, session, show_keys):
                     oid = option["id"]
                     if q["kind"] in {"MC", "MA", "TF"}:
                         option["given"] = bool(given) and oid in given
-                        option["right"] = bool(key) and oid in key
+                        keys = [key, *q.get("alt_keys", [])] if key else []
+                        option["right"] = any(oid in k for k in keys)
                     elif q["kind"] == "TG":
                         option["said"] = (given or {}).get(oid)
                         option["truth"] = (key or {}).get(oid)
     return sections
+
+
+def _key_label(q, variants):
+    """A corrected question may accept more than one key."""
+    keys = [q.get("key"), *q.get("alt_keys", [])]
+    return " hoặc ".join(_answer_label(q, key, variants) for key in keys if key)
 
 
 def index_in_order(session):
@@ -2985,6 +3056,29 @@ def _answer_label(q, value, variants):
     return value
 
 
+def _may_try_again(request, session):
+    """Link for another attempt, when the place still allows one."""
+    delivery = session.delivery
+    if (
+        not delivery
+        or delivery.contest_id
+        or not _may_use_delivery(request, delivery)
+    ):
+        return ""
+    extension = extension_for(delivery, request.profile)
+    now, close = timezone.now(), closing(delivery, extension)
+    maximum = attempt_limit(delivery, extension)
+    used = QuizAttempt.objects.filter(
+        quiz_id=session.attempt.quiz_id,
+        user=request.profile,
+        lesson_quiz_id=delivery.lesson_id,
+        contest_participation__isnull=True,
+    ).count()
+    if (close and now >= close) or (maximum and used >= maximum):
+        return ""
+    return reverse("paper_delivery", args=[session.attempt.quiz.code, delivery.pk])
+
+
 @login_required
 @require_GET
 def result(request, code, pk):
@@ -2996,6 +3090,7 @@ def result(request, code, pk):
     source, source_url = _delivery_source(session)
     report = []
     details = []
+    notice, partial = "", None
     if visible:
         for section in session.version.data["sections"]:
             total = sum(
@@ -3010,9 +3105,12 @@ def result(request, code, pk):
                     total,
                 )
             )
-        review = session.version.data.get("review", {})
-        if review.get("correctness") or review.get("answers"):
-            details = _review_sections(quiz, session, review.get("answers"))
+        marks, answers = review_rights(session)
+        if marks or answers:
+            details = _review_sections(quiz, session, answers)
+        notice = review_notice(session)
+        if session.pending:
+            partial = sum(map(Decimal, session.results["sections"].values()))
     return page(
         request,
         "result",
@@ -3022,6 +3120,9 @@ def result(request, code, pk):
         visible=visible,
         report=report,
         details=details,
+        notice=notice,
+        partial=partial,
+        again=_may_try_again(request, session),
         source=source,
         source_url=source_url,
     )
@@ -3049,25 +3150,16 @@ def asset(request, code, token):
             raise Http404
         session = _session(request, quiz, int(review))
         data = session.version.data
+        marks, answers = review_rights(session)
+        shown = (marks or answers) and str(token) in data.get("assets", [])
+        explained = answers and any(
+            str(token) in ASSET.findall(q["explanation"])
+            for _, _, q in questions(data)
+        )
         if not (
             session.finished_at
             and _visible(request, quiz, session)
-            and (
-                (
-                    data.get("review", {}).get("answers")
-                    and any(
-                        str(token) in ASSET.findall(q["explanation"])
-                        for _, _, q in questions(data)
-                    )
-                )
-                or (
-                    (
-                        data.get("review", {}).get("answers")
-                        or data.get("review", {}).get("correctness")
-                    )
-                    and str(token) in data.get("assets", [])
-                )
-            )
+            and (shown or explained)
         ):
             raise Http404
     elif not quiz.is_editable_by(request.user):
@@ -3082,7 +3174,10 @@ def asset(request, code, token):
             raise Http404
         tokens = session.version.data.get("assets", [])
         if str(token) not in tokens or (
-            (session.finished_at or timezone.now() >= session.deadline)
+            (
+                session.finished_at
+                or (session.deadline and timezone.now() >= session.deadline)
+            )
             and not _visible(request, quiz, session)
         ):
             raise Http404
@@ -3102,6 +3197,14 @@ def _report_sessions(quiz, contest):
         .defer("version__data")
         .order_by("-attempt__score", "attempt__user__user__username")
     )
+
+
+def _with_partial(sessions):
+    sessions = list(sessions)
+    for session in sessions:
+        marks = session.results.get("sections", {})
+        session.partial = sum(map(Decimal, marks.values())) if session.pending else None
+    return sessions
 
 
 @login_required
@@ -3196,7 +3299,7 @@ def report(request, code, contest_id):
         quiz=quiz,
         contest=contest,
         cp=cp,
-        sessions=sessions[(p - 1) * limit : p * limit],
+        sessions=_with_partial(sessions[(p - 1) * limit : p * limit]),
         section_names=section_names,
         available=available,
         page_number=p,
@@ -3280,6 +3383,16 @@ def manual(request, code, pk):
         quiz=quiz,
         back_url=back_url,
         session=session,
+        partial=(
+            sum(map(Decimal, session.results["sections"].values()))
+            if session.pending
+            else None
+        ),
+        corrections=[
+            entry
+            for entry in session.results.get("grading_log", [])
+            if entry.get("reason")
+        ],
         sections=display(
             quiz,
             session.version.data,
@@ -3391,3 +3504,8 @@ urlpatterns = [
     path("paper/<slug:code>/report/<int:contest_id>/", report, name="paper_report"),
     path("paper/<slug:code>/grade/<int:pk>/", manual, name="paper_manual"),
 ]
+
+# These screens reuse the helpers above, so they are loaded last.
+from judge.views import quiz_paper_manage  # noqa: E402
+
+urlpatterns += quiz_paper_manage.urlpatterns

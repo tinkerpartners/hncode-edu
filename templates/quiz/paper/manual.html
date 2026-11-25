@@ -1,7 +1,8 @@
 {% extends "quiz/paper/base.html" %}
 {% from "quiz/paper/_questions.html" import blocks %}
 {% block paper_content %}
-  <header class="paper-heading"><div><a class="paper-back" href="{{ back_url }}">← Chấm và theo dõi</a><h1>{{ session.attempt.user.user.get_full_name() or session.attempt.user.user.username }}</h1></div></header>
+  <header class="paper-heading"><div><a class="paper-back" href="{{ back_url }}">← Chấm và theo dõi</a><h1>{{ session.attempt.user.user.get_full_name() or session.attempt.user.user.username }}</h1></div>{% if partial is not none %}<span class="paper-chip quiz-pending">Phần đã chấm {{ (partial ~ ' / ' ~ session.attempt.max_score)|replace('.', ',') }}</span>{% endif %}</header>
+  {% if corrections %}<details class="paper-card"><summary>Đã chấm lại {{ corrections|length }} lần</summary><ul class="paper-list">{% for entry in corrections %}<li>{{ entry.at[:16]|replace('T', ' ') }} · {{ entry.reason }}</li>{% endfor %}</ul></details>{% endif %}
   {% if essays %}
     <form method="post" class="paper-form">{% csrf_token %}
       {% for qid, q, body in essays %}<div class="paper-card paper-form"><strong>{{ qid }}</strong>{{ body|safe }}

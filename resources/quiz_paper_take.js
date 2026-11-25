@@ -57,7 +57,7 @@
     };
     const wide = window.matchMedia('(min-width:1000px)');
     const strip = new Map();
-    const deadline = root.dataset.seconds === '' ? null : performance.now() + Number(root.dataset.seconds) * 1000;
+    let deadline = root.dataset.seconds === '' ? null : performance.now() + Number(root.dataset.seconds) * 1000;
     const storageKey = 'hncode-paper:' + root.dataset.user + ':' + root.dataset.session;
     let revision = Number(root.dataset.revision);
     let pending = {};
@@ -362,6 +362,11 @@
                 throw new Error('Lỗi kết nối');
             }
             revision = result.revision;
+            if (timer && typeof result.seconds === 'number') {
+                deadline = performance.now() + result.seconds * 1000;
+                // The teacher gave more time after the bell rang here.
+                if (expired && result.seconds > 1) expired = false;
+            }
             for (const [key, value] of Object.entries(result.accepted || {})) {
                 if (value === null) delete serverAnswers[key];
                 else serverAnswers[key] = value;
