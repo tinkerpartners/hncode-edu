@@ -669,9 +669,12 @@ STANDARDIZATION_GUIDED_POLL_MAX_ATTEMPTS = 120
 STANDARDIZATION_OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 # Quiz authoring help. The fast model solves without the key; the second model
 # only judges disagreements. Cost is kept in LLMUsageLedger (step "quiz_*").
+QUIZ_AI_ENABLED = False
 QUIZ_AI_MODEL = "openai/gpt-6-luna"
 QUIZ_AI_CHECK_MODEL = "openai/gpt-6-sol"
 QUIZ_AI_USD_PER_DAY = 5
+# AI and TeX answer inside a web request, so only this many run at once.
+QUIZ_HEAVY_SLOTS = 2
 STANDARDIZATION_LLM_EFFORT = "medium"  # low | medium | high | xhigh | max
 STANDARDIZATION_LLM_TIMEOUT = 300  # seconds per request
 STANDARDIZATION_POE_BOT_NAME = None  # None = POE_BOT_NAME_MARKDOWN / POE_BOT_NAME

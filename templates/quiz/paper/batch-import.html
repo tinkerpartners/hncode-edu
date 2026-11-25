@@ -16,7 +16,7 @@
         <label class="pe-drop"><strong>Chọn hoặc kéo tệp đề vào đây</strong><span>Word (.docx), Markdown, LaTeX hoặc ZIP Overleaf, tối đa 10 MB, ZIP 30 MB</span><input type="file" name="source" accept=".docx,.md,.txt,.tex,.zip" data-project-manifest="{{ url('paper_project_manifest') }}"></label>
         <label class="quiz-project-main" hidden>File chính LaTeX<select name="main_file"></select></label>
         <p class="quiz-project-status" role="status"></p>
-        <details{% if request.POST.get('markdown') %} open{% endif %}>
+        <details{% if request.POST.get('markdown') or request.GET.get('paste') %} open{% endif %}>
           <summary>Dán nội dung thay cho tệp</summary>
           <label class="paper-expand">Nội dung<textarea name="markdown" rows="7" placeholder="Câu 1. Nội dung câu hỏi">{{ request.POST.get('markdown', '') }}</textarea></label>
         </details>

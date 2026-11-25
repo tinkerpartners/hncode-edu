@@ -368,8 +368,12 @@ def norm_text(value, sensitive):
     phrase = " ".join(unicodedata.normalize("NFC", value).split())
     plain = phrase.replace("−", "-")
     if NUMBER.fullmatch(plain):
-        # 2,5 and 2.5 are the same number in a short answer.
-        return plain.replace(",", ".")
+        # 2,5 and 2.5 are the same number in a short answer, and so is 2,50
+        # unless the author asked for the exact writing. 007 is not a number.
+        if sensitive or re.match(r"[+-]?0[0-9]", plain):
+            return plain.replace(",", ".")
+        value = Decimal(plain.replace(",", ".")).normalize()
+        return format(value if value else ZERO, "f")
     return phrase if sensitive else phrase.casefold()
 
 

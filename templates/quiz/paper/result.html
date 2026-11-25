@@ -13,8 +13,8 @@
   <header class="paper-heading"><div><a class="paper-back" href="{{ source_url }}">← {{ source }}</a><h1>{{ session.version.data.get('title', quiz.title) }}</h1></div><span class="paper-chip">Đã nộp</span></header>
   <section class="paper-card">
     {% if visible %}
-      {% if session.pending %}<h2>Đang chờ chấm</h2>{% else %}<h2>{{ session.attempt.score }} / {{ session.attempt.max_score }} điểm</h2>{% endif %}
-      <ul class="paper-list">{% for title, earned, maximum in report %}<li><span>{{ title }}</span><strong>{{ earned if earned is not none else 'Chờ chấm' }} / {{ maximum }}</strong></li>{% endfor %}</ul>
+      {% if session.pending %}<h2>Đang chờ chấm</h2>{% else %}<h2>{{ (session.attempt.score ~ ' / ' ~ session.attempt.max_score ~ '')|replace('.', ',') }} điểm</h2>{% endif %}
+      <ul class="paper-list">{% for title, earned, maximum in report %}<li><span>{{ title }}</span><strong>{{ ((earned if earned is not none else 'Chờ chấm') ~ ' / ' ~ maximum ~ '')|replace('.', ',') }}</strong></li>{% endfor %}</ul>
     {% else %}<h2>Đã ghi nhận bài làm</h2><p>Kết quả chưa được công bố.</p>{% endif %}
   </section>
   {% if details %}
@@ -28,7 +28,7 @@
             <div class="paper-items">
             {% for q in block['items'] %}
               <article class="paper-question" data-state="{{ q.state }}">
-                <header><strong>Câu {{ q.ordinal }}</strong><span class="paper-mark is-{{ q.state }}">{{ {'right': 'Đúng', 'wrong': 'Chưa đúng', 'partly': 'Đúng một phần', 'pending': 'Chờ chấm'}[q.state] }}</span><span>{{ q.detail.earned if q.detail.earned is not none else '—' }} / {{ q.points }}</span></header>
+                <header><strong>Câu {{ q.ordinal }}</strong><span class="paper-mark is-{{ q.state }}">{{ {'right': 'Đúng', 'wrong': 'Chưa đúng', 'partly': 'Đúng một phần', 'pending': 'Chờ chấm'}[q.state] }}</span><span>{{ ((q.detail.earned if q.detail.earned is not none else '—') ~ ' / ' ~ q.points ~ '')|replace('.', ',') }}</span></header>
                 {{ q.body_html|safe }}
                 {% if q.kind in ('MC', 'MA', 'TF') %}
                   <ul class="paper-review-options">{% for option in q.options %}

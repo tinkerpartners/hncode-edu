@@ -12,8 +12,8 @@
       <tbody>{% for session in sessions %}<tr><td class="quiz-table-index" data-label="STT">{{ (page_number - 1) * 60 + loop.index }}</td>
         <td class="quiz-table-title" data-label="Học sinh">{{ session.attempt.user.user.get_full_name() or session.attempt.user.user.username }}<small class="quiz-table-meta">{% if session.attempt.user.user.get_full_name() %}{{ session.attempt.user.user.username }} · {% endif %}v{{ session.version.number }}</small></td>
         <td data-label="Trạng thái">{{ 'Chờ chấm' if session.pending else ('Đã nộp' if session.finished_at else 'Đang làm') }}</td>
-        {% for sid in section_names %}<td class="quiz-table-number" data-label="{{ section_names[sid] }}">{{ session.results.get('sections', {}).get(sid, '—') }}</td>{% endfor %}
-        <td class="quiz-table-number" data-label="Tổng điểm">{{ session.attempt.score if session.attempt.score is not none else '—' }}</td>
+        {% for sid in section_names %}<td class="quiz-table-number" data-label="{{ section_names[sid] }}">{{ session.results.get('sections', {}).get(sid, '—')|replace('.', ',') }}</td>{% endfor %}
+        <td class="quiz-table-number" data-label="Tổng điểm">{{ (session.attempt.score ~ '')|replace('.', ',') if session.attempt.score is not none else '—' }}</td>
         <td class="quiz-table-actions" data-label="Thao tác">{% if session.finished_at %}<a class="paper-button" href="{{ url('paper_manual', quiz.code, session.id) }}">{{ 'Chấm' if session.pending else 'Xem bài' }}</a>{% endif %}</td>
       </tr>{% endfor %}
         {% for entry in not_started %}<tr><td class="quiz-table-index" data-label="STT">{{ (page_number - 1) * 60 + sessions|length + loop.index }}</td><td class="quiz-table-title" data-label="Học sinh">{{ entry.user.user.get_full_name() or entry.user.user.username }}</td><td data-label="Trạng thái">Chưa bắt đầu</td>{% for sid in section_names %}<td>—</td>{% endfor %}<td>—</td><td></td></tr>{% endfor %}

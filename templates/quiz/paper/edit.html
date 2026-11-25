@@ -1,6 +1,6 @@
 {% extends "quiz/paper/base.html" %}
 {% from "quiz/paper/import-guide.html" import import_guide, label_fields with context %}
-{% block js_media %}<script defer src="{{ static('quiz_paper_math.js') }}?v=20261126b"></script><script defer src="{{ static('quiz_paper_latex.js') }}?v=20261126a"></script><script defer src="{{ static('quiz_paper_print.js') }}?v=20261125k"></script><script defer src="{{ static('quiz_paper_review.js') }}?v=20261125r"></script><script defer src="{{ static('quiz_paper_intake.js') }}?v=20261126g"></script><script defer src="{{ static('quiz_paper_edit.js') }}?v=20261126g"></script>{% endblock %}
+{% block js_media %}<script defer src="{{ static('quiz_paper_math.js') }}?v=20261126i"></script><script defer src="{{ static('quiz_paper_latex.js') }}?v=20261126i"></script><script defer src="{{ static('quiz_paper_print.js') }}?v=20261126i"></script><script defer src="{{ static('quiz_paper_review.js') }}?v=20261126i"></script><script defer src="{{ static('quiz_paper_intake.js') }}?v=20261126i"></script><script defer src="{{ static('quiz_paper_edit.js') }}?v=20261126i"></script>{% endblock %}
 {% block paper_content %}
   <div id="paper-builder" class="pe" data-save="{{ url('paper_save', quiz.code) }}" data-import="{{ url('paper_import', quiz.code) }}" data-bank="{{ url('paper_bank', quiz.code) }}" data-revision="{{ draft.revision }}"{% if can_draw %} data-draw="1"{% endif %}{% if ai_state %} data-ai="{{ ai_state }}"{% endif %}>
     <form id="paper-csrf" hidden>{% csrf_token %}</form>
@@ -15,12 +15,11 @@
       <div class="pe-tabs" role="tablist" aria-label="Các bước làm đề">
         <button type="button" role="tab" id="pe-tab-questions" data-paper-tab="questions" aria-controls="pe-panel-questions" aria-selected="true">Câu hỏi <span id="paper-tab-count"></span></button>
         <button type="button" role="tab" id="pe-tab-settings" data-paper-tab="settings" aria-controls="pe-panel-settings" aria-selected="false">Thiết lập</button>
-        <button type="button" role="tab" id="pe-tab-assignments" data-paper-tab="assignments" aria-controls="pe-panel-assignments" aria-selected="false">Giao bài{% if deliveries %} <span>{{ deliveries|length }}</span>{% endif %}</button>
       </div>
       <div class="paper-inline">
-        <button type="button" id="paper-save-draft" class="paper-quiet">Lưu</button>
+        <button type="button" id="paper-save-draft" class="paper-quiet" aria-label="Lưu" title="Lưu (Ctrl+S)"><i class="fa fa-save" aria-hidden="true"></i></button>
         <button type="button" id="paper-preview">Xem như học sinh</button>
-        <button type="button" id="paper-publish" class="paper-primary">Giao bài</button>
+        <button type="button" id="paper-publish" class="paper-primary" aria-controls="pe-panel-assignments">Giao bài{% if deliveries %} <span class="pe-count">{{ deliveries|length }}</span>{% endif %}</button>
       </div>
     </header>
     <p id="paper-import-notice" class="pe-notice" role="status" hidden></p>
@@ -53,7 +52,6 @@
         <button type="button" id="paper-open-print"><i class="fa fa-print" aria-hidden="true"></i> In / PDF</button>
         <details class="pe-menu pe-menu-end"><summary aria-label="Công cụ khác">⋯</summary><div class="pe-menu-list">
           <button type="button" id="paper-add-section" class="paper-quiet">Thêm phần mới</button>
-          <a class="paper-button paper-quiet" href="{{ url('paper_import_review', quiz.code) }}">Xem dạng bảng</a>
           <button type="button" id="paper-start-latex" class="paper-quiet">Soạn bằng LaTeX</button>
         </div></details>
       </div>
@@ -183,7 +181,7 @@
       </div>
     </dialog>
   </div>
-  <section class="paper-card paper-form" id="pe-panel-assignments" data-paper-panel="assignments" role="tabpanel" aria-labelledby="pe-tab-assignments" hidden>
+  <section class="paper-card paper-form" id="pe-panel-assignments" data-paper-panel="assignments" role="region" aria-label="Giao bài" hidden>
     <div id="paper-assignments" class="paper-form">
     <p id="paper-assignment-status" role="status"></p>
     <script id="paper-deliveries" type="application/json">{{ delivery_configs|tojson }}</script>
@@ -192,11 +190,11 @@
         <table class="quiz-management-table">
           <thead><tr><th scope="col">Nơi giao</th><th scope="col">Phiên bản</th><th scope="col">Thời lượng / Lượt</th><th scope="col" class="quiz-table-number">Lượt làm</th><th scope="col">Thao tác</th></tr></thead>
           <tbody>{% for delivery in deliveries %}<tr>
-            <td class="quiz-table-title" data-label="Nơi giao"><a class="quiz-workspace-name" href="{{ delivery.source_url }}">{% if delivery.lesson_id %}{{ delivery.lesson.lesson.title }}{% elif delivery.contest_id %}{{ delivery.contest.contest.name }}{% else %}Luyện tập{% endif %}</a>{% if delivery.lesson_id %}<small class="quiz-table-meta">{{ delivery.lesson.lesson.course.name }}</small>{% endif %}</td>
+            <td class="quiz-table-title" data-label="Nơi giao"><a class="quiz-workspace-name" href="{{ delivery.source_url }}">{% if delivery.lesson_id %}{{ delivery.lesson.lesson.title }}{% elif delivery.contest_id %}{{ delivery.contest.contest.name }}{% else %}Luyện tập{% endif %}</a>{% if delivery.lesson_id %}<small class="quiz-table-meta">{{ delivery.lesson.lesson.course.name }}</small>{% endif %}{% if not delivery.open %}<span class="paper-chip">Đã ngừng</span>{% endif %}</td>
             <td data-label="Phiên bản">v{{ delivery.version.number }}</td>
             <td data-label="Thời lượng / Lượt">{% if delivery.contest_id %}Theo Contest{% else %}{{ (delivery.time_limit ~ ' phút') if delivery.time_limit else 'Không giới hạn giờ' }}{% endif %}{% if delivery.lesson_id %}<small class="quiz-table-meta">{{ (delivery.lesson.max_attempts ~ ' lượt') if delivery.lesson.max_attempts else 'Không giới hạn lượt' }} · {{ delivery.lesson.points }} điểm Lesson</small>{% endif %}</td>
             <td class="quiz-table-number" data-label="Lượt làm">{{ delivery.attempt_count }}</td>
-            <td class="quiz-table-actions" data-label="Thao tác"><div class="quiz-row-actions"><a class="paper-button" href="{{ delivery.results_url }}">Theo dõi</a>{% if delivery.can_configure %}<button type="button" data-configure-delivery="{{ delivery.pk }}">Sửa cấu hình</button>{% else %}<a class="paper-button paper-quiet" href="{{ url('paper_library') }}?copy={{ quiz.code|urlencode }}">Sao chép đề</a>{% endif %}</div></td>
+            <td class="quiz-table-actions" data-label="Thao tác"><div class="quiz-row-actions"><a class="paper-button" href="{{ delivery.results_url }}">Theo dõi</a>{% if delivery.can_configure %}<button type="button" data-configure-delivery="{{ delivery.pk }}">Sửa cấu hình</button>{% else %}<a class="paper-button paper-quiet" href="{{ url('paper_library') }}?copy={{ quiz.code|urlencode }}">Sao chép đề</a>{% endif %}{% if not delivery.contest_id %}<form method="post" action="{{ url('paper_delivery_state', quiz.code, delivery.pk) }}" data-delivery-state>{% csrf_token %}<button type="submit" class="paper-quiet{{ ' paper-danger' if delivery.open }}" name="state" value="{{ 'stop' if delivery.open else 'open' }}"{% if delivery.open %} data-confirm="Ngừng giao ở đây? Bài đang làm sẽ được chốt với đáp án đã lưu."{% endif %}>{{ 'Ngừng giao' if delivery.open else 'Mở lại' }}</button></form>{% endif %}</div></td>
           </tr>{% endfor %}</tbody>
         </table>
       </div>

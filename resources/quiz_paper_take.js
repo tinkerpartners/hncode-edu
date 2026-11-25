@@ -294,13 +294,32 @@
         setStatus('Cần kiểm tra phiên bản đáp án', true);
     }
 
+    // A new sign-in changes the token kept in the cookie.
+    function token() {
+        const cookie = /(?:^|;\s*)csrftoken=([^;]+)/.exec(document.cookie);
+        return cookie ? decodeURIComponent(cookie[1]) : form.querySelector('input').value;
+    }
+
+    function signedOut(response) {
+        const html = !(response.headers.get('Content-Type') || '').includes('json');
+        if (html && ((response.redirected && /login/.test(response.url)) || response.status === 403)) throw Object.assign(new Error(), {login: true});
+    }
+
     async function send() {
         if (preview || closed || active || (conflict && !expired)) return;
         if (!batch && !submitting && !expired && !Object.keys(pending).length) return;
         clearTimeout(saveTimer);
         clearTimeout(retryTimer);
-        if (expired) batch = {revision, answers: {}, base: {}, submit: false};
-        else if (!batch) promotePending();
+        if (!batch) promotePending();
+        // At the bell the server still takes what was typed, for a few seconds.
+        if (expired) {
+            for (const [key, item] of Object.entries(pending)) {
+                batch.answers[key] = item.value;
+                if (!Object.hasOwn(batch.base, key)) batch.base[key] = item.base;
+            }
+            pending = {};
+            batch.submit = false;
+        }
         active = true;
         const data = batch;
         store();
@@ -309,9 +328,10 @@
         try {
             const response = await fetch(root.dataset.endpoint, {
                 method: 'POST',
-                headers: {'Content-Type': 'application/json', 'X-CSRFToken': form.querySelector('input').value},
+                headers: {'Content-Type': 'application/json', 'X-CSRFToken': token()},
                 credentials: 'same-origin', body: JSON.stringify(data),
             });
+            signedOut(response);
             const result = await response.json();
             if (result.result && response.ok) {
                 closed = true;
@@ -349,9 +369,17 @@
             if (result.answers) reconcile(result.answers);
             batch = null;
             setStatus('Đã lưu trên máy chủ');
-        } catch {
+        } catch (err) {
             retry = true;
-            setStatus('Mất kết nối. Đáp án đang chờ gửi lại.', true);
+            if (err.login) {
+                setStatus('Cần đăng nhập lại để lưu bài. ', true);
+                const link = document.createElement('a');
+                link.href = '/accounts/login/?next=' + encodeURIComponent('/quiz/my-attempts/');
+                link.target = '_blank';
+                link.rel = 'noopener';
+                link.textContent = 'Đăng nhập ở thẻ mới';
+                sync.append(link);
+            } else setStatus('Mất kết nối. Đáp án đang chờ gửi lại.', true);
         } finally {
             active = false;
             if (!closed) {
@@ -381,7 +409,7 @@
     } catch { /* ignore unavailable or corrupted storage */ }
     if (savedDraft) {
         flags = new Set(Array.isArray(savedDraft.flags) ? savedDraft.flags : []);
-        if (deadline > performance.now()) {
+        if (deadline === null || deadline > performance.now()) {
             if (savedDraft.version === 2) {
                 pending = savedDraft.pending || {};
                 batch = savedDraft.batch || null;
@@ -614,6 +642,7 @@
         const label = [h, m, s].map(n => String(n).padStart(2, '0')).join(':');
         if (timer.textContent !== label) timer.textContent = label;
         timer.classList.toggle('paper-urgent', sec <= 300);
+        if (sec <= 3 && sec && !active && !expired && Object.keys(pending).length) send();
         if (!sec && !expired) {
             expired = true;
             dialog.close();
@@ -655,7 +684,7 @@
                 if (preview) { sound.currentTime = 0; await sound.play(); button.disabled = false; show('Đang phát'); return; }
                 const response = await fetch(root.dataset.endpoint, {
                     method: 'POST', credentials: 'same-origin',
-                    headers: {'Content-Type': 'application/json', 'X-CSRFToken': form.querySelector('[name=csrfmiddlewaretoken]').value},
+                    headers: {'Content-Type': 'application/json', 'X-CSRFToken': token()},
                     body: JSON.stringify({play: box.dataset.key}),
                 });
                 const result = await response.json();

@@ -1558,6 +1558,7 @@
             tab.tabIndex = tab.dataset.paperTab === name ? 0 : -1;
         }
         for (const panel of document.querySelectorAll('[data-paper-panel]')) panel.hidden = panel.dataset.paperPanel !== name;
+        byId('paper-publish').setAttribute('aria-expanded', name === 'assignments');
     }
 
     function storeGroup(group) {
@@ -1755,7 +1756,7 @@
                 if (dirty) autosave = setTimeout(() => save('save', true), 1000);
                 if (response.version && !dirty && mode === 'publish') window.location.reload();
                 if (response.version_id) {
-                    for (const form of document.querySelectorAll('#paper-assignments form')) {
+                    for (const form of document.querySelectorAll('#paper-assignments form[data-assignment-target]')) {
                         let input = form.querySelector('[name=version_id]');
                         if (!input) { input = element('input'); input.type = 'hidden'; input.name = 'version_id'; form.append(input); }
                         input.value = response.version_id;
@@ -1970,6 +1971,10 @@
         editingSection = section;
         renderAgain();
     });
+    document.addEventListener('click', event => {
+        const ask = event.target.closest('[data-confirm]')?.dataset.confirm;
+        if (ask && !window.confirm(ask)) event.preventDefault();
+    });
     const tabs = [...document.querySelectorAll('[data-paper-tab]')];
     for (const tab of tabs) {
         tab.addEventListener('click', () => {
@@ -2096,6 +2101,7 @@
     byId('paper-publish').addEventListener('click', () => {
         if (issues.length) { openIssue(issues[0]); return; }
         showTab('assignments');
+        history.replaceState(null, '', '#paper-assignments');
         window.scrollTo({top: 0, behavior: 'smooth'});
     });
     for (const btn of root.querySelectorAll('[data-close]')) btn.addEventListener('click', () => btn.closest('dialog').close());
@@ -2219,7 +2225,7 @@
         });
     }
 
-    for (const form of document.querySelectorAll('#paper-assignments form')) {
+    for (const form of document.querySelectorAll('#paper-assignments form[data-assignment-target]')) {
         form.addEventListener('submit', async event => {
             event.preventDefault();
             if (!form.reportValidity()) return;
@@ -2271,12 +2277,11 @@
         },
     });
     review = window.quizReview({
-        root, data, element, action, api, mark, message, byId, paint, paintAll, place, ordinal, answerLine, offerUndo,
+        root, data, element, action, api, mark, message, paint, paintAll, place, ordinal, answerLine,
         issueOf: questionIssue,
         open: q => { openSolutions.add(q); openQuestion(q); },
         edit: q => { selected = q; setScope('q'); openQuestion(q); },
         show: () => { if (scope === 'r') { review.render(byId('paper-pane'), selected); refreshOutline(); } },
-        redraw: renderAgain,
     });
     intake = window.quizIntake({
         root, data, element, action, api, mark, byId, paint, paintAll,
@@ -2335,6 +2340,8 @@
     const openFromHash = () => {
         const opened = window.location.hash.replace('#paper-', '');
         showTab(['settings', 'assignments'].includes(opened) ? opened : 'questions');
+        // The hash names an element too; keep the paper's own bar in view.
+        if (opened) window.scrollTo(0, 0);
     };
     window.addEventListener('hashchange', openFromHash);
     openFromHash();

@@ -67,7 +67,9 @@ def question(kind="MC", **extra):
     return {**base, **extra}
 
 
-@override_settings(OPENROUTER_API_KEY="test", QUIZ_AI_USD_PER_DAY=5)
+@override_settings(
+    OPENROUTER_API_KEY="test", QUIZ_AI_ENABLED=True, QUIZ_AI_USD_PER_DAY=5
+)
 class QuizAITest(TestCase):
     setUpTestData = classmethod(paper_tests.PaperContestTest.setUpTestData.__func__)
     route = paper_tests.PaperContestTest.route
@@ -140,30 +142,6 @@ class QuizAITest(TestCase):
         self.assertIn("[Ảnh 1]", parts[0]["text"])
         self.assertTrue(parts[1]["image_url"]["url"].startswith("data:image/jpeg"))
 
-    def tidy(self, answer, q):
-        return self.run_with(Fake(answer), quiz_ai.tidy, q)
-
-    def test_tidy_must_keep_pictures_blanks_and_choices(self):
-        token = "![Hình](asset:11111111-1111-1111-1111-111111111111)"
-        q = question(body=f"a {token} [[1]]")
-        good = {
-            "body": f"A {token} [[1]]",
-            "options": list("4567"),
-            "explanation": "",
-            "notes": [],
-        }
-        self.assertFalse(self.tidy(good, q)["numbers_changed"])
-        for bad in (
-            {**good, "body": "A [[1]]"},
-            {**good, "body": f"A {token}"},
-            {**good, "options": ["4"]},
-            {**good, "body": ""},
-        ):
-            with self.assertRaises(PaperError):
-                self.tidy(bad, q)
-        changed = {**good, "body": f"A 12 {token} [[1]]"}
-        self.assertTrue(self.tidy(changed, q)["numbers_changed"])
-
     def mend(self, answer, text, *args):
         fake = Fake({"text": answer, "notes": []})
         return self.run_with(fake, quiz_ai.mend, text, *args), fake
@@ -226,6 +204,14 @@ class QuizAITest(TestCase):
         self.assertEqual(response.json()["verdict"], "agree")
         with override_settings(OPENROUTER_API_KEY=None):
             self.assertEqual(self.post_json("save", body).status_code, 400)
+        with override_settings(QUIZ_AI_ENABLED=False):
+            self.assertEqual(self.post_json("save", body).status_code, 400)
+            self.assertNotContains(self.client.get(self.route("edit")), "data-ai=")
+        for i in range(2):
+            cache.set(f"quiz-heavy:{i}", 1, 60)
+        busy = self.post_json("save", body)
+        self.assertEqual(busy.status_code, 400)
+        self.assertIn("đang bận", busy.json()["error"])
         with patch("judge.views.quiz_paper.can_use_ai_features", return_value=False):
             self.assertEqual(self.post_json("save", body).status_code, 403)
         self.client.force_login(self.outside)

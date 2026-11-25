@@ -1,7 +1,6 @@
 // Review workspace: one question at a time, teacher verdicts and AI findings.
-window.quizReview = ({root, data, element, action, api, mark, message, byId, paint, paintAll, place, ordinal, answerLine, issueOf, open, edit, show, offerUndo, redraw}) => {
+window.quizReview = ({root, data, element, action, api, mark, message, paint, paintAll, place, ordinal, answerLine, issueOf, open, edit, show}) => {
     const ai = root.dataset.ai === '1';
-    const tidied = new WeakMap();
     const failed = new WeakMap();
     const working = new Set();
     let filter = 'all';
@@ -76,49 +75,16 @@ window.quizReview = ({root, data, element, action, api, mark, message, byId, pai
         }
     }
 
-    async function tidy(q) {
-        if (working.has(q)) return;
-        working.add(q);
-        failed.delete(q);
-        show();
-        const sent = face(q);
-        try {
-            const result = await api(root.dataset.save, {action: 'ai', task: 'tidy', question: slim(q)});
-            if (face(q) === sent) tidied.set(q, {...result, face: sent});
-        } catch (err) { failed.set(q, err.message); } finally {
-            working.delete(q);
-            show();
-        }
-    }
-
-    function accept(q) {
-        const result = tidied.get(q);
-        if (!result || result.face !== face(q)) return;
-        const before = JSON.stringify({body: q.body, options: q.options, explanation: q.explanation});
-        q.body = result.body;
-        if (q.kind !== 'TF') result.options.forEach((text, i) => { q.options[i].text = text; });
-        q.explanation = result.explanation;
-        tidied.delete(q);
-        mark();
-        redraw();
-        offerUndo('Đã nhận bản chuẩn hóa câu ' + ordinal(q) + '.', () => {
-            const old = JSON.parse(before);
-            q.body = old.body;
-            q.explanation = old.explanation;
-            if (old.options) q.options = old.options;
-        });
-    }
-
     // Two questions at a time; the teacher can stop between them.
-    async function runAll(task, title) {
-        const queue = list().filter(q => task === 'review' ? !finding(q) && !issueOf(q) : !(tidied.get(q)?.face === face(q)));
+    async function runAll(title) {
+        const queue = list().filter(q => !finding(q) && !issueOf(q));
         if (!queue.length) { message('Không còn câu nào cần chạy.'); return; }
         batch = {title, total: queue.length, done: 0, stop: false};
         const job = batch;
         const worker = async () => {
             while (queue.length && !job.stop) {
                 const q = queue.shift();
-                await (task === 'review' ? check(q) : tidy(q));
+                await check(q);
                 job.done++;
                 // A refused key or an empty account fails every question.
                 if (/khóa AI|hạn mức|cổng OpenRouter/i.test(failed.get(q) || '')) { job.stop = true; message(failed.get(q), true); }
@@ -129,7 +95,7 @@ window.quizReview = ({root, data, element, action, api, mark, message, byId, pai
         await Promise.all([worker(), worker()]);
         batch = null;
         const bad = list().filter(suspect).length;
-        if (!job.stop) message(task === 'review' ? 'AI đã kiểm ' + job.done + ' câu, ' + bad + ' câu cần xem.' : 'Đã có đề xuất cho ' + job.done + ' câu.');
+        if (!job.stop) message('AI đã kiểm ' + job.done + ' câu, ' + bad + ' câu cần xem.');
         show();
     }
 
@@ -154,7 +120,7 @@ window.quizReview = ({root, data, element, action, api, mark, message, byId, pai
         if (ai) {
             const tools = element('div', null, 'paper-inline');
             if (batch) tools.append(element('span', batch.title + ' ' + batch.done + '/' + batch.total, 'pe-meta'), action('Dừng', () => { batch.stop = true; show(); }, 'paper-quiet'));
-            else tools.append(action('AI kiểm cả đề', () => runAll('review', 'Đang kiểm')), action('AI chuẩn hóa cả đề', () => runAll('tidy', 'Đang chuẩn hóa'), 'paper-quiet'));
+            else tools.append(action('AI kiểm cả đề', () => runAll('Đang kiểm')));
             box.append(tools);
         }
         return box;
@@ -174,9 +140,8 @@ window.quizReview = ({root, data, element, action, api, mark, message, byId, pai
         const head = element('div', null, 'paper-inline');
         const busy = working.has(q);
         const run = action(busy ? 'AI đang làm…' : finding(q) ? 'Kiểm lại' : 'AI kiểm câu này', () => check(q));
-        const clean = action('Chuẩn hóa', () => tidy(q), 'paper-quiet');
-        run.disabled = clean.disabled = busy;
-        head.append(run, clean);
+        run.disabled = busy;
+        head.append(run);
         box.append(head);
         if (failed.has(q)) box.append(element('p', failed.get(q), 'paper-error'));
         const found = finding(q);
@@ -206,40 +171,6 @@ window.quizReview = ({root, data, element, action, api, mark, message, byId, pai
                 box.append(rows);
             }
         }
-        const result = tidied.get(q);
-        if (result && result.face === face(q)) box.append(proposal(q, result));
-        return box;
-    }
-
-    function proposal(q, result) {
-        const box = element('div', null, 'pr-proposal');
-        if (result.same) { box.append(element('p', 'Câu đã đúng quy định, không có gì để đổi.', 'pe-meta')); return box; }
-        box.append(element('h3', 'Bản chuẩn hóa'));
-        if (result.numbers_changed) box.append(element('p', 'Số liệu khác bản gốc. Đối chiếu kỹ trước khi nhận.', 'paper-error'));
-        if (result.notes.length) {
-            const notes = element('ul', null, 'pr-notes');
-            for (const text of result.notes) notes.append(element('li', text));
-            box.append(notes);
-        }
-        const body = element('div', null, 'pr-new');
-        body.append(paint(element('div'), result.body));
-        if (q.kind !== 'TF' && result.options.length) {
-            const rows = element('ol', null, 'pe-options');
-            result.options.forEach((text, i) => {
-                const row = element('li');
-                row.append(element('b', String.fromCharCode(65 + i)), paint(element('div'), text));
-                rows.append(row);
-            });
-            body.append(rows);
-        }
-        if (result.explanation) {
-            const note = element('details');
-            note.append(element('summary', 'Lời giải'), paint(element('div'), result.explanation));
-            body.append(note);
-        }
-        const bar = element('div', null, 'paper-inline');
-        bar.append(action('Nhận bản này', () => accept(q), 'paper-primary'), action('Bỏ', () => { tidied.delete(q); show(); }, 'paper-quiet'));
-        box.append(body, bar);
         return box;
     }
 
@@ -283,7 +214,6 @@ window.quizReview = ({root, data, element, action, api, mark, message, byId, pai
             pane.append(label);
         }
         if (ai) pane.append(aiBlock(q));
-        else pane.append(element('p', root.dataset.ai === '0' ? 'Máy chủ chưa có khóa AI.' : '', 'pe-meta'));
         return pane;
     }
 

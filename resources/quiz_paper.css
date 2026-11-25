@@ -921,3 +921,20 @@ body:has(.pe.is-tex) footer { display:none; }
 .paper-page .qi :is(.qi-answer,.qi-keys,.qi-ai) input { text-align:left; background:var(--paper-card); }
 .paper-page :is(.qi,.pe-mend) input::placeholder { text-align:left; font-weight:400; color:var(--paper-muted); }
 .paper-page .pe-mend input { text-align:left; background:var(--paper-card); }
+
+/* Selected tab icon, phone exam bar, library menu */
+.paper-page .paper-workspace-nav a.active :is(.sidebar-icon,.sidebar-icon i,.sidebar-text) { color:inherit !important; }
+.paper-page .pe-menu-form { display:contents; }
+.paper-page .pe-menu-form button { justify-content:flex-start; width:100%; border-color:transparent; background:none; }
+.paper-page .pe-count { display:inline-grid; place-items:center; min-width:1.35rem; height:1.35rem; padding:0 .3rem; border-radius:99px; background:var(--paper-accent-text); color:var(--paper-accent); font-size:.8rem; }
+#paper-sync a { color:var(--paper-accent); text-decoration:underline; font-weight:650; }
+@media (max-width:999px) {
+    #paper-take .paper-exam-bar > #paper-narrow { display:none; }
+    #paper-take .paper-exam-bar > div:first-of-type { flex:1 1 0; min-width:0; overflow:hidden; }
+    #paper-place { display:block; margin:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    #paper-take .paper-exam-bar > .paper-inline { gap:.4rem; }
+}
+@media (max-width:480px) {
+    #paper-take .paper-timer { padding:.4rem; font-size:.92rem; }
+    #paper-take #paper-submit { padding-inline:.6rem; white-space:nowrap; }
+}

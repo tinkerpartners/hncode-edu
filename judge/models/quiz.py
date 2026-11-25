@@ -799,8 +799,14 @@ class CourseLessonQuiz(ImmutableIdentityMixin, models.Model):
             with transaction.atomic():
                 self.clean()
                 version = self.quiz.paper_versions.defer("data").first()
+                draft = getattr(self.quiz, "paper_draft", None)
+                minutes = draft.data.get("minutes") if draft else 0
+                if type(minutes) is not int or not 0 <= minutes <= 1440:
+                    minutes = 0
                 super().save(*args, **kwargs)
-                QuizPaperDelivery.objects.create(lesson=self, version=version)
+                QuizPaperDelivery.objects.create(
+                    lesson=self, version=version, time_limit=minutes
+                )
         else:
             super().save(*args, **kwargs)
         # Mark all users for recalculation when lesson content changes

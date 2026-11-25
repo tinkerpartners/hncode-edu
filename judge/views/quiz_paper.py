@@ -2,6 +2,7 @@ from base64 import b64encode
 import io
 import json
 import re
+from contextlib import contextmanager
 from copy import deepcopy
 from decimal import Decimal
 from functools import lru_cache
@@ -11,6 +12,7 @@ from uuid import UUID, uuid4, uuid5
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from bs4 import BeautifulSoup, NavigableString
+from django.conf import settings as site_settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.cache import cache
@@ -21,6 +23,7 @@ from django.db.models import (
     Count,
     DecimalField,
     Exists,
+    F,
     IntegerField,
     Max,
     OuterRef,
@@ -112,6 +115,7 @@ from judge.utils.quiz_import_review import (
     update_import_question,
 )
 from judge.utils.quiz_paper_sessions import (
+    GRACE,
     finalize_locked,
     grade_session,
     start_session,
@@ -403,9 +407,14 @@ def library(request):
     can_create = request.user.has_perm("judge.add_quiz")
     import_mode = request.method == "POST" and request.POST.get("action") == "import"
     if request.method == "POST":
-        if not can_create:
+        managing = request.POST.get("action") in {"archive", "restore", "delete"}
+        if not can_create and not managing:
             raise PermissionDenied
         try:
+            action = request.POST.get("action")
+            if action in {"archive", "restore", "delete"}:
+                _library_action(request, action)
+                return redirect(request.get_full_path())
             if import_mode:
                 quiz, warnings = _create_uploaded_paper(request)
                 messages.success(
@@ -487,13 +496,13 @@ def library(request):
         published_number=Subquery(latest.values("number")[:1]),
         delivery_count=Coalesce(Subquery(assigned), 0),
         question_count=Coalesce(
-            Subquery(latest.values("question_count")[:1]),
+            F("paper_draft__question_count"),
             Subquery(basic.values("size")),
             0,
             output_field=IntegerField(),
         ),
         max_points=Coalesce(
-            Subquery(latest.values("total")[:1]),
+            F("paper_draft__total"),
             Subquery(basic.values("total")),
             Value(Decimal("0")),
             output_field=DecimalField(max_digits=10, decimal_places=2),
@@ -503,6 +512,9 @@ def library(request):
         ),
     )
     status = request.GET.get("status", "")
+    own = own.annotate(
+        is_archived=Coalesce(F("paper_draft__archived"), Value(False))
+    ).filter(is_archived=status == "archived")
     if status == "draft":
         own = own.filter(is_sectioned=True, published_number__isnull=True)
     elif status == "ready":
@@ -841,6 +853,10 @@ def edit(request, code):
             and delivery.contest.contest.start_time <= timezone.now()
         )
         delivery.can_configure = not locked
+        if delivery.lesson_id:
+            delivery.open = delivery.lesson.is_visible
+        else:
+            delivery.open = bool(delivery.contest_id) or quiz.is_public
         delivery_configs.append(
             {
                 "id": delivery.pk,
@@ -876,9 +892,7 @@ def edit(request, code):
         delivery_configs=delivery_configs,
         can_draw=bool(drawing_service()),
         ai_state=(
-            ("1" if quiz_ai.enabled() else "0")
-            if can_use_ai_features(request.user)
-            else ""
+            "1" if quiz_ai.enabled() and can_use_ai_features(request.user) else ""
         ),
     )
 
@@ -1001,6 +1015,26 @@ def _project_images(quiz, images):
     return files
 
 
+@contextmanager
+def _heavy(kind, seconds):
+    """A few long tasks at a time for the whole site: each holds a web process."""
+    total = getattr(site_settings, "QUIZ_HEAVY_SLOTS", 2)
+    slot = next(
+        (
+            name
+            for name in (f"quiz-heavy:{i}" for i in range(total))
+            if cache.add(name, kind, seconds)
+        ),
+        None,
+    )
+    if slot is None:
+        raise PaperError("Máy chủ đang bận xử lý việc khác. Thử lại sau ít phút.")
+    try:
+        yield
+    finally:
+        cache.delete(slot)
+
+
 def _compile_project(request, quiz, data):
     paper = data.get("paper")
     files, main, images = _project_source(paper)
@@ -1020,15 +1054,16 @@ def _compile_project(request, quiz, data):
     if not cache.add(lock, 1, 170):
         raise PaperError("Đang biên dịch. Chờ xong rồi thử lại.")
     try:
-        result = build_project(
-            main,
-            {
-                **{name: value.encode() for name, value in files.items()},
-                **_project_images(quiz, images),
-            },
-            engine,
-            want,
-        )
+        with _heavy("tex", 170):
+            result = build_project(
+                main,
+                {
+                    **{name: value.encode() for name, value in files.items()},
+                    **_project_images(quiz, images),
+                },
+                engine,
+                want,
+            )
     finally:
         cache.delete(lock)
     return {
@@ -1049,9 +1084,9 @@ def _ai(request, quiz, data):
     if not can_use_ai_features(request.user):
         raise PermissionDenied
     if not quiz_ai.enabled():
-        raise PaperError("Máy chủ chưa có khóa AI.")
+        raise PaperError("Máy chủ chưa bật AI.")
     task, question = data.get("task"), data.get("question")
-    if task not in {"review", "tidy", "mend"}:
+    if task not in {"review", "mend"}:
         raise PaperError("Thao tác không hợp lệ.")
     if task != "mend" and (
         not isinstance(question, dict) or len(json.dumps(question)) > 120000
@@ -1070,15 +1105,14 @@ def _ai(request, quiz, data):
         raise PaperError("AI đang xử lý các câu trước. Chờ một chút.")
     try:
         if task == "mend":
-            return quiz_ai.mend(
-                text(data.get("text", ""), 20000),
-                data.get("target"),
-                text(data.get("request", ""), 1000),
-                text(data.get("key", ""), 8000),
-                data.get("fragment") is True,
-            )
-        if task == "tidy":
-            return quiz_ai.tidy(question)
+            with _heavy("ai", 120):
+                return quiz_ai.mend(
+                    text(data.get("text", ""), 20000),
+                    data.get("target"),
+                    text(data.get("request", ""), 1000),
+                    text(data.get("key", ""), 8000),
+                    data.get("fragment") is True,
+                )
 
         def load(token):
             record = QuizPaperAsset.objects.filter(quiz=quiz, token=token).first()
@@ -1086,7 +1120,8 @@ def _ai(request, quiz, data):
                 return None
             return bytes(record.content)
 
-        return quiz_ai.review(question, text(data.get("prompt", ""), 20000), load)
+        with _heavy("ai", 220):
+            return quiz_ai.review(question, text(data.get("prompt", ""), 20000), load)
     except (KeyError, TypeError, AttributeError, ValidationError) as error:
         raise PaperError("Câu hỏi có phần bị lỗi cấu trúc.") from error
     finally:
@@ -1161,7 +1196,8 @@ def _print_paper(request, quiz, data):
     if not cache.add(lock, 1, 170):
         raise PaperError("Đang biên dịch. Chờ xong rồi thử lại.")
     try:
-        result = build_project(PRINT_FILE, files, "xelatex", "both")
+        with _heavy("tex", 170):
+            result = build_project(PRINT_FILE, files, "xelatex", "both")
     finally:
         cache.delete(lock)
     problems = []
@@ -1294,7 +1330,8 @@ def _draw(request, quiz, source, drawings, wanted, named, files):
     if not cache.add(lock, 1, 130):
         raise PaperError("Đang dựng hình khác. Chờ xong rồi thử lại.")
     try:
-        drawn, problems = render_drawings(source, drawings, wanted, files)
+        with _heavy("tex", 130):
+            drawn, problems = render_drawings(source, drawings, wanted, files)
     finally:
         cache.delete(lock)
     saved = {}
@@ -2090,6 +2127,80 @@ def bank(request, code):
         return json_error(err)
 
 
+@login_required
+@require_POST
+def delivery_state(request, code, delivery_id):
+    """Stop or reopen one place; stopping closes the attempts in progress."""
+    quiz = get_paper(code)
+    editor(request, quiz)
+    opening = request.POST.get("state") == "open"
+    with transaction.atomic():
+        Quiz.objects.select_for_update().get(pk=quiz.pk)
+        delivery = get_object_or_404(
+            QuizPaperDelivery.objects.select_related("lesson__lesson__course"),
+            pk=delivery_id,
+            version__quiz=quiz,
+            contest__isnull=True,
+        )
+        if delivery.lesson_id:
+            slot = delivery.lesson
+            if not Course.is_editable_by(slot.lesson.course, request.profile):
+                raise PermissionDenied
+            slot.is_visible = opening
+            slot.save()
+        else:
+            Quiz.objects.filter(pk=quiz.pk).update(is_public=opening)
+        closed = 0
+        if not opening:
+            now = timezone.now()
+            for session in (
+                QuizPaperSession.objects.select_for_update()
+                .filter(delivery=delivery, finished_at__isnull=True)
+                .order_by("pk")
+            ):
+                finalize_locked(session, now)
+                closed += 1
+    messages.success(
+        request,
+        (
+            "Đã mở lại."
+            if opening
+            else "Đã ngừng giao."
+            + (f" Đã chốt {closed} bài đang làm." if closed else "")
+        ),
+    )
+    return redirect(reverse("paper_edit", args=[code]) + "#paper-assignments")
+
+
+def _library_action(request, action):
+    """Archive, restore or delete one paper from the library."""
+    quiz = get_paper(request.POST.get("code", ""))
+    editor(request, quiz)
+    with transaction.atomic():
+        quiz = Quiz.objects.select_for_update().get(pk=quiz.pk)
+        if action in {"archive", "restore"}:
+            QuizPaperDraft.objects.filter(quiz=quiz).update(
+                archived=action == "archive"
+            )
+            messages.success(
+                request,
+                f"Đã {'lưu trữ' if action == 'archive' else 'khôi phục'} “{quiz.title}”.",
+            )
+            return
+        if (
+            QuizAttempt.objects.filter(quiz=quiz).exists()
+            or quiz.contest_quizzes.exists()
+            or quiz.course_lessons.exists()
+        ):
+            raise PaperError(
+                "Đề đã giao hoặc đã có lượt làm nên không xóa được. Dùng Lưu trữ."
+            )
+        title = quiz.title
+        quiz.paper_assets.filter(quizpaperbankitem__isnull=True).delete()
+        quiz.delete()
+    messages.success(request, f"Đã xóa đề “{title}”.")
+
+
 def assignment_version(request, quiz):
     version_id = request.POST.get("version_id")
     versions = quiz.paper_versions.defer("data")
@@ -2625,6 +2736,38 @@ def _count_play(session, key):
     return private(JsonResponse({"left": max(0, limit - used - 1) if limit else None}))
 
 
+def _may_finish(request, session, now):
+    """Just after the bell the contest is over, so ask only who is barred."""
+    if now > session.deadline + GRACE:
+        return False
+    attempt = session.attempt
+    if attempt.contest_participation_id:
+        participation = attempt.contest_participation
+        return not (participation.is_disqualified or participation.strict_locked_at)
+    return bool(session.delivery_id and _may_use_delivery(request, session.delivery))
+
+
+def _take_late_answers(session, data):
+    """Accept answers on the way; never an edit that conflicts with a saved one."""
+    changes, bases = data.get("answers"), data.get("base")
+    if not isinstance(changes, dict) or not isinstance(bases, dict):
+        return
+    index = {qid: q for qid, _, q in questions(session.version.data)}
+    for qid, answer in changes.items():
+        try:
+            value = _clean_paper_answer(index[qid], answer)
+            base = _clean_paper_answer(index[qid], bases.get(qid))
+        except (PaperError, KeyError):
+            continue
+        if qid not in bases or session.answers.get(qid) != base:
+            continue
+        if value is None:
+            session.answers.pop(qid, None)
+        else:
+            session.answers[qid] = value
+        session.revision += 1
+
+
 @login_required
 @require_POST
 def work(request, code, pk):
@@ -2635,7 +2778,10 @@ def work(request, code, pk):
             session = _session(request, quiz, pk, lock=True)
             now = timezone.now()
             result_url = reverse("paper_result", args=[code, pk])
-            if session.finished_at or (session.deadline and now >= session.deadline):
+            late = bool(session.deadline and now >= session.deadline)
+            if session.finished_at or late:
+                if not session.finished_at and _may_finish(request, session, now):
+                    _take_late_answers(session, data)
                 finalize_locked(session, now)
                 return private(JsonResponse({"result": result_url, "expired": True}))
             if not _may_work(request, quiz, session):
@@ -3227,6 +3373,11 @@ urlpatterns = [
     path("paper/<slug:code>/attach/", attach, name="paper_attach"),
     path("paper/<slug:code>/assign/", assign, name="paper_assign"),
     path("paper/<slug:code>/delivery/<int:delivery_id>/", intro, name="paper_delivery"),
+    path(
+        "paper/<slug:code>/delivery/<int:delivery_id>/state/",
+        delivery_state,
+        name="paper_delivery_state",
+    ),
     path(
         "paper/<slug:code>/delivery/<int:delivery_id>/start/",
         begin,

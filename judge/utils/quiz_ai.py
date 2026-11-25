@@ -7,6 +7,7 @@ key. Nothing here changes a paper: every result is a proposal for the teacher.
 
 import base64
 import io
+import os
 import re
 from datetime import timedelta
 from decimal import Decimal
@@ -86,17 +87,6 @@ JUDGE_SCHEMA = {
         "issues": ISSUES,
     },
 }
-TIDY_SCHEMA = {
-    "type": "object",
-    "additionalProperties": False,
-    "required": ["body", "options", "explanation", "notes"],
-    "properties": {
-        "body": {"type": "string"},
-        "options": {"type": "array", "items": {"type": "string"}},
-        "explanation": {"type": "string"},
-        "notes": {"type": "array", "items": {"type": "string"}},
-    },
-}
 FORMAT_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -121,15 +111,6 @@ JUDGE = GUARD + (
     "(key_wrong) hay chưa đủ căn cứ (unclear). Hai đáp án cùng giá trị nhưng khác cách "
     "viết thì là key_correct. Nêu issues nếu lời giải của đề sai hoặc mâu thuẫn đáp án. "
     "reasoning tối đa 150 từ."
-)
-TIDY = GUARD + (
-    "Chuẩn hóa trình bày câu hỏi, giữ nguyên ý, số liệu, ngôn ngữ và đáp án. Quy định: "
-    "công thức dùng $...$ hoặc $$...$$; số thập phân tiếng Việt dùng dấu phẩy; câu hỏi "
-    "kết thúc bằng dấu hỏi; danh sách dùng '- '; tên riêng viết hoa; bản dịch tiếng Việt "
-    "đặt sau bản tiếng Anh, in nghiêng từng đoạn; sửa chính tả, khoảng trắng và Markdown "
-    "hỏng. Giữ nguyên từng ký tự: ảnh ![...](asset:...), ô [[1]], [[2]], mốc [HÌNH ...], "
-    "thẻ <u>. Không thêm, bớt, đổi thứ tự phương án; không giải bài; không thêm dữ kiện. "
-    "Trường trống thì trả chuỗi rỗng. notes: mỗi thay đổi đáng kể một dòng ngắn."
 )
 FORMAT = (
     GUARD
@@ -164,7 +145,12 @@ Công thức viết $...$. Giữ ảnh ![...](...) và mốc [HÌNH ...]. notes:
 
 
 def enabled():
-    return bool(getattr(settings, "OPENROUTER_API_KEY", None))
+    """Off until a site has measured it; see QUIZ_AI_ENABLED in the settings."""
+    wanted = (
+        getattr(settings, "QUIZ_AI_ENABLED", False)
+        or os.environ.get("QUIZ_AI_ENABLED") == "1"
+    )
+    return bool(wanted and getattr(settings, "OPENROUTER_API_KEY", None))
 
 
 def _models():
@@ -463,64 +449,6 @@ MEND = {
 def _numbers(value):
     value = re.sub(r"\(asset:[^)]*\)|\[HÌNH [^\]]*\]|!\[[^\]]*\]", "", str(value or ""))
     return sorted(n.replace(",", ".") for n in NUMBERS.findall(value))
-
-
-def _marks(value):
-    return sorted(
-        re.findall(
-            r"asset:[a-f0-9-]{36}|\[\[\d{1,2}\]\]|\[HÌNH [^\]]*\]", str(value or "")
-        )
-    )
-
-
-def tidy(raw):
-    """Propose cleaner wording. A proposal that loses a mark is rejected."""
-    options = [o for o in raw.get("options") or [] if isinstance(o, dict)]
-    if raw.get("kind") == "TF":
-        options = []
-    body, note = str(raw.get("body") or ""), str(raw.get("explanation") or "")
-    if not body.strip() or len(body) + len(note) > 30000:
-        raise PaperError("Câu trống hoặc quá dài để chuẩn hóa.")
-    lines = "\n".join(
-        f"<phuong_an_{i}>\n{o.get('text', '')}\n</phuong_an_{i}>"
-        for i, o in enumerate(options, 1)
-    )
-    data, cost = ask(
-        "quiz_tidy",
-        TIDY,
-        f"<de>\n<noi_dung>\n{body}\n</noi_dung>\n{lines}\n"
-        f"<loi_giai>\n{note}\n</loi_giai>\n</de>\n"
-        f"options phải có đúng {len(options)} phần tử.",
-        TIDY_SCHEMA,
-        effort="low",
-        tokens=16000,
-    )
-    fresh = [str(v).strip() for v in data["options"]]
-    new_body, new_note = str(data["body"]).strip(), str(data["explanation"]).strip()
-    old = [str(o.get("text", "")) for o in options]
-    before, after = [body, *old, note], [new_body, *fresh, new_note]
-    if (
-        not new_body
-        or len(fresh) != len(options)
-        or any(not v for v in fresh)
-        or any(_marks(a) != _marks(b) for a, b in zip(before, after))
-        or (note.strip() and not new_note)
-    ):
-        raise PaperError("Đề xuất làm mất ảnh, ô đáp án hoặc phương án nên đã bị loại.")
-    # Letters that only point into a picture stay as they are.
-    if [v.strip() for v in old] == list(LETTERS[: len(old)]):
-        fresh = old
-    return {
-        "body": new_body,
-        "options": fresh,
-        "explanation": new_note,
-        "notes": [str(n)[:300] for n in data["notes"]][:8],
-        "numbers_changed": any(
-            _numbers(a) != _numbers(b) for a, b in zip(before, after)
-        ),
-        "same": [v.strip() for v in before] == [v.strip() for v in after],
-        "cost": str(cost),
-    }
 
 
 def _read_back(text):

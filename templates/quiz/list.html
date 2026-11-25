@@ -19,7 +19,7 @@
       <div class="quiz-row-status">
         {% if not quiz.is_public and not in_contest %}<span class="paper-chip">Riêng tư</span>{% endif %}
         {% if attempt_counts.get(quiz.id, 0) %}<span class="paper-chip">{{ attempt_counts[quiz.id] }} lượt</span>{% endif %}
-        {% if best_scores.get(quiz.id) is not none %}<span class="paper-chip">Cao nhất {{ best_scores[quiz.id]|round(2) }}</span>{% endif %}
+        {% if best_scores.get(quiz.id) is not none %}<span class="paper-chip">Cao nhất {{ (best_scores[quiz.id]|round(2) ~ '')|replace('.', ',') }}</span>{% endif %}
       </div>
       <div class="quiz-row-actions">
         {% if entry %}

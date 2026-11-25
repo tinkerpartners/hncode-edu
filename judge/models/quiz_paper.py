@@ -1,5 +1,24 @@
+from decimal import Decimal, InvalidOperation
+
 from django.db import models
 from django.db.models import Q
+
+
+def draft_size(data):
+    """Questions and points of a draft that may still be incomplete."""
+    count, total = 0, Decimal(0)
+    sections = data.get("sections") if isinstance(data, dict) else None
+    for section in sections if isinstance(sections, list) else ():
+        for group in section.get("groups") or ():
+            for question in group.get("questions") or ():
+                count += 1
+                try:
+                    value = Decimal(str(question.get("points", "1")).replace(",", "."))
+                except InvalidOperation:
+                    continue
+                if value.is_finite() and 0 <= value <= 1000:
+                    total += value
+    return count, total.quantize(Decimal("0.01"))
 
 
 class QuizPaperDraft(models.Model):
@@ -8,6 +27,22 @@ class QuizPaperDraft(models.Model):
     )
     data = models.JSONField(default=dict)
     revision = models.PositiveIntegerField(default=0)
+    # Shown in the library without reading every draft.
+    question_count = models.PositiveIntegerField(default=0, db_default=0)
+    total = models.DecimalField(
+        max_digits=10, decimal_places=2, default=0, db_default=0
+    )
+    archived = models.BooleanField(default=False, db_default=False)
+
+    def save(self, *args, update_fields=None, **kwargs):
+        if update_fields is None or "data" in update_fields:
+            try:
+                self.question_count, self.total = draft_size(self.data)
+            except (AttributeError, TypeError):
+                self.question_count, self.total = 0, Decimal(0)
+            if update_fields is not None:
+                update_fields = {*update_fields, "question_count", "total"}
+        super().save(*args, update_fields=update_fields, **kwargs)
 
 
 class QuizPaperVersion(models.Model):
@@ -57,18 +92,12 @@ class QuizPaperDelivery(models.Model):
     class Meta:
         constraints = [
             models.CheckConstraint(
+                # At most one. MySQL cascades empty the link before they delete
+                # the row, so requiring exactly one blocks every deletion.
                 condition=(
-                    Q(practice__isnull=False, lesson__isnull=True, contest__isnull=True)
-                    | Q(
-                        practice__isnull=True,
-                        lesson__isnull=False,
-                        contest__isnull=True,
-                    )
-                    | Q(
-                        practice__isnull=True,
-                        lesson__isnull=True,
-                        contest__isnull=False,
-                    )
+                    Q(lesson__isnull=True, contest__isnull=True)
+                    | Q(practice__isnull=True, contest__isnull=True)
+                    | Q(practice__isnull=True, lesson__isnull=True)
                 ),
                 name="quiz_delivery_one_context",
             )

@@ -19,7 +19,7 @@
           <td class="quiz-table-index" data-label="STT">{{ loop.index + page_obj.start_index() - 1 }}</td>
           <td class="quiz-table-title" data-label="Đề và nơi làm"><strong>{{ row.attempt.quiz.title }}</strong><small class="quiz-table-meta">{{ row.source }}</small></td>
           <td class="quiz-table-date" data-label="Bắt đầu">{{ row.attempt.start_time|date('d/m/Y H:i') }}</td>
-          <td class="quiz-table-number" data-label="Điểm">{{ (row.attempt.score ~ ' / ' ~ row.attempt.max_score) if row.show_score else '—' }}</td>
+          <td class="quiz-table-number" data-label="Điểm">{{ (row.attempt.score ~ ' / ' ~ row.attempt.max_score)|replace('.', ',') if row.show_score else '—' }}</td>
           <td data-label="Trạng thái"><span class="paper-chip{{ ' quiz-pending' if row.state == 'Chờ chấm' }}">{{ row.state }}</span></td>
           <td class="quiz-table-actions" data-label="Thao tác">{% if row.target %}<a class="paper-button" href="{{ row.target }}">{{ 'Xem kết quả' if row.attempt.is_submitted else 'Tiếp tục làm' }}</a>{% endif %}</td>
         </tr>{% else %}<tr><td colspan="6" class="quiz-empty">Chưa có lượt làm phù hợp. <a href="{{ url('quiz_list') }}">Mở Luyện tập</a></td></tr>{% endfor %}</tbody>

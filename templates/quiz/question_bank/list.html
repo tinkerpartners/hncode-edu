@@ -3,7 +3,7 @@
 {% block workspace_actions %}
   {% if not in_contest %}<div class="paper-inline">
     {% if can_import %}<a class="paper-button paper-primary" href="{{ url('paper_bank_import') }}"><i class="fa fa-upload" aria-hidden="true"></i> Nhập câu hỏi</a>{% endif %}
-    {% if can_create %}<a class="paper-button" href="{{ url('question_bank_create') }}">Tạo một câu</a>{% endif %}
+    {% if can_create %}<a class="paper-button" href="{{ url('paper_bank_import') }}?paste=1">Viết câu hỏi</a>{% endif %}
   </div>{% endif %}
 {% endblock %}
 {% block workspace_content %}

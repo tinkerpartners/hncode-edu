@@ -159,7 +159,7 @@ class QuizWorkspaceRegressionTest(TestCase):
             reverse("lesson_quiz_result", args=[*self.lesson_args, submission.pk]),
         )
         self.assertNotContains(response, "1.25 / 2.00")
-        self.assertContains(response, "2.00 / 2.00")
+        self.assertContains(response, "2,00 / 2,00")
 
     def test_import_rejects_private_question_ids_from_other_teachers(self):
         self.student.user_permissions.add(

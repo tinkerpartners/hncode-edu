@@ -19,6 +19,8 @@ from judge.models import (
 from judge.utils.quiz_paper import PaperError, questions, score, make_layout
 
 logger = logging.getLogger(__name__)
+# Answers sent at the bell may still be on the way.
+GRACE = timedelta(seconds=10)
 
 
 @transaction.atomic
@@ -174,7 +176,9 @@ def sync_attempt_score(attempt):
 def finalize_due_sessions(limit=100):
     now = timezone.now()
     due = list(
-        QuizPaperSession.objects.filter(finished_at__isnull=True, deadline__lte=now)
+        QuizPaperSession.objects.filter(
+            finished_at__isnull=True, deadline__lte=now - GRACE
+        )
         .order_by("deadline", "pk")
         .values_list("pk", flat=True)[:limit]
     )

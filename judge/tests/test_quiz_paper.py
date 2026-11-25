@@ -600,7 +600,7 @@ class PaperContestTest(TestCase):
         self.assertEqual(session.attempt.score, Decimal("10.00"))
         self.assertEqual(session.results["sections"], {"A": "5.00", "B": "5.00"})
         self.assertNotContains(
-            self.client.get(result.json()["result"]), "10.00 / 10.00"
+            self.client.get(result.json()["result"]), "10,00 / 10,00"
         )
         self.assertEqual(
             self.client.get(self.route("report", self.contest.pk)).status_code, 403
@@ -621,14 +621,49 @@ class PaperContestTest(TestCase):
         self.contest.save(update_fields=["end_time"])
         self.client.post(self.route("report", self.contest.pk), {"visible": "1"})
         self.client.force_login(self.student)
-        self.assertContains(self.client.get(result.json()["result"]), "10.00 / 10.00")
+        self.assertContains(self.client.get(result.json()["result"]), "10,00 / 10,00")
         self.assertContains(self.client.get(result.json()["result"]), "Đáp án")
+
+    def test_answers_on_the_way_at_the_bell_are_kept_for_a_few_seconds(self):
+        session = self.start()
+        self.post_json("work", {"revision": 0, "answers": {"A/A01": ["b"]}}, session.pk)
+
+        def late(seconds, body):
+            QuizPaperSession.objects.filter(pk=session.pk).update(
+                deadline=timezone.now() - timezone.timedelta(seconds=seconds),
+                finished_at=None,
+            )
+            response = self.post_json("work", body, session.pk)
+            self.assertTrue(response.json()["expired"])
+            session.refresh_from_db()
+
+        body = {
+            "revision": 1,
+            "answers": {"A/A01": ["a"], "B/B01": "0,5"},
+            "base": {"A/A01": None, "B/B01": None},
+        }
+        late(2, body)
+        self.assertEqual(session.answers["B/B01"], "0,5")
+        # The saved answer differs from what this tab started from.
+        self.assertEqual(session.answers["A/A01"], ["b"])
+        late(2, {**body, "answers": {"A/A01": ["zzz"], "X/1": "1", "B/B01": "7"}})
+        self.assertEqual(session.answers, {"A/A01": ["b"], "B/B01": "0,5"})
+        late(11, {**body, "base": {"A/A01": ["b"], "B/B01": "0,5"}})
+        self.assertEqual(session.answers["A/A01"], ["b"])
+        self.assertEqual(session.finished_at, session.deadline)
+        QuizPaperSession.objects.filter(pk=session.pk).update(
+            deadline=timezone.now() - timezone.timedelta(seconds=2), finished_at=None
+        )
+        self.assertEqual(finalize_due_sessions(), 0)
+        ContestParticipation.objects.update(is_disqualified=True)
+        late(2, {**body, "base": {"A/A01": ["b"], "B/B01": "0,5"}})
+        self.assertEqual(session.answers["A/A01"], ["b"])
 
     def test_server_discards_late_payload_and_closes_abandoned_tabs(self):
         session = self.start()
         self.post_json("work", {"revision": 0, "answers": {"A/A01": ["a"]}}, session.pk)
         QuizPaperSession.objects.filter(pk=session.pk).update(
-            deadline=timezone.now() - timezone.timedelta(seconds=1)
+            deadline=timezone.now() - timezone.timedelta(seconds=15)
         )
         response = self.post_json(
             "work",
@@ -752,7 +787,7 @@ class PaperContestTest(TestCase):
             with self.captureOnCommitCallbacks(execute=True):
                 result = self.post_json("work", answer, session.pk).json()["result"]
             if delivery == lesson_delivery:
-                self.assertNotContains(self.client.get(result), "10.00 / 10.00")
+                self.assertNotContains(self.client.get(result), "10,00 / 10,00")
                 lesson_url = reverse(
                     "course_lesson_detail", args=[course.slug, lesson.pk]
                 )
@@ -767,7 +802,7 @@ class PaperContestTest(TestCase):
                     "Chấm và theo dõi",
                 )
             else:
-                self.assertContains(self.client.get(result), "10.00 / 10.00")
+                self.assertContains(self.client.get(result), "10,00 / 10,00")
 
     def test_one_part_quiz_starts_in_the_same_editor_and_keeps_navigation_simple(self):
         response = self.client.post(
