@@ -490,3 +490,13 @@ html.pe-lock { overflow:hidden; }
 .paper-page .tex-bar .pe-menu:not(.pe-menu-end) .pe-menu-list { left:0; right:auto; }
 .paper-page #tex-viewer > button { min-height:32px; padding:.15rem .7rem; }
 .paper-page #tex-viewer > button[aria-pressed=true] { background:var(--paper-soft); border-color:var(--paper-accent); color:var(--paper-accent); }
+
+.paper-page .pe-print-dialog { width:min(1180px,calc(100% - 1rem)); }
+.paper-page .pe-print { display:grid; grid-template-columns:minmax(240px,320px) minmax(0,1fr); gap:1rem; align-items:start; }
+.paper-page .pe-print-pages { display:grid; gap:.8rem; max-height:76dvh; overflow:auto; padding:.8rem; border:1px solid var(--paper-line); border-radius:9px; background:#8d95a3; }
+.paper-page .pe-print-pages > p { margin:0; padding:1rem; border-radius:8px; background:var(--paper-card); }
+.paper-page .pe-print-pages img { display:block; width:100%; height:auto; background:#fff; }
+.paper-page .pe-print-notes { margin:0; padding:0; list-style:none; display:grid; gap:.4rem; font-size:.9rem; }
+.paper-page .pe-print-notes:empty { display:none; }
+.paper-page .pe-print-notes button { min-height:28px; padding:0 .5rem; margin-right:.4rem; }
+@media (max-width:760px) { .paper-page .pe-print { grid-template-columns:minmax(0,1fr); } .paper-page .pe-print-pages { max-height:none; padding:.4rem; } }

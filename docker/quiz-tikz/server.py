@@ -301,7 +301,7 @@ def build(request):
             "pages": pages if request.get("want") != "pdf" else [],
             "sizes": sizes,
             "pdf": (
-                base64.b64encode(pdf).decode() if request.get("want") == "pdf" else ""
+                base64.b64encode(pdf).decode() if request.get("want") in {"pdf", "both"} else ""
             ),
             "problems": problems[:120],
             "files": names,

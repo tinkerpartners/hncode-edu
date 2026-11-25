@@ -2008,6 +2008,26 @@
             byId('paper-undo-text').textContent = 'Đã cập nhật câu hỏi từ nguồn.';
         },
     });
+    window.quizPrint({
+        root, data, element, action, api, mark, byId,
+        settle: async () => {
+            clearTimeout(textTimer);
+            return !textPending || await applyText();
+        },
+        open: at => {
+            const [si, gi, qi] = at.split('.').map(Number);
+            const q = data.sections[si]?.groups[gi]?.questions[qi];
+            if (q) { setScope('q'); showTab('questions'); openQuestion(q); }
+        },
+        label: at => {
+            let n = 0;
+            for (const [i, s] of data.sections.entries()) for (const [j, g] of s.groups.entries()) for (const k of g.questions.keys()) {
+                n += 1;
+                if ([i, j, k].join('.') === at) return 'Câu ' + n;
+            }
+            return 'Đề';
+        },
+    });
     byId('paper-start-latex').addEventListener('click', event => {
         event.target.closest('details').open = false;
         latex.start();

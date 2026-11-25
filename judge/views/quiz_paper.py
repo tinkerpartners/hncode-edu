@@ -8,6 +8,7 @@ from functools import lru_cache
 from pathlib import PurePath
 from secrets import token_hex
 from uuid import UUID, uuid4, uuid5
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from bs4 import BeautifulSoup, NavigableString
 from django.contrib import messages
@@ -115,6 +116,7 @@ from judge.utils.quiz_paper_sessions import (
     sync_attempt_score,
 )
 from judge.utils.quiz_paper_text import read_text, write_text
+from judge.utils.quiz_print import document as print_document
 from judge.utils.quiz_tikz import (
     MAX_DRAWINGS,
     build_project,
@@ -999,6 +1001,101 @@ def _compile_project(request, quiz, data):
     }
 
 
+PRINT_FILE = "de-in.tex"
+
+
+def _print_paper(request, quiz, data):
+    """Write the draft on screen as LaTeX and compile it for printing."""
+    paper, options = data.get("paper"), data.get("options")
+    if not isinstance(paper, dict) or not isinstance(options, dict):
+        raise PaperError("Bản nháp không đúng cấu trúc.")
+    if len(json.dumps(paper.get("sections"))) > 1400000:
+        raise PaperError("Nội dung đề vượt giới hạn dung lượng.")
+    title = text(data.get("title", ""), 255, True)
+    records = {
+        str(record.token): record
+        for record in QuizPaperAsset.objects.filter(
+            quiz=quiz, token__in=set(ASSET.findall(json.dumps(paper.get("sections"))))
+        )
+    }
+    prepared = {}
+
+    def size_of(token):
+        if token not in prepared and token in records:
+            prepared[token] = _print_image(bytes(records[token].content))
+        found = prepared.get(token)
+        return found and found[:2]
+
+    tex, images, notes, marks = print_document(
+        paper, title, options, lambda value: _html(quiz, value), size_of
+    )
+    files = {
+        PRINT_FILE: tex.encode(),
+        **{name: prepared[token][2] for name, token in images.items()},
+    }
+    if sum(map(len, files.values())) > 24_000_000:
+        raise PaperError("Ảnh trong đề quá lớn để in.")
+    if data.get("want") == "tex":
+        out = io.BytesIO()
+        with ZipFile(out, "w", ZIP_DEFLATED) as archive:
+            for name, raw in files.items():
+                archive.writestr(name, raw)
+        return {"zip": b64encode(out.getvalue()).decode(), "notes": notes}
+    lock = f"quiz-tikz:{request.user.pk}"
+    if not cache.add(lock, 1, 170):
+        raise PaperError("Đang biên dịch. Chờ xong rồi thử lại.")
+    try:
+        result = build_project(PRINT_FILE, files, "xelatex", "both")
+    finally:
+        cache.delete(lock)
+    problems = []
+    for problem in result.get("problems", []):
+        line = problem.get("line", 0)
+        if problem.get("level") != "error" or "text" not in problem:
+            continue
+        found = [where for at, where in marks if at <= line]
+        item = {"at": found[-1] if found else "", "text": str(problem["text"])}
+        if item not in problems:
+            problems.append(item)
+    if not result.get("pdf"):
+        notes = notes + [
+            "Chưa tạo được PDF. "
+            + (
+                "Đề quá dài để biên dịch."
+                if result.get("timeout")
+                else "Sửa công thức lỗi rồi thử lại."
+            )
+        ]
+    return {
+        "pdf": result.get("pdf", ""),
+        "pages": result["pages"][:60],
+        "problems": problems[:40],
+        "notes": notes[:20],
+    }
+
+
+def _print_image(raw):
+    """(screen width, file ending, bytes): opaque and no finer than paper needs."""
+    try:
+        with Image.open(io.BytesIO(raw)) as picture:
+            width = picture.width
+            picture = picture.convert("RGBA")
+            picture.thumbnail((1200, 1200))
+            page = Image.new("RGB", picture.size, "white")
+            page.paste(picture, mask=picture.getchannel("A"))
+            found = []
+            for ending, kind, extra in (
+                ("png", "PNG", {}),
+                ("jpg", "JPEG", {"quality": 90, "subsampling": 0}),
+            ):
+                out = io.BytesIO()
+                page.save(out, kind, **extra)
+                found.append((width, ending, out.getvalue()))
+            return min(found, key=lambda item: len(item[2]))
+    except (OSError, ValueError):
+        return None
+
+
 def _render_drawings(request, quiz, data):
     """Render TikZ drawings of the imported project and keep them as pictures."""
     paper, ids = data.get("paper"), data.get("ids")
@@ -1122,6 +1219,8 @@ def save(request, code):
         data = payload(request)
         if data.get("action") == "compile":
             return private(JsonResponse(_compile_project(request, quiz, data)))
+        if data.get("action") == "print":
+            return private(JsonResponse(_print_paper(request, quiz, data)))
         if data.get("action") == "tikz":
             return private(JsonResponse(_render_drawings(request, quiz, data)))
         if data.get("action") in {"to_text", "from_text"}:

@@ -1,6 +1,6 @@
 {% extends "quiz/paper/base.html" %}
 {% from "quiz/paper/import-guide.html" import import_guide, label_fields with context %}
-{% block js_media %}<script defer src="{{ static('quiz_paper_latex.js') }}?v=20261125j"></script><script defer src="{{ static('quiz_paper_edit.js') }}?v=20261125i"></script>{% endblock %}
+{% block js_media %}<script defer src="{{ static('quiz_paper_latex.js') }}?v=20261125j"></script><script defer src="{{ static('quiz_paper_print.js') }}?v=20261125k"></script><script defer src="{{ static('quiz_paper_edit.js') }}?v=20261125k"></script>{% endblock %}
 {% block paper_content %}
   <div id="paper-builder" class="pe" data-save="{{ url('paper_save', quiz.code) }}" data-import="{{ url('paper_import', quiz.code) }}" data-bank="{{ url('paper_bank', quiz.code) }}" data-revision="{{ draft.revision }}"{% if can_draw %} data-draw="1"{% endif %}>
     <form id="paper-csrf" hidden>{% csrf_token %}</form>
@@ -45,6 +45,7 @@
         <span id="paper-builder-check" hidden><button type="button" id="paper-open-issue" class="pe-filter"></button></span>
         <button type="button" id="paper-open-import"><i class="fa fa-upload" aria-hidden="true"></i> Nhập tệp</button>
         <button type="button" id="paper-open-bank"><i class="fa fa-database" aria-hidden="true"></i> Lấy câu có sẵn</button>
+        <button type="button" id="paper-open-print"><i class="fa fa-print" aria-hidden="true"></i> In / PDF</button>
         <details class="pe-menu pe-menu-end"><summary aria-label="Công cụ khác">⋯</summary><div class="pe-menu-list">
           <button type="button" id="paper-add-section" class="paper-quiet">Thêm phần mới</button>
           <a class="paper-button paper-quiet" href="{{ url('paper_import_review', quiz.code) }}">Xem dạng bảng</a>
@@ -119,6 +120,34 @@
     <dialog class="paper-dialog paper-preview-dialog" id="paper-preview-dialog" aria-labelledby="paper-preview-title">
       <div class="paper-heading"><h2 id="paper-preview-title">Xem trước như học sinh</h2><button type="button" data-close>Đóng</button></div>
       <iframe id="paper-preview-frame" title="Bản xem trước đề" referrerpolicy="same-origin"></iframe>
+    </dialog>
+    <dialog class="paper-dialog pe-print-dialog" id="paper-print-dialog" aria-labelledby="paper-print-title">
+      <div class="paper-heading"><h2 id="paper-print-title">In đề</h2><button type="button" data-close aria-label="Đóng">×</button></div>
+      <div class="pe-print">
+        <form id="paper-print-form" class="paper-form">
+          <label>Nội dung<select name="mode"><option value="paper">Đề cho học sinh</option><option value="both">Đề và đáp án</option><option value="key">Chỉ đáp án</option></select></label>
+          <label class="paper-check" data-needs-key><input type="checkbox" name="solutions"> Kèm lời giải</label>
+          <label>Trường hoặc đơn vị<input name="school" maxlength="200"></label>
+          <label>Kỳ kiểm tra<input name="exam" maxlength="200"></label>
+          <div class="paper-form-grid">
+            <label>Thời gian (phút)<input type="number" name="minutes" min="0" max="1440"></label>
+            <label>Mã đề<input name="code" maxlength="20"></label>
+          </div>
+          <div class="paper-form-grid">
+            <label>Cỡ chữ<select name="size"><option value="11pt">11</option><option value="12pt">12</option><option value="13pt">13</option></select></label>
+            <label>Số cột<select name="columns"><option value="1">1 cột</option><option value="2">2 cột</option></select></label>
+          </div>
+          <label class="paper-check"><input type="checkbox" name="student"> Dòng họ tên, lớp</label>
+          <label class="paper-check"><input type="checkbox" name="room"> Chừa chỗ trả lời</label>
+          <label class="paper-check"><input type="checkbox" name="points"> Ghi điểm từng câu</label>
+          <label class="paper-check"><input type="checkbox" name="restart"> Đánh số lại ở mỗi phần</label>
+          {% if can_draw %}<button type="submit" class="paper-primary">Tạo PDF</button>{% else %}<p class="pe-meta">Máy chủ chưa bật biên dịch PDF. Vẫn tải được mã LaTeX.</p>{% endif %}
+          <div class="paper-inline"><button type="button" id="paper-print-save" hidden>Tải PDF</button><button type="button" id="paper-print-open" hidden>Mở để in</button><button type="button" id="paper-print-tex" class="paper-quiet">Tải mã LaTeX</button></div>
+          <p id="paper-print-status" role="status"></p>
+          <ul id="paper-print-notes" class="pe-print-notes"></ul>
+        </form>
+        <div id="paper-print-pages" class="pe-print-pages" aria-label="Bản xem trước"><p class="pe-meta">Bấm Tạo PDF để xem bản in.</p></div>
+      </div>
     </dialog>
     <dialog class="paper-dialog" id="paper-math-dialog" aria-labelledby="paper-math-title">
       <div class="paper-form">
