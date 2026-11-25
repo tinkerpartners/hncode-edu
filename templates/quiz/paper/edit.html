@@ -1,6 +1,6 @@
 {% extends "quiz/paper/base.html" %}
 {% from "quiz/paper/import-guide.html" import import_guide, label_fields with context %}
-{% block js_media %}<script defer src="{{ static('quiz_paper_latex.js') }}?v=20261125j"></script><script defer src="{{ static('quiz_paper_print.js') }}?v=20261125k"></script><script defer src="{{ static('quiz_paper_review.js') }}?v=20261125q"></script><script defer src="{{ static('quiz_paper_edit.js') }}?v=20261125m"></script>{% endblock %}
+{% block js_media %}<script defer src="{{ static('quiz_paper_latex.js') }}?v=20261125j"></script><script defer src="{{ static('quiz_paper_print.js') }}?v=20261125k"></script><script defer src="{{ static('quiz_paper_review.js') }}?v=20261125r"></script><script defer src="{{ static('quiz_paper_edit.js') }}?v=20261125m"></script>{% endblock %}
 {% block paper_content %}
   <div id="paper-builder" class="pe" data-save="{{ url('paper_save', quiz.code) }}" data-import="{{ url('paper_import', quiz.code) }}" data-bank="{{ url('paper_bank', quiz.code) }}" data-revision="{{ draft.revision }}"{% if can_draw %} data-draw="1"{% endif %}{% if ai_state %} data-ai="{{ ai_state }}"{% endif %}>
     <form id="paper-csrf" hidden>{% csrf_token %}</form>

@@ -173,6 +173,9 @@ class QuizAITest(TestCase):
         for code, text in (("credentials", "Khóa AI"), ("quota", "hạn mức")):
             with self.assertRaisesMessage(PaperError, text):
                 self.review(Fake(LLMProviderError(code, "secret detail")), question())
+        relay = LLMProviderError("invalid_request", "Request path cannot be relayed")
+        with self.assertRaisesMessage(PaperError, "Cổng OpenRouter"):
+            self.review(Fake(relay), question())
         LLMUsageLedger.objects.create(
             provider="x", model="x", step="quiz_review", cost_usd=Decimal(6)
         )

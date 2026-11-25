@@ -224,7 +224,9 @@ def ask(step, system, user, schema, *, model=None, effort="medium", tokens=12000
         if used is not None:
             _record(step, used)
         raise PaperError(
-            ERRORS.get(error.code, "AI chưa trả lời được. Thử lại sau.")
+            "Cổng OpenRouter đang từ chối chuyển yêu cầu. Thử lại sau."
+            if "relayed" in error.detail
+            else ERRORS.get(error.code, "AI chưa trả lời được. Thử lại sau.")
         ) from error
     cost = _record(step, response)
     try:

@@ -121,7 +121,7 @@ window.quizReview = ({root, data, element, action, api, mark, message, byId, pai
                 await (task === 'review' ? check(q) : tidy(q));
                 job.done++;
                 // A refused key or an empty account fails every question.
-                if (/khóa AI|hạn mức/i.test(failed.get(q) || '')) { job.stop = true; message(failed.get(q), true); }
+                if (/khóa AI|hạn mức|cổng OpenRouter/i.test(failed.get(q) || '')) { job.stop = true; message(failed.get(q), true); }
                 show();
             }
         };
