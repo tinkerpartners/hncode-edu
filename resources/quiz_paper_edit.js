@@ -133,19 +133,24 @@
         return null;
     }
 
-    function reveal(node, container) {
-        if (!node) return;
-        const box = container.getBoundingClientRect();
+    // Both panes follow the page; only full screen scrolls inside the builder.
+    const scroller = () => root.classList.contains('is-full') ? root : document.scrollingElement;
+    const headBottom = () => parseFloat(root.style.getPropertyValue('--pe-top')) || 0;
+
+    function reveal(node) {
+        if (!node || !node.offsetParent) return;
         const at = node.getBoundingClientRect();
-        if (at.top < box.top + 8 || at.bottom > box.bottom - 8) container.scrollTop += at.top - box.top - 12;
+        const top = headBottom() + 8;
+        if (at.top < top || at.top > window.innerHeight * 0.75) scroller().scrollTop += at.top - top;
     }
 
     function select(q) {
         selected = q;
         for (const [other, card] of cards) card.classList.toggle('is-current', other === q);
         for (const button of byId('paper-outline').querySelectorAll('button')) button.setAttribute('aria-current', button.peQuestion === q);
+        showNumber();
         if (onlyCurrent || scope === 'r') renderPreview();
-        reveal(cards.get(q), byId('paper-sections'));
+        if (byId('paper-split').dataset.show !== 'edit') reveal(cards.get(q));
     }
 
     function openQuestion(q, focus = true) {
@@ -1133,21 +1138,35 @@
         return box;
     }
 
+    function showNumber() {
+        const strip = byId('paper-outline');
+        const at = strip.querySelector('[aria-current=true]');
+        if (!at) return;
+        const left = at.getBoundingClientRect().left - strip.getBoundingClientRect().left + strip.scrollLeft;
+        if (left < strip.scrollLeft + 40 || left + at.offsetWidth > strip.scrollLeft + strip.clientWidth - 40) strip.scrollLeft = left - strip.clientWidth / 2;
+    }
+
     function refreshOutline() {
         const outline = byId('paper-outline');
         if (!outline) return;
+        const at = outline.scrollLeft;
         outline.replaceChildren();
         let number = 0;
         for (const section of data.sections) {
             const row = element('div', null, 'pe-numbers');
-            row.append(element('strong', section.title || 'Phần'));
+            if (data.sections.length > 1) {
+                const name = element('strong', section.title || 'Phần');
+                name.title = section.title || '';
+                row.append(name);
+            }
             for (const group of section.groups) for (const q of group.questions) {
                 number++;
                 const jump = action(null, () => openQuestion(q));
                 const issue = questionIssue(q);
                 const state = review?.state(q) || '';
                 const plain = String(q.body || '').replace(/!\[[^\]]*\]\([^)]*\)|\[HÌNH[^\]]*\]|[*_$#|]|<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-                jump.append(element('b', String(number)), element('span', plain.slice(0, 90) || '(chưa có nội dung)'));
+                jump.append(element('b', String(number)));
+                jump.title = plain.slice(0, 120) || '(chưa có nội dung)';
                 jump.dataset.state = state;
                 jump.hidden = scope === 'r' && !review.visible(q) && q !== selected;
                 jump.peQuestion = q;
@@ -1158,6 +1177,8 @@
             }
             outline.append(row);
         }
+        outline.scrollLeft = at;
+        showNumber();
     }
 
     function setScope(name, location = null) {
@@ -1337,6 +1358,7 @@
         copy.style.width = area.clientWidth + 'px';
         area.after(copy);
         area.scrollTop = Math.max(0, copy.scrollHeight - 40);
+        if (area.scrollHeight <= area.clientHeight + 4) scroller().scrollTop += area.getBoundingClientRect().top + copy.scrollHeight - 40 - headBottom();
         copy.remove();
         if (focus) area.focus({preventScroll: true});
     }
@@ -1415,7 +1437,9 @@
 
     function renderPreview() {
         const area = byId('paper-sections');
-        const top = area.scrollTop;
+        const view = scroller();
+        const top = view.scrollTop;
+        area.style.minHeight = area.offsetHeight + 'px';
         const active = document.activeElement;
         const menuOpen = area.contains(active) && active.closest('.pe-menu[open]');
         if (menuOpen) { previewTimer = setTimeout(renderPreview, 800); return; }
@@ -1481,7 +1505,8 @@
         updateTotals();
         refreshDrawings();
         paintAll();
-        area.scrollTop = top;
+        area.style.minHeight = '';
+        view.scrollTop = top;
     }
 
     async function api(url, data, html = false) {
@@ -1808,11 +1833,15 @@
         renderPreview();
     });
     const split = byId('paper-split');
+    const head = byId('paper-head');
     const fitSplit = () => {
-        if (split.offsetParent) { const tall = Math.max(440, window.innerHeight - split.getBoundingClientRect().top - (root.classList.contains('is-full') ? 0 : window.scrollY) - 14) + 'px'; split.style.setProperty('--pe-height', tall); byId('pe-panel-questions').style.setProperty('--pe-rail', tall); }
+        if (!split.offsetParent) return;
+        const top = (parseFloat(getComputedStyle(head).top) || 0) + head.offsetHeight;
+        root.style.setProperty('--pe-top', top + 'px');
+        root.style.setProperty('--pe-height', Math.max(380, window.innerHeight - top - 10) + 'px');
     };
     window.addEventListener('resize', fitSplit, {passive: true});
-    if (window.ResizeObserver) new ResizeObserver(fitSplit).observe(byId('paper-outline'));
+    if (window.ResizeObserver) new ResizeObserver(fitSplit).observe(head);
     const divider = byId('paper-divider');
     function setWidth(value) {
         const width = Math.round(Math.min(75, Math.max(25, value)));
@@ -2102,6 +2131,7 @@
             showTab('questions');
             render();
             openQuestion(question);
+            paintAll().then(() => reveal(cards.get(question)));
             return;
         }
     }

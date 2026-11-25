@@ -23,7 +23,7 @@
       {% for section in details %}
         {% if details|length > 1 %}<h3>{{ section.title }}</h3>{% endif %}
         {% for block in section.blocks %}
-          <div class="paper-group{{ ' has-side' if block.prompt_html|length > 600 }}">
+          <div class="paper-group{{ ' has-side' if block.prompt_html|length > 600 or '<img' in block.prompt_html }}">
             {% if block.title or block.prompt_html or block.audio %}<div class="paper-side"><div class="paper-prompt">{% if block.title %}<h3>{{ block.title }}</h3>{% endif %}{{ block.prompt_html|safe }}{% if block.audio %}<audio controls preload="none" src="{{ block.audio.url }}"></audio>{% endif %}</div></div>{% endif %}
             <div class="paper-items">
             {% for q in block['items'] %}

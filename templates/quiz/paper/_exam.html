@@ -1,0 +1,36 @@
+{% from "quiz/paper/_questions.html" import blocks %}
+{# The student's workspace. Teachers preview this same page without saving. #}
+<div id="paper-take"{% if preview %} data-preview="1" data-seconds=""{% else %} data-endpoint="{{ url('paper_work', quiz.code, session.id) }}" data-seconds="{{ seconds if seconds is not none else '' }}" data-revision="{{ session.revision }}" data-session="{{ session.id }}" data-user="{{ request.user.id }}"{% endif %}>
+  <form id="paper-csrf" hidden>{% csrf_token %}</form>
+  <script id="paper-saved-answers" type="application/json">{% if preview %}{}{% else %}{{ session.answers|tojson }}{% endif %}</script>
+  <header class="paper-exam-bar"><div><h1>{{ title }}</h1><div><span id="paper-place"></span> <span id="paper-sync" role="status" aria-live="polite">{{ 'Xem trước' if preview else 'Đáp án đã đồng bộ' }}</span></div></div><div class="paper-inline">{% if not preview %}{% if seconds is not none %}<span class="paper-timer" id="paper-timer">--:--</span>{% endif %}<button type="button" class="paper-primary" id="paper-submit">Nộp bài</button>{% endif %}</div></header>
+  <section id="paper-conflict" class="paper-card paper-conflict" hidden>
+    <strong>Đáp án cần đồng bộ</strong>
+    <p id="paper-conflict-text" role="alert"></p>
+    <div class="paper-inline"><button id="paper-use-server" type="button">Dùng đáp án trên máy chủ</button><button id="paper-keep-mine" type="button" class="paper-primary">Giữ đáp án đang nhập</button></div>
+  </section>
+  <div class="paper-exam-main">
+    {% for section in sections %}
+      <section class="paper-stage" data-stage="{{ loop.index }}" data-count="{{ section.count }}"{% if not loop.first %} hidden{% endif %}><h2>{{ section.title }}</h2>{{ blocks(section) }}</section>
+    {% endfor %}
+  </div>
+  <button type="button" id="paper-open-side" hidden>Xem bài đọc</button>
+  <div class="paper-map" id="paper-map" hidden>
+    <div class="paper-map-tools"><strong>Bảng câu hỏi</strong><small id="paper-review-count"></small><button type="button" id="paper-next-empty">Tới câu còn thiếu</button></div>
+    <p class="paper-map-legend"><span class="has-answer">Đã làm</span><span class="is-partial">Chưa đủ</span><span>Chưa làm</span><span class="is-flagged">Xem lại</span></p>
+    {% for section in sections %}
+      <div class="paper-map-section"><button type="button" class="paper-map-heading" data-section="{{ loop.index }}">{{ section.title }} <small id="paper-section-progress-{{ loop.index }}"></small></button>
+        <div class="paper-map-numbers">{% for block in section.blocks %}{% for q in block['items'] %}<button type="button" data-jump="{{ q.ordinal }}" aria-label="Câu {{ q.ordinal }}">{{ q.ordinal }}</button>{% endfor %}{% endfor %}</div>
+      </div>
+    {% endfor %}
+  </div>
+  <nav class="paper-foot" aria-label="Chuyển câu">
+    <button type="button" id="paper-map-open" aria-expanded="false" aria-controls="paper-map"><i class="fa fa-th" aria-hidden="true"></i><span>Đã làm <b id="paper-progress"></b></span></button>
+    <div class="paper-map-numbers" id="paper-strip"></div>
+    <div class="paper-inline"><button type="button" id="paper-prev" aria-label="Nhóm câu trước">←</button><button type="button" id="paper-next" class="paper-primary"></button></div>
+  </nav>
+  <dialog id="paper-submit-dialog" class="paper-dialog">
+    <h2>Nộp toàn bộ bài?</h2><p id="paper-submit-summary"></p>
+    <div class="paper-inline"><button type="button" id="paper-return">Tiếp tục làm</button><button type="button" id="paper-confirm" class="paper-primary">Xác nhận nộp</button></div>
+  </dialog>
+</div>

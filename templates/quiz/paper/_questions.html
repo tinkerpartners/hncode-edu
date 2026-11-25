@@ -1,10 +1,10 @@
 {% macro blocks(section, interactive=True) %}
-  {% if section.instructions_html %}{{ section.instructions_html|safe }}{% endif %}
+  {% if section.instructions_html %}<div class="paper-instructions">{{ section.instructions_html|safe }}</div>{% endif %}
   {% for block in section.blocks %}
-    <div class="paper-group{{ ' has-side' if block.prompt_html|length > 600 }}">
+    <div class="paper-group{{ ' has-side' if block.prompt_html|length > 600 or '<img' in block.prompt_html }}">
     {% if block.title or block.prompt_html or block.audio %}<div class="paper-side">
     {% if block.title or block.prompt_html %}
-      <div class="paper-prompt">{% if block.title %}<h3>{{ block.title }}</h3>{% endif %}{{ block.prompt_html|safe }}</div>
+      <div class="paper-prompt">{% if block['items']|length > 1 %}<p class="paper-shared">Dùng chung cho câu {{ block['items'][0].ordinal }}–{{ block['items'][-1].ordinal }}</p>{% endif %}{% if block.title %}<h3>{{ block.title }}</h3>{% endif %}{{ block.prompt_html|safe }}</div>
     {% endif %}
     {% if block.audio %}
       <div class="paper-audio" data-audio="{{ block.audio.url }}" data-key="{{ block.audio.key }}" data-plays="{{ block.audio.plays }}" data-left="{{ block.audio.left }}"{% if interactive %} data-live="1"{% endif %}>
@@ -20,14 +20,13 @@
     {% for q in block['items'] %}
       {% set key = q.key %}
       <article class="paper-question" id="question-{{ q.ordinal }}" data-key="{{ key }}" data-kind="{{ q.kind }}" data-number="{{ q.ordinal }}" tabindex="-1">
-        <header><strong>Câu {{ q.ordinal }}</strong><span>{{ q.points }} đ</span>{% if interactive %}<button type="button" class="paper-flag" aria-label="Đánh dấu xem lại câu {{ q.ordinal }}" aria-pressed="false"><b aria-hidden="true">⚑</b></button>{% endif %}</header>
+        <header><strong>Câu {{ q.ordinal }}</strong><span>{{ q.points }} đ</span>{% if interactive %}{% if q.kind in ('MC', 'TF') %}<button class="paper-quiet paper-clear" type="button">Bỏ chọn</button>{% endif %}<button type="button" class="paper-flag" aria-label="Đánh dấu xem lại câu {{ q.ordinal }}" aria-pressed="false"><b aria-hidden="true">⚑</b></button>{% endif %}</header>
         {{ q.body_html|safe }}
         {% if interactive %}
         {% if q.kind in ('MC', 'MA', 'TF') %}
           <div class="paper-option-list">{% for option in q.options %}
             <label class="paper-option"><input type="{{ 'checkbox' if q.kind == 'MA' else 'radio' }}" name="{{ key }}" value="{{ option.id }}" {% if q.answer and option.id in q.answer %}checked{% endif %}>{% if q.kind != 'TF' and not q.bare %}<span class="paper-letter">{{ 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[loop.index0] }}</span>{% endif %}{{ option.html|safe }}</label>
           {% endfor %}</div>
-          {% if q.kind != 'MA' %}<button class="paper-quiet paper-clear" type="button">Bỏ chọn</button>{% endif %}
         {% elif q.kind in ('TG', 'MT') %}
           {% for option in q.options %}
             <div class="paper-subrow">
