@@ -1149,17 +1149,27 @@ def _print_image(raw):
 def _render_drawings(request, quiz, data):
     """Render TikZ drawings of the imported project and keep them as pictures."""
     paper, ids = data.get("paper"), data.get("ids")
-    files, main, images = _project_source(paper)
-    if not isinstance(ids, list) or not 0 < len(ids) <= MAX_DRAWINGS:
+    if (
+        not isinstance(paper, dict)
+        or not isinstance(ids, list)
+        or not 0 < len(ids) <= MAX_DRAWINGS
+        or any(not isinstance(item, str) for item in ids)
+    ):
         raise PaperError("Danh sách hình không hợp lệ.")
     edited = paper.get("_tikz")
     edited = edited if isinstance(edited, dict) else {}
+    own = [item for item in ids if OWN_DRAWING.fullmatch(item)]
+    if own:
+        if len(own) != len(ids):
+            raise PaperError("Dựng hình tự soạn và hình của project riêng từng lượt.")
+        return _render_own_drawings(request, quiz, own, edited)
+    files, main, images = _project_source(paper)
     project = LatexProject(files, main)
     joined, drawings, _ = project.expanded()
     index = {name: i for i, name in enumerate(project.drawing_names(joined, drawings))}
     wanted, named = {}, {}
     for item in ids:
-        if not isinstance(item, str) or item not in index:
+        if item not in index:
             raise PaperError(
                 "Hình không còn trong nguồn LaTeX. Đọc lại câu hỏi từ nguồn."
             )
@@ -1171,25 +1181,54 @@ def _render_drawings(request, quiz, data):
             raise PaperError("Mã hình quá dài.")
         wanted[index[item]] = code
         named[index[item]] = item
+    styles = {
+        name: b64encode(value.encode()).decode()
+        for name, value in project.extra.items()
+        if "/" not in name
+        and name.lower().endswith((".sty", ".cls", ".clo", ".def", ".cfg"))
+    }
+    return _draw(
+        request,
+        quiz,
+        joined,
+        drawings,
+        wanted,
+        named,
+        {**styles, **_drawing_files(quiz, images, wanted)},
+    )
+
+
+# Drawings written in the editor itself, not read from a LaTeX project.
+OWN_DRAWING = re.compile(r"ve00-[0-9]{1,3}")
+OWN_PREAMBLE = r"""\documentclass{article}
+\usepackage[utf8]{inputenc}
+\usepackage[utf8]{vietnam}
+\usepackage{amsmath,amssymb,tikz,pgfplots,tkz-tab}
+\usetikzlibrary{calc,angles,quotes,intersections,arrows.meta,patterns,positioning}
+\pgfplotsset{compat=1.15}
+\begin{document}
+"""
+
+
+def _render_own_drawings(request, quiz, ids, codes):
+    source, drawings, wanted, named = OWN_PREAMBLE, [], {}, {}
+    for number, item in enumerate(dict.fromkeys(ids)):
+        code = codes.get(item)
+        if not isinstance(code, str) or not code.strip() or len(code) > 60000:
+            raise PaperError("Mã hình trống hoặc quá dài.")
+        drawings.append((len(source), len(source) + 1))
+        source += "x\n"
+        wanted[number], named[number] = code, item
+    return _draw(request, quiz, source + "\\end{document}", drawings, wanted, named, {})
+
+
+def _draw(request, quiz, source, drawings, wanted, named, files):
     # One heavy run per person at a time.
     lock = f"quiz-tikz:{request.user.pk}"
     if not cache.add(lock, 1, 130):
         raise PaperError("Đang dựng hình khác. Chờ xong rồi thử lại.")
     try:
-        drawn, problems = render_drawings(
-            joined,
-            drawings,
-            wanted,
-            {
-                **{
-                    name: b64encode(value.encode()).decode()
-                    for name, value in project.extra.items()
-                    if "/" not in name
-                    and name.lower().endswith((".sty", ".cls", ".clo", ".def", ".cfg"))
-                },
-                **_drawing_files(quiz, images, wanted),
-            },
-        )
+        drawn, problems = render_drawings(source, drawings, wanted, files)
     finally:
         cache.delete(lock)
     saved = {}

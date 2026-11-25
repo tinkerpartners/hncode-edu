@@ -139,6 +139,7 @@
 
     function reveal(node) {
         if (!node || !node.offsetParent) return;
+        if (root.classList.contains('is-tex')) { node.scrollIntoView({block: 'nearest'}); return; }
         const at = node.getBoundingClientRect();
         const top = headBottom() + 8;
         if (at.top < top || at.top > window.innerHeight * 0.75) scroller().scrollTop += at.top - top;
@@ -155,7 +156,7 @@
 
     function openQuestion(q, focus = true) {
         if (scope === 'l') {
-            if (q.source) latex.goto(q.source.file, q.source.line);
+            latex.goto(q);
             select(q);
             return;
         }
@@ -354,6 +355,8 @@
         }
     }
 
+    const ownDrawings = () => Object.fromEntries(Object.entries(data._tikz || {}).filter(([id]) => id.startsWith('ve00-')));
+
     function pendingDrawings() {
         const ids = new Set();
         eachText((object, key) => { for (const m of String(object[key] || '').matchAll(/\[HÌNH TIKZ ([a-z0-9]{4}-\d{1,3})\]/g)) if (data._tikz?.[m[1]]) ids.add(m[1]); });
@@ -375,7 +378,13 @@
         byId('paper-draw').hidden = false;
         byId('paper-draw-text').textContent = 'Đang dựng ' + ids.length + ' hình…';
         try {
-            const result = await api(root.dataset.save, {action: 'tikz', ids, paper: {_source: data._source, _tikz: data._tikz}});
+            const result = {images: {}, errors: {}};
+            for (const part of [ids.filter(id => id.startsWith('ve00-')), ids.filter(id => !id.startsWith('ve00-'))]) {
+                if (!part.length) continue;
+                const done = await api(root.dataset.save, {action: 'tikz', ids: part, paper: {_source: data._source, _tikz: data._tikz}});
+                Object.assign(result.images, done.images);
+                Object.assign(result.errors, done.errors);
+            }
             for (const id of ids) delete drawErrors[id];
             Object.assign(drawErrors, result.errors);
             eachText((object, key) => {
@@ -516,11 +525,114 @@
         tool('B', 'Đậm (Ctrl+B)', () => wrapText('**', '**', 'đậm'), 'pe-b');
         tool('I', 'Nghiêng (Ctrl+I)', () => wrapText('*', '*', 'nghiêng'), 'pe-i');
         tool('U', 'Gạch chân (Ctrl+U)', () => wrapText('<u>', '</u>', 'gạch chân'), 'pe-u');
-        tool('∑ Công thức', 'Công thức (Ctrl+M)', openMath);
+        const symbols = window.quizMath.palette(tex => {
+            const field = lastField?.isConnected ? lastField : byId('paper-pane').querySelector('textarea');
+            if (field) window.quizMath.insertInto(field, tex);
+        });
+        symbols.hidden = !mathOpen();
+        tool('∑ Ký hiệu', 'Bảng ký hiệu toán', event => {
+            symbols.hidden = !symbols.hidden;
+            event.currentTarget.setAttribute('aria-pressed', String(!symbols.hidden));
+            try { localStorage.setItem('hncode-quiz-math', symbols.hidden ? '0' : '1'); } catch { /* optional */ }
+        });
+        bar.lastChild.setAttribute('aria-pressed', String(!symbols.hidden));
+        tool('Gõ trực quan', 'Ô công thức trực quan (Ctrl+M)', openMath);
+        if (root.dataset.draw) tool('Hình vẽ', 'Hình học, đồ thị, bảng biến thiên', openDrawing);
         tool('Ảnh', 'Chèn ảnh', () => take.click());
         tool('Bảng', 'Chèn bảng', () => wrapText('\n\n| Cột 1 | Cột 2 |\n|---|---|\n| ', ' | 2 |\n\n', '1'));
         tool('• Danh sách', 'Danh sách', () => wrapText('\n- ', '', 'mục'));
+        bar.append(symbols);
         return bar;
+    }
+
+    // The palette opens by itself for papers that already use formulas.
+    function mathOpen() {
+        let saved = null;
+        try { saved = localStorage.getItem('hncode-quiz-math'); } catch { /* optional */ }
+        if (saved !== null) return saved === '1';
+        return /\$|\\\(/.test(JSON.stringify(data.sections).slice(0, 60000));
+    }
+
+    function mathErrors(card, q) {
+        const note = element('p', null, 'paper-error qm-errors');
+        note.setAttribute('role', 'status');
+        const check = () => {
+            const texts = [q.body, ...(q.options || []).map(o => o.text), ...(q.targets || []).map(o => o.text), q.explanation];
+            const bad = texts.flatMap(text => window.quizMath.errors(text)).slice(0, 3);
+            note.hidden = !bad.length;
+            note.textContent = bad.map(item => 'Công thức lỗi: ' + item.tex + ' (' + item.why + ')').join('\n');
+        };
+        let wait;
+        card.addEventListener('input', () => { clearTimeout(wait); wait = setTimeout(check, 400); });
+        check();
+        return note;
+    }
+
+    // ---- own drawings: pick a model, edit its code, see it, insert it
+    let drawTarget = null;
+    function openDrawing() {
+        const field = lastField?.isConnected ? lastField : byId('paper-pane').querySelector('textarea');
+        if (!field) return;
+        drawTarget = {field, at: field.selectionEnd, id: null, image: ''};
+        const dialog = byId('paper-drawing-dialog');
+        const list = byId('paper-drawing-models');
+        if (!list.childElementCount) for (const [name, code] of window.quizMath.drawings) list.append(action(name, () => {
+            byId('paper-drawing-code').value = code;
+            for (const other of list.children) other.setAttribute('aria-pressed', String(other.textContent === name));
+            showDrawing();
+        }));
+        dialog.showModal();
+        if (!byId('paper-drawing-code').value) list.firstChild.click();
+    }
+
+    let drawingRun = 0;
+    async function showDrawing() {
+        const code = byId('paper-drawing-code').value.trim();
+        const view = byId('paper-drawing-view');
+        if (!code || !drawTarget) return '';
+        const run = ++drawingRun;
+        data._tikz ||= {};
+        if (!drawTarget.id) {
+            const used = new Set([...JSON.stringify(data).matchAll(/ve00-(\d{1,3})/g)].map(m => Number(m[1])));
+            let n = 1;
+            while (used.has(n)) n++;
+            drawTarget.id = 've00-' + n;
+        }
+        view.replaceChildren(element('p', 'Đang dựng hình…', 'pe-meta'));
+        try {
+            const result = await api(root.dataset.save, {action: 'tikz', ids: [drawTarget.id], paper: {_tikz: {[drawTarget.id]: code}}});
+            if (run !== drawingRun) return '';
+            if (result.errors[drawTarget.id]) throw new Error(result.errors[drawTarget.id]);
+            drawTarget.image = result.images[drawTarget.id];
+            drawTarget.code = code;
+            const picture = element('img');
+            picture.alt = 'Hình vừa dựng';
+            picture.src = root.dataset.save.replace(/save\/$/, 'asset/' + drawTarget.image.slice(6) + '/');
+            view.replaceChildren(picture);
+            return drawTarget.image;
+        } catch (err) {
+            if (run !== drawingRun) return '';
+            if (/Đang dựng hình khác/.test(err.message)) {
+                await new Promise(done => setTimeout(done, 1200));
+                return run === drawingRun ? showDrawing() : '';
+            }
+            view.replaceChildren(element('p', err.message, 'paper-error'));
+            return '';
+        }
+    }
+
+    async function insertDrawing() {
+        const code = byId('paper-drawing-code').value.trim();
+        const image = drawTarget.image && drawTarget.code === code ? drawTarget.image : await showDrawing();
+        if (!image) return;
+        const {field, at, id} = drawTarget;
+        data._tikz[id] = code;
+        byId('paper-drawing-dialog').close();
+        byId('paper-drawing-code').value = '';
+        drawTarget = null;
+        field.setRangeText('\n\n![Hình ' + id + '](' + image + ')\n\n', at, at, 'end');
+        field.dispatchEvent(new Event('input', {bubbles: true}));
+        renderAgain();
     }
 
     function mediaInput(label, object, key, rows) {
@@ -965,6 +1077,8 @@
             pasteQuestion(q, text);
         });
         card.append(heading, formatBar(picker2), picker2, body);
+        card.append(mathErrors(card, q));
+        card.addEventListener('keydown', window.quizMath.tab);
         if (q.import_issues?.length) {
             const notice = element('div', null, 'paper-source-notice');
             notice.append(element('p', q.import_issues.join(' '), 'paper-error'));
@@ -1610,7 +1724,7 @@
             }
         }
         if (next._source) data._source = next._source;
-        if (next._tikz) data._tikz = next._tikz;
+        if (next._tikz) data._tikz = {...ownDrawings(), ...next._tikz};
         if (next._source) { latex.reset(); showLatexChoice(); }
         if (next.scale10) byId('paper-scale').checked = data.scale10 = true;
     }
@@ -1808,6 +1922,8 @@
         window.dispatchEvent(new Event('resize'));
     }
     byId('paper-math-insert').addEventListener('click', insertMath);
+    byId('paper-drawing-run').addEventListener('click', showDrawing);
+    byId('paper-drawing-insert').addEventListener('click', insertDrawing);
     byId('paper-math-source').addEventListener('input', event => byId('paper-math-host').querySelector('math-field')?.setValue(event.target.value, {silenceNotifications: true}));
     document.addEventListener('keydown', event => {
         if (byId('pe-panel-questions').hidden || document.querySelector('dialog[open]')) return;
@@ -1838,7 +1954,7 @@
         if (!split.offsetParent) return;
         const top = (parseFloat(getComputedStyle(head).top) || 0) + head.offsetHeight;
         root.style.setProperty('--pe-top', top + 'px');
-        root.style.setProperty('--pe-height', Math.max(380, window.innerHeight - top - 10) + 'px');
+        root.style.setProperty('--pe-height', Math.max(380, root.classList.contains('is-tex') && !root.classList.contains('is-full') ? window.innerHeight - split.getBoundingClientRect().top - window.scrollY - 6 : window.innerHeight - top - 10) + 'px');
     };
     window.addEventListener('resize', fitSplit, {passive: true});
     if (window.ResizeObserver) new ResizeObserver(fitSplit).observe(head);
@@ -2053,8 +2169,18 @@
     const latex = window.quizLatex({
         root, data, element, action, api, message, mark, byId,
         scope: () => scope,
+        selected: () => selected,
+        follow: q => { if (place(q)) select(q); },
         settle: settleDrawings,
-        merged: (before, restore) => {
+        merged: (before, restore, quiet) => {
+            if (quiet) {
+                const at = before.flatMap(s => s.groups.flatMap(g => g.questions)).indexOf(selected);
+                selected = data.sections.flatMap(s => s.groups.flatMap(g => g.questions))[at] || null;
+                editing = null;
+                mark();
+                renderPreview();
+                return;
+            }
             undo = () => { data.sections = before; restore(); };
             selected = null;
             editing = null;

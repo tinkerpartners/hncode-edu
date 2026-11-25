@@ -1,6 +1,6 @@
 {% extends "quiz/paper/base.html" %}
 {% from "quiz/paper/import-guide.html" import import_guide, label_fields with context %}
-{% block js_media %}<script defer src="{{ static('quiz_paper_latex.js') }}?v=20261125j"></script><script defer src="{{ static('quiz_paper_print.js') }}?v=20261125k"></script><script defer src="{{ static('quiz_paper_review.js') }}?v=20261125r"></script><script defer src="{{ static('quiz_paper_edit.js') }}?v=20261125n"></script>{% endblock %}
+{% block js_media %}<script defer src="{{ static('quiz_paper_math.js') }}?v=20261125c"></script><script defer src="{{ static('quiz_paper_latex.js') }}?v=20261125u"></script><script defer src="{{ static('quiz_paper_print.js') }}?v=20261125k"></script><script defer src="{{ static('quiz_paper_review.js') }}?v=20261125r"></script><script defer src="{{ static('quiz_paper_edit.js') }}?v=20261125u"></script>{% endblock %}
 {% block paper_content %}
   <div id="paper-builder" class="pe" data-save="{{ url('paper_save', quiz.code) }}" data-import="{{ url('paper_import', quiz.code) }}" data-bank="{{ url('paper_bank', quiz.code) }}" data-revision="{{ draft.revision }}"{% if can_draw %} data-draw="1"{% endif %}{% if ai_state %} data-ai="{{ ai_state }}"{% endif %}>
     <form id="paper-csrf" hidden>{% csrf_token %}</form>
@@ -155,6 +155,15 @@
         </form>
         <div id="paper-print-pages" class="pe-print-pages" aria-label="Bản xem trước"><p class="pe-meta">Bấm Tạo PDF để xem bản in.</p></div>
       </div>
+    </dialog>
+    <dialog class="paper-dialog qm-drawing" id="paper-drawing-dialog" aria-labelledby="paper-drawing-title">
+      <div class="paper-heading"><h2 id="paper-drawing-title">Hình vẽ</h2><button type="button" data-close aria-label="Đóng">×</button></div>
+      <div class="qm-drawing-body">
+        <div id="paper-drawing-models" class="qm-models"></div>
+        <label>Mã TikZ<textarea id="paper-drawing-code" class="pe-code" rows="14" spellcheck="false"></textarea></label>
+        <div id="paper-drawing-view" class="qm-view" aria-live="polite"></div>
+      </div>
+      <div class="paper-inline"><button type="button" id="paper-drawing-run">Xem hình</button><button type="button" id="paper-drawing-insert" class="paper-primary">Chèn vào câu</button></div>
     </dialog>
     <dialog class="paper-dialog" id="paper-math-dialog" aria-labelledby="paper-math-title">
       <div class="paper-form">

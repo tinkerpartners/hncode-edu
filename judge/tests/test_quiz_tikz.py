@@ -130,3 +130,31 @@ class DrawingViewTest(TestCase):
             self.assertEqual(response.status_code, 400)
             self.assertIn("dán", response.json()["error"])
             self.assertNotContains(self.client.get(self.route("edit")), "data-draw=")
+
+    @override_settings(QUIZ_TIKZ_URL="http://tikz.invalid/")
+    def test_own_drawing_needs_no_project(self):
+        page = base64.b64encode(png()).decode()
+        answer = Mock(status_code=200)
+        answer.json.return_value = {"pages": [page], "errors": []}
+        code = r"\begin{tikzpicture}\draw (0,0) -- (1,1);\end{tikzpicture}"
+        body = {
+            "action": "tikz",
+            "ids": ["ve00-1"],
+            "paper": {"_tikz": {"ve00-1": code}},
+        }
+        with patch.object(quiz_tikz.requests, "post", return_value=answer) as post:
+            response = self.post_json("save", body)
+            self.assertEqual(response.status_code, 200, response.content[:300])
+            self.assertEqual(list(response.json()["images"]), ["ve00-1"])
+            sent = post.call_args.kwargs["json"]
+            self.assertIn(code, sent["tex"])
+            self.assertIn("tkz-tab", sent["tex"])
+            self.assertEqual(sent["files"], {})
+            post.reset_mock()
+            mixed = {**body, "ids": ["ve00-1", "abcd-1"]}
+            empty = {**body, "paper": {"_tikz": {"ve00-1": " "}}}
+            for bad in (mixed, empty, {**body, "ids": [1]}, {**body, "paper": []}):
+                self.assertEqual(self.post_json("save", bad).status_code, 400)
+            self.client.force_login(self.outside)
+            self.assertEqual(self.post_json("save", body).status_code, 403)
+            post.assert_not_called()

@@ -18,7 +18,7 @@
         const below = Math.ceil(top + examBar.offsetHeight);
         root.style.setProperty('--paper-sticky-offset', below + 12 + 'px');
         root.style.setProperty('--paper-foot', foot.offsetHeight + 'px');
-        root.style.setProperty('--paper-work', Math.max(320, window.innerHeight - below - foot.offsetHeight) + 'px');
+        root.style.setProperty('--paper-work', Math.max(420, window.innerHeight - root.getBoundingClientRect().top - window.scrollY) + 'px');
     }
     updateStickyOffset();
     window.addEventListener('resize', updateStickyOffset, {passive: true});
@@ -28,6 +28,7 @@
         watch.observe(foot);
     }
     const confirm = byId('paper-confirm');
+    const examMain = root.querySelector('.paper-exam-main');
     const questions = [...root.querySelectorAll('.paper-question')];
     const questionsByKey = new Map(questions.map(q => [q.dataset.key, q]));
     const mapButtons = new Map([...root.querySelectorAll('[data-jump]')].map(el => [el.dataset.jump, el]));
@@ -54,6 +55,7 @@
         const [first, last] = [page.questions[0], page.questions.at(-1)].map(q => q?.dataset.number);
         return first === last ? 'Câu ' + first : 'Câu ' + first + '–' + last;
     };
+    const wide = window.matchMedia('(min-width:1000px)');
     const strip = new Map();
     const deadline = root.dataset.seconds === '' ? null : performance.now() + Number(root.dataset.seconds) * 1000;
     const storageKey = 'hncode-paper:' + root.dataset.user + ':' + root.dataset.session;
@@ -154,7 +156,9 @@
         const states = [...progressState.values()];
         const complete = states.filter(value => value === 'complete').length;
         const partial = states.filter(value => value === 'partial').length;
-        byId('paper-progress').textContent = complete + '/' + questions.length;
+        for (const el of root.querySelectorAll('[data-progress]')) el.textContent = complete + '/' + questions.length;
+        byId('paper-bar').max = questions.length;
+        byId('paper-bar').value = complete;
         byId('paper-review-count').textContent = flags.size ? flags.size + ' cần xem lại' : '';
         byId('paper-next-empty').disabled = complete === questions.length;
         for (const [stage, items] of stageQuestions) {
@@ -175,7 +179,7 @@
     }
 
     function showMap(open) {
-        byId('paper-map').hidden = !open;
+        byId('paper-map').hidden = !open && !wide.matches;
         byId('paper-map-open').setAttribute('aria-expanded', String(open));
     }
 
@@ -206,12 +210,18 @@
         }));
         byId('paper-prev').disabled = current === 0;
         const next = pages[current + 1];
-        byId('paper-next').textContent = next ? range(next) + ' →' : 'Nộp bài';
+        byId('paper-next').firstElementChild.textContent = next ? range(next) : 'Nộp bài';
+        byId('paper-next').classList.toggle('is-last', !next);
+        byId('paper-next').setAttribute('aria-label', next ? 'Sang ' + range(next) : 'Nộp bài');
         byId('paper-next').hidden = !next && preview;
         for (const button of root.querySelectorAll('[data-section]')) button.setAttribute('aria-current', String(button.dataset.section === page.stage.dataset.stage));
         updateStickyOffset();
+        for (const button of mapButtons.values()) button.classList.toggle('is-here', page.questions.some(q => q.dataset.number === button.dataset.jump));
+        for (const button of mapButtons.values()) if (button.classList.contains('is-here') && wide.matches) { button.scrollIntoView({block: 'nearest'}); break; }
+        fitOptions();
         if (focus) {
             window.scrollTo(0, 0);
+            examMain.scrollTop = 0;
             for (const pane of root.querySelectorAll('.paper-stage:not([hidden]) :is(.paper-side,.paper-items)')) pane.scrollTop = 0;
         }
         watchSide();
@@ -465,7 +475,7 @@
     });
     root.addEventListener('focusin', event => {
         const q = event.target.closest('.paper-question');
-        if (q) for (const [number, button] of strip) button.setAttribute('aria-current', String(number === q.dataset.number));
+        if (q) for (const buttons of [strip, mapButtons]) for (const [number, button] of buttons) button.setAttribute('aria-current', String(number === q.dataset.number));
     });
 
     // Narrow screens: the passage scrolls away, so bring it back over the questions.
@@ -482,8 +492,35 @@
         }, {rootMargin: '-80px 0px'});
         sideWatch.observe(side);
     }
-    const wide = window.matchMedia('(min-width:1000px)');
-    wide.addEventListener?.('change', () => { closeSide(); watchSide(); });
+    wide.addEventListener?.('change', () => { closeSide(); showMap(false); watchSide(); updateStickyOffset(); });
+    showMap(false);
+    function setNarrow(on) {
+        root.classList.toggle('is-narrow', on);
+        byId('paper-narrow').setAttribute('aria-pressed', String(on));
+        fitOptions();
+    }
+    let narrow = window.innerWidth < 1200;
+    try { narrow = JSON.parse(localStorage.getItem('hncode-quiz-take-narrow')) ?? narrow; } catch { /* optional */ }
+    byId('paper-narrow').addEventListener('click', () => {
+        setNarrow(!root.classList.contains('is-narrow'));
+        try { localStorage.setItem('hncode-quiz-take-narrow', root.classList.contains('is-narrow')); } catch { /* optional */ }
+    });
+    // Short choices share a row when they fit on one line each.
+    function fitOptions() {
+        for (const list of root.querySelectorAll('.paper-stage:not([hidden]) .paper-group:not([hidden]) .paper-option-list')) {
+            const rows = [...list.children];
+            const plain = !list.querySelector('img, table');
+            for (const columns of plain ? [4, 2, 1] : [1]) {
+                list.style.setProperty('--columns', columns);
+                if (columns === 1 || (rows.length >= columns && rows.length % columns === 0 && rows.every(row => row.offsetHeight < (row.querySelector('.mfrac') ? 84 : 60) && row.scrollWidth <= row.clientWidth + 1 && [...row.querySelectorAll('.katex')].every(x => x.getBoundingClientRect().right <= row.getBoundingClientRect().right)))) break;
+            }
+        }
+    }
+    setNarrow(narrow);
+    let fitTimer;
+    if (window.ResizeObserver) new ResizeObserver(() => { clearTimeout(fitTimer); fitTimer = setTimeout(fitOptions, 120); }).observe(examMain);
+    document.fonts?.ready.then(() => fitOptions());
+    window.addEventListener('load', () => setTimeout(fitOptions, 300));
     byId('paper-open-side').addEventListener('click', event => {
         const side = pages[current].groups[0].querySelector('.paper-side');
         if (side.classList.contains('is-sheet')) { closeSide(); return; }

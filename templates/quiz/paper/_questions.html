@@ -30,7 +30,7 @@
         {% elif q.kind in ('TG', 'MT') %}
           {% for option in q.options %}
             <div class="paper-subrow">
-              <div>{{ option.html|safe }}</div>
+              <div class="paper-statement">{% if q.kind == 'TG' %}<b>{{ 'abcdefghijklmnop'[loop.index0] }})</b>{% endif %}<div>{{ option.html|safe }}</div></div>
               {% if q.kind == 'TG' %}
                 <fieldset class="paper-segments" data-part="{{ option.id }}"><legend class="paper-sr">Ý {{ loop.index }}</legend>
                   <label><input type="radio" name="{{ key }}/{{ option.id }}" value="true" {% if q.answer and q.answer.get(option.id) is sameas true %}checked{% endif %}> Đúng</label>

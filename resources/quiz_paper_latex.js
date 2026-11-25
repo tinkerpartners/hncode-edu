@@ -11,9 +11,16 @@ window.quizLatex = ctx => {
     let builtFrom = '';
     let running = false;
     let timer = 0;
-    let shown = 'pdf';
+    let shown = 'one';
+    let here = null;
+    let readTimer = 0;
+    let reading = false;
+    const results = {one: null, all: null};
+    const recent = new Map();
+    const marks = new Map();
     let baseline = null;
     let zoom = 1;
+    let followTimer = 0;
 
     function script(src) {
         return new Promise((done, fail) => {
@@ -66,12 +73,108 @@ window.quizLatex = ctx => {
                 project().files[name] = session.getValue();
                 mark();
                 refreshState();
-                clearTimeout(timer);
-                if (byId('tex-auto')?.checked) timer = setTimeout(() => compile(true), 2500);
+                schedule(1100);
+                clearTimeout(readTimer);
+                readTimer = setTimeout(autoRead, 2200);
             });
             sessions.set(name, session);
+            placeMarks(name);
+            foldHead(session);
         }
         return sessions.get(name);
+    }
+
+    // ---- which question the cursor is in
+    const questions = () => data.sections.flatMap(s => s.groups.flatMap(g => g.questions));
+    function placeMarks(name) {
+        const session = sessions.get(name);
+        if (!session) return;
+        for (const item of marks.get(name) || []) item.anchor.detach();
+        marks.set(name, questions().filter(q => q.source?.file === name && q.source.line).map(q => ({q, anchor: session.doc.createAnchor(q.source.line - 1, 0)})));
+    }
+
+    // The preamble is rarely what a teacher came to edit.
+    function foldHead(session) {
+        const last = session.getLength() - 1;
+        for (let row = 0; row <= last; row++) {
+            if (!/^\s*\\begin\{document\}/.test(session.getLine(row))) continue;
+            if (row < 6) return;
+            const {Range} = ace.require('ace/range');
+            try { session.addFold('… phần khai báo', new Range(0, session.getLine(0).length, row - 1, session.getLine(row - 1).length)); } catch { /* already folded */ }
+            return;
+        }
+    }
+
+    function around(row) {
+        const list = [...(marks.get(file) || [])].sort((a, b) => a.anchor.row - b.anchor.row);
+        if (!list.length) return null;
+        let at = list.findIndex((item, i) => item.anchor.row <= row && (i + 1 === list.length || list[i + 1].anchor.row > row));
+        if (at < 0) at = 0;
+        const session = sessions.get(file);
+        let to = at + 1 < list.length ? list[at + 1].anchor.row : session.getLength();
+        for (let i = list[at].anchor.row; i < to; i++) if (/^\s*\\end\{document\}/.test(session.getLine(i))) to = i;
+        return {q: list[at].q, from: list[at].anchor.row, to};
+    }
+
+    // Only the current question is kept; every other line of the body goes blank, so line numbers stay true.
+    function oneProject(spot) {
+        const {main, files} = project();
+        const keep = /^\s*\\(?:(?:re)?newcommand|providecommand|def|setlength|setcounter|definecolor|tikzset|pgfplotsset|tcbset|newtcolorbox|newenvironment|usetikzlibrary|(?:begin|end)\{questions\})/;
+        const blank = (text, from, to, inBody, extra) => {
+            const lines = text.split('\n');
+            const open = inBody ? lines.findIndex(line => /\\begin\{document\}/.test(line)) : -1;
+            let close = inBody ? lines.findIndex(line => /\\end\{document\}/.test(line)) : lines.length;
+            if (close < 0) close = lines.length;
+            let depth = 0;
+            let within = false;
+            // Definitions inside an environment belong to another question.
+            let nested = 0;
+            const level = lines.map((line, i) => {
+                const now = nested;
+                if (i > open) for (const m of line.replace(/%.*$/, '').matchAll(/\\(begin|end)\{([A-Za-z*]+)\}/g)) {
+                    if (!/^(?:document|questions|multicols\*?)$/.test(m[2])) nested = Math.max(0, nested + (m[1] === 'begin' ? 1 : -1));
+                }
+                return now;
+            });
+            return lines.map((line, i) => {
+                if (i <= open || i >= close || (i >= from && i < to)) return line;
+                // A definition may run over several lines.
+                const starts = level[i] === 0 && keep.test(line);
+                if (!within && !starts && !extra?.test(line)) return '';
+                if (within || (starts && !/\\(?:begin|end)\{questions\}/.test(line))) {
+                    const bare = line.replace(/\\[{}%\\]/g, '').replace(/%.*$/, '');
+                    depth = Math.max(0, depth + (bare.match(/\{/g) || []).length - (bare.match(/\}/g) || []).length);
+                    within = depth > 0 || /^\s*[{[]/.test(lines[i + 1] || '');
+                }
+                return line;
+            }).join('\n');
+        };
+        if (!/\\begin\{document\}/.test(files[main] || '')) return null;
+        const copy = {...files};
+        if (file === main) copy[main] = blank(files[main], spot.from, spot.to, true);
+        else {
+            const stem = file.replace(/\.tex$/i, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const call = new RegExp('\\\\(?:input|include|subfile)\\s*\\{(?:\\./)?' + stem + '(?:\\.tex)?\\}');
+            if (!call.test(files[main])) return null;
+            copy[main] = blank(files[main], -1, -1, true, call);
+            copy[file] = blank(files[file], spot.from, spot.to, false);
+        }
+        return {...project(), files: copy};
+    }
+
+    function schedule(wait) {
+        clearTimeout(timer);
+        if (byId('tex-auto')?.checked && root.dataset.draw) timer = setTimeout(() => compile(true), wait);
+    }
+
+    function follow() {
+        if (!editor) return;
+        const spot = around(editor.getCursorPosition().row);
+        if (!spot || spot.q === here) return;
+        here = spot.q;
+        ctx.follow(here);
+        if (shown === 'one') schedule(350);
+        refreshState();
     }
 
     // Remember the source that the questions were last read from.
@@ -91,6 +194,7 @@ window.quizLatex = ctx => {
             setTimeout(() => editor.session.removeGutterDecoration?.(line - 1, 'tex-here'), 1500);
         }
         editor.focus();
+        setTimeout(follow, 0);
     }
 
     function drawFiles() {
@@ -158,9 +262,14 @@ window.quizLatex = ctx => {
     }
 
     function refreshState() {
+        const node = byId('tex-state');
+        if (!node) return;
         const stale = built && builtFrom !== stamp();
-        byId('tex-state').textContent = running ? 'Đang biên dịch…' : !built ? 'Chưa biên dịch' : stale ? 'Nguồn đã đổi, cần biên dịch lại' : 'PDF khớp nguồn';
-        byId('tex-read').hidden = !data._sourceRead;
+        const errors = built?.problems.filter(p => p.level === 'error').length || 0;
+        node.textContent = running ? 'Đang dựng…' : !built ? '' : stale ? 'Đã sửa, chưa dựng lại' : errors ? errors + ' lỗi' : 'Không lỗi';
+        node.classList.toggle('is-ok', !running && Boolean(built) && !stale && !errors);
+        node.classList.toggle('is-bad', !running && errors > 0);
+        byId('tex-read').hidden = !data._sourceRead || !byId('tex-read').dataset.need;
     }
 
     function markProblems() {
@@ -208,26 +317,44 @@ window.quizLatex = ctx => {
         box.append(fold);
     }
 
-    async function compile(auto = false) {
-        if (running) { if (auto) timer = setTimeout(() => compile(true), 1500); return; }
+    async function compile(auto = false, whole = shown === 'all') {
+        if (running) { if (auto) timer = setTimeout(() => compile(true, whole), 700); return; }
         clearTimeout(timer);
-        running = true;
+        const spot = whole ? null : around(editor.getCursorPosition().row);
+        const part = spot && oneProject(spot);
+        if (!whole && !part) {
+            if (auto) return;
+            whole = true;
+        }
+        if (shown !== 'questions' || !auto) setShown(whole ? 'all' : 'one');
+        const slot = whole ? 'all' : 'one';
         const sent = stamp();
+        const source = part || project();
+        const key = JSON.stringify([source.main, source.engine, source.files, Object.keys(source.images || {})]);
+        const take = result => {
+            const old = results[slot]?.result;
+            const bad = !result.pages.length && old;
+            results[slot] = {result: bad && slot === 'all' ? {...result, pages: old.pages, sizes: old.sizes, boxes: old.boxes, files: old.files} : result, from: sent};
+            recent.delete(key);
+            recent.set(key, result);
+            if (recent.size > 30) recent.delete(recent.keys().next().value);
+            pickResult();
+        };
+        if (recent.has(key)) { take(recent.get(key)); return; }
+        running = true;
         byId('tex-compile').disabled = true;
         refreshState();
         try {
-            const result = await api(root.dataset.save, {action: 'compile', paper: {_source: project()}});
-            const keepOld = !result.pages.length && built;
-            built = keepOld ? {...result, pages: built.pages, sizes: built.sizes, boxes: built.boxes, files: built.files} : result;
-            builtFrom = sent;
-            showPages();
-            showProblems();
-            markProblems();
-            drawFiles();
+            const result = await api(root.dataset.save, {action: 'compile', paper: {_source: source}});
+            take(result);
+            if (slot === 'one' && here && spot.q !== here) schedule(100);
             if (!auto) message(result.problems.some(p => p.level === 'error') ? 'Biên dịch xong, có lỗi.' : 'Biên dịch xong.', result.problems.some(p => p.level === 'error'));
         } catch (err) {
-            byId('tex-pdf').replaceChildren(element('p', err.message, 'paper-error'));
-            message(err.message, true);
+            if (auto && /Đang biên dịch/.test(err.message)) timer = setTimeout(() => compile(true, whole), 2500);
+            else {
+                byId('tex-pdf')?.replaceChildren(element('p', err.message, 'paper-error'));
+                message(err.message, true);
+            }
         } finally {
             running = false;
             if (byId('tex-compile')) byId('tex-compile').disabled = false;
@@ -235,17 +362,31 @@ window.quizLatex = ctx => {
         }
     }
 
+    // The viewer, the problem list and the gutter follow the result that is on screen.
+    function pickResult() {
+        const held = results[shown === 'all' ? 'all' : 'one'];
+        built = held?.result || null;
+        builtFrom = held?.from || '';
+        if (!editor) return;
+        showPages();
+        showProblems();
+        markProblems();
+        drawFiles();
+        refreshState();
+    }
+
     function showPages() {
         const view = byId('tex-pdf');
         const top = view.scrollTop;
         view.replaceChildren();
-        if (!built.pages.length) {
-            view.append(element('p', 'Chưa tạo được PDF. Xem danh sách lỗi ở khung trái.', 'pe-empty'));
+        if (!built?.pages.length) {
+            view.append(element('p', !root.dataset.draw ? 'Máy chủ chưa bật dịch vụ biên dịch LaTeX.' : built ? 'Chưa dựng được. Xem danh sách lỗi ở khung trái.' : shown === 'all' ? 'Bấm Dựng cả đề.' : 'Đặt con trỏ vào một câu để xem câu đó.', 'pe-empty'));
             return;
         }
         built.pages.forEach((page, index) => {
             const sheet = element('div', null, 'tex-page');
             sheet.style.width = (zoom * 100) + '%';
+            if (shown === 'one') cropLater(sheet);
             const picture = element('img');
             picture.alt = 'Trang ' + (index + 1);
             picture.src = 'data:image/png;base64,' + page;
@@ -259,6 +400,30 @@ window.quizLatex = ctx => {
             view.append(sheet);
         });
         view.scrollTop = top;
+    }
+
+    // One question rarely fills a sheet: hide the empty foot of the page.
+    function cropLater(sheet) {
+
+        requestAnimationFrame(() => {
+            const picture = sheet.querySelector('img');
+            const cut = () => {
+                const w = 160, h = Math.round(w * picture.naturalHeight / picture.naturalWidth);
+                const canvas = document.createElement('canvas');
+                canvas.width = w;
+                canvas.height = h;
+                const pen = canvas.getContext('2d', {willReadFrequently: true});
+                pen.drawImage(picture, 0, 0, w, h);
+                const ink = pen.getImageData(0, 0, w, h).data;
+                const filled = row => { for (let x = 0; x < w; x++) if (ink[(row * w + x) * 4 + 1] < 225) return true; return false; };
+                let last = Math.floor(h * 0.955);
+                while (last > 0 && !filled(last)) last--;
+                sheet.style.aspectRatio = w + ' / ' + Math.min(h, last + 8);
+                sheet.style.overflow = 'hidden';
+            };
+            if (picture.complete && picture.naturalWidth) cut(); else picture.addEventListener('load', cut, {once: true});
+        });
+
     }
 
     function toSource(page, x, y) {
@@ -275,8 +440,9 @@ window.quizLatex = ctx => {
     }
 
     function toPage() {
-        if (!built?.boxes.length) { compile(); return; }
-        setShown('pdf');
+        setShown('all');
+        if (!built?.boxes.length) { compile(false, true); return; }
+        setShown('all');
         const index = built.files.indexOf(file);
         const row = editor.getCursorPosition().row + 1;
         let best = null;
@@ -324,11 +490,26 @@ window.quizLatex = ctx => {
         return api(root.dataset.import, fd);
     }
 
-    async function readQuestions() {
-        const panel = byId('tex-merge');
-        panel.hidden = false;
-        panel.replaceChildren(element('p', 'Đang đọc lại câu hỏi từ nguồn…'));
+    // Questions follow the source while nothing is lost; anything else waits for the teacher.
+    async function autoRead() {
+        if (!editor || !data._sourceRead || reading) { if (reading) readTimer = setTimeout(autoRead, 1500); return; }
+        reading = true;
+        const sent = stamp();
         try {
+            const result = await planRead();
+            if (!editor) return;
+            if (stamp() !== sent) { readTimer = setTimeout(autoRead, 1200); return; }
+            const risky = result.removed.length || result.plan.some(p => p.manual) || result.fresh.warnings.length > result.old.warnings.length;
+            if (risky) byId('tex-read').dataset.need = '1';
+            else {
+                delete byId('tex-read').dataset.need;
+                applyMerge(result.plan, result.current, result.fresh, true);
+            }
+            refreshState();
+        } catch { if (byId('tex-read')) { byId('tex-read').dataset.need = '1'; refreshState(); } } finally { reading = false; }
+    }
+
+    async function planRead() {
             const [old, fresh] = await Promise.all([
                 baseline || parse({...project(), ...data._sourceRead}),
                 parse(project()),
@@ -355,7 +536,16 @@ window.quizLatex = ctx => {
                     unused.delete(item.key);
                 } else item.kind = 'added';
             }
-            showMerge(panel, plan, [...unused.keys()], current, fresh);
+            return {old, fresh, plan, current, removed: [...unused.keys()]};
+    }
+
+    async function readQuestions() {
+        const panel = byId('tex-merge');
+        panel.hidden = false;
+        panel.replaceChildren(element('p', 'Đang đọc lại câu hỏi từ nguồn…'));
+        try {
+            const result = await planRead();
+            showMerge(panel, result.plan, result.removed, result.current, result.fresh);
         } catch (err) { panel.replaceChildren(element('p', err.message, 'paper-error'), action('Đóng', () => { panel.hidden = true; })); }
     }
 
@@ -392,7 +582,7 @@ window.quizLatex = ctx => {
         panel.append(bar);
     }
 
-    function applyMerge(plan, current, fresh) {
+    function applyMerge(plan, current, fresh, quiet = false) {
         const before = data.sections;
         const pictures = new Map();
         for (const m of JSON.stringify(before).matchAll(/!\[Hình ([0-9a-f]{4}-\d{1,3})\]\((asset:[0-9a-f-]{36})\)/g)) pictures.set(m[1], m[0]);
@@ -414,24 +604,52 @@ window.quizLatex = ctx => {
             const kept = old.get(s.id);
             return kept ? {...kept, title: s.title, groups: s.groups} : s;
         });
-        data._tikz = fresh.paper._tikz;
+        data._tikz = {...Object.fromEntries(Object.entries(data._tikz || {}).filter(([id]) => id.startsWith('ve00-'))), ...fresh.paper._tikz};
         project().warnings = fresh.paper._source.warnings;
         const read = data._sourceRead;
         delete data._sourceRead;
         baseline = null;
         byId('tex-merge').hidden = true;
-        ctx.merged(before, () => { data._sourceRead = read; refreshState(); });
+        delete byId('tex-read').dataset.need;
+        ctx.merged(before, () => { data._sourceRead = read; refreshState(); }, quiet);
+        for (const name of sessions.keys()) placeMarks(name);
+        here = null;
+        follow();
         refreshState();
-        message('Đã cập nhật câu hỏi từ nguồn.');
+        if (!quiet) message('Đã cập nhật câu hỏi từ nguồn.');
     }
 
     function setShown(name) {
         shown = name;
         for (const button of root.querySelectorAll('[data-tex-view]')) button.setAttribute('aria-pressed', button.dataset.texView === name);
-        byId('tex-pdf').hidden = name !== 'pdf';
-        byId('tex-tools').hidden = name !== 'pdf';
-        byId('paper-sections').hidden = name === 'pdf';
-        byId('paper-only-current').closest('label').hidden = name === 'pdf';
+        byId('tex-pdf').hidden = name === 'questions';
+        byId('tex-pdf').classList.toggle('is-one', name === 'one');
+        byId('tex-tools').hidden = name !== 'all';
+        byId('paper-sections').hidden = name !== 'questions';
+        byId('paper-only-current').closest('label').hidden = name !== 'questions';
+        pickResult();
+        if (name === 'questions' && here) ctx.follow(here);
+    }
+
+    // Same palette as the question editor; places to fill become tab stops.
+    function insertMath(tex) {
+        const pos = editor.getCursorPosition();
+        const before = editor.session.getTextRange({start: {row: Math.max(0, pos.row - 12), column: 0}, end: pos});
+        const open = before.replace(/\\[$\\]/g, '').replace(/%.*$/gm, '');
+        const inside = (open.split('$').length - 1) % 2 === 1 || /\\\[(?![\s\S]*\\\])|\\\((?![\s\S]*\\\))/.test(before) || /\\begin\{(?:align|equation|gather|cases|aligned)\*?\}(?![\s\S]*\\end\{(?:align|equation|gather|cases|aligned)\*?\})/.test(before);
+        let n = 0;
+        const body = tex.replace(/\\/g, '\\\\').replace(/\$/g, '\\$').replace(/□/g, () => '\u0001' + (++n) + '\u0002').replace(/\u0001(\d+)\u0002/g, '$${$1}');
+        editor.insertSnippet((inside ? '' : '\\$') + body + (inside ? '' : '\\$') + '$0');
+        editor.focus();
+    }
+
+    function goto(q) {
+        if (!editor) return;
+        for (const [name, list] of marks) {
+            const item = list.find(m => m.q === q);
+            if (item && project().files[name] !== undefined) { openFile(name, item.anchor.row + 1); return; }
+        }
+        if (q.source) openFile(q.source.file, q.source.line);
     }
 
     async function open(location) {
@@ -442,24 +660,37 @@ window.quizLatex = ctx => {
         project().images ||= {};
         pane.replaceChildren();
         const bar = element('div', null, 'tex-bar');
-        const run = action('Biên dịch', () => compile(), 'paper-primary');
-        run.id = 'tex-compile';
-        run.title = 'Ctrl + Enter';
+        const run = element('div', null, 'tex-run');
+        const one = action('Dựng câu này', () => compile(false, false), 'paper-primary');
+        one.id = 'tex-compile';
+        one.title = 'Ctrl + Enter';
+        const all = action('Cả đề', () => compile(false, true));
+        all.title = 'Ctrl + Shift + Enter';
+        run.append(one, all);
         const auto = element('label', 'Tự động', 'paper-check');
         const box = element('input');
         box.type = 'checkbox';
         box.id = 'tex-auto';
-        try { box.checked = localStorage.getItem('hncode-tex-auto') === '1'; } catch { /* optional */ }
+        try { box.checked = localStorage.getItem('hncode-tex-auto') !== '0'; } catch { /* optional */ }
         box.addEventListener('change', () => { try { localStorage.setItem('hncode-tex-auto', box.checked ? '1' : '0'); } catch { /* optional */ } });
         auto.prepend(box);
-        const read = action('Cập nhật câu hỏi', readQuestions);
+        const read = action('Xem thay đổi câu hỏi', readQuestions);
         read.id = 'tex-read';
         const sync = action('→ PDF', toPage, 'paper-quiet');
-        sync.title = 'Tới vị trí con trỏ trong PDF';
+        sync.title = 'Tới vị trí con trỏ trong PDF cả đề (Ctrl + Alt + J)';
+        const symbols = window.quizMath.palette(insertMath);
+        try { symbols.hidden = localStorage.getItem('hncode-tex-math') === '0'; } catch { /* optional */ }
+        const sigma = action('∑ Ký hiệu', () => {
+            symbols.hidden = !symbols.hidden;
+            sigma.setAttribute('aria-pressed', String(!symbols.hidden));
+            try { localStorage.setItem('hncode-tex-math', symbols.hidden ? '0' : '1'); } catch { /* optional */ }
+            editor.resize();
+        }, 'paper-quiet');
+        sigma.setAttribute('aria-pressed', String(!symbols.hidden));
         const insert = element('details', null, 'pe-menu');
         insert.append(element('summary', 'Chèn'));
         const choices = element('div', null, 'pe-menu-list');
-        for (const [label, text] of snippets) choices.append(action(label, () => { insert.open = false; editor.insert(text); editor.focus(); }, 'paper-quiet'));
+        for (const [label, text] of [...snippets, ...window.quizMath.drawings.map(([name, code]) => ['Hình: ' + name, '\\begin{center}\n' + code + '\n\\end{center}\n'])]) choices.append(action(label, () => { insert.open = false; editor.insert(text); editor.focus(); }, 'paper-quiet'));
         insert.append(choices);
         const more = element('details', null, 'pe-menu pe-menu-end');
         const summary = element('summary', '⋯');
@@ -478,7 +709,7 @@ window.quizLatex = ctx => {
         more.append(summary, tools);
         const state = element('span', '', 'pe-meta');
         state.id = 'tex-state';
-        bar.append(run, auto, read, insert, sync, more, picker, state);
+        bar.append(run, auto, sigma, insert, read, state, sync, more, picker);
         const files = element('div', null, 'tex-files');
         files.id = 'tex-files';
         const host = element('div', null, 'tex-editor');
@@ -488,16 +719,23 @@ window.quizLatex = ctx => {
         const problems = element('div', null, 'tex-problems');
         problems.id = 'tex-problems';
         problems.hidden = true;
-        pane.append(bar, files, merge, host, problems);
+        pane.append(bar, symbols, files, merge, host, problems);
         editor = ace.edit(host);
         editor.setOptions({fontSize: 14, showPrintMargin: false, enableBasicAutocompletion: true, enableLiveAutocompletion: true, scrollPastEnd: 0.3});
         editor.completers = [{getCompletions: (e, s, pos, prefix, done) => done(null, words.map(word => ({caption: '\\' + word, value: word, meta: 'LaTeX', score: 10})))}];
-        editor.commands.addCommand({name: 'compile', bindKey: {win: 'Ctrl-Enter', mac: 'Command-Enter'}, exec: () => compile()});
+        editor.commands.addCommand({name: 'compile', bindKey: {win: 'Ctrl-Enter', mac: 'Command-Enter'}, exec: () => compile(false, false)});
+        editor.commands.addCommand({name: 'compileAll', bindKey: {win: 'Ctrl-Shift-Enter', mac: 'Command-Shift-Enter'}, exec: () => compile(false, true)});
+        editor.on('changeSelection', () => { clearTimeout(followTimer); followTimer = setTimeout(follow, 90); });
+        editor.on('changeSession', () => editor.selection.on('changeCursor', () => { clearTimeout(followTimer); followTimer = setTimeout(follow, 90); }));
         editor.commands.addCommand({name: 'sync', bindKey: {win: 'Ctrl-Alt-J', mac: 'Command-Alt-J'}, exec: toPage});
         useTheme();
         openFile(location?.file || file || project().main, location?.line || 0);
         showViewer();
-        if (built) { showPages(); showProblems(); } else if (root.dataset.draw) compile(true);
+        here = null;
+        const start = ctx.selected();
+        if (!location && start) goto(start);
+        follow();
+        if (!here) schedule(200);
         refreshState();
     }
 
@@ -507,7 +745,7 @@ window.quizLatex = ctx => {
         if (!box) {
             box = element('div', null, 'paper-inline');
             box.id = 'tex-viewer';
-            for (const [name, label] of [['pdf', 'PDF'], ['questions', 'Câu hỏi']]) {
+            for (const [name, label] of [['one', 'Câu này'], ['all', 'PDF cả đề'], ['questions', 'Học sinh thấy']]) {
                 const button = action(label, () => setShown(name));
                 button.dataset.texView = name;
                 box.append(button);
@@ -528,6 +766,8 @@ window.quizLatex = ctx => {
         }
         box.hidden = false;
         root.classList.add('is-tex');
+        window.scrollTo(0, 0);
+        window.dispatchEvent(new Event('resize'));
         setShown(shown);
     }
 
@@ -542,11 +782,16 @@ window.quizLatex = ctx => {
         editor?.destroy();
         editor = null;
         sessions.clear();
+        marks.clear();
         clearTimeout(timer);
+        clearTimeout(readTimer);
     }
 
     function reset() {
         built = null;
+        results.one = results.all = null;
+        recent.clear();
+        marks.clear();
         baseline = null;
         sessions.clear();
         delete data._sourceRead;
@@ -561,5 +806,5 @@ window.quizLatex = ctx => {
         mark();
     }
 
-    return {open, leave, start, reset, goto: (name, line) => editor && openFile(name, line), refresh: () => editor && useTheme()};
+    return {open, leave, start, reset, goto, refresh: () => editor && useTheme()};
 };

@@ -1,6 +1,6 @@
 /* The exam workspace follows the site's light and dark modes. */
 body:has(#paper-take) #contest-info { display:none !important; }
-.paper-page { --paper-card:#fff; --paper-surface:#f4f7fc; --paper-line:#dce5f1; --paper-ink:#182942; --paper-muted:#4b5c72; --paper-accent:#174eac; --paper-accent-text:#fff; --paper-soft:#e8f0ff; --paper-ok:#11684d; --paper-ok-bg:#dff7eb; --paper-danger:#ac263b; color:var(--paper-ink); max-width:1180px; margin:0 auto; padding:1rem 0 3rem; }
+.paper-page { --paper-card:#fff; --paper-surface:#f5f7fb; --paper-line:#d9e2ee; --paper-ink:#23334a; --paper-muted:#4f5f75; --paper-accent:#2358a8; --paper-accent-text:#fff; --paper-soft:#edf2f9; --paper-ok:#11684d; --paper-ok-bg:#dff7eb; --paper-danger:#ac263b; color:var(--paper-ink); max-width:1180px; margin:0 auto; padding:1rem 0 3rem; }
 .paper-page.paper-dark { --paper-card:#132641; --paper-surface:#0e1e33; --paper-line:#38516c; --paper-ink:#e7effc; --paper-muted:#b6c5d8; --paper-accent:#71a6ff; --paper-accent-text:#0b234a; --paper-soft:#253e64; --paper-ok:#9ce1b9; --paper-ok-bg:#163d39; --paper-danger:#ffadbc; color-scheme:dark; }
 .paper-page *, .paper-page *::before, .paper-page *::after { box-sizing:border-box; }
 .paper-page [hidden] { display:none !important; }
@@ -171,7 +171,7 @@ html[data-appearance="pink"] .paper-page { --paper-card:#fff8fc; --paper-surface
 .paper-page .quiz-table-wrap { width:100%; overflow:auto; }
 .paper-page .quiz-management-table { width:100%; border-collapse:collapse; table-layout:auto; font-size:1rem; line-height:1.45; background:var(--paper-card); color:var(--paper-ink); }
 .paper-page .quiz-management-table :is(th,td) { padding:.8rem .7rem; border:0; border-bottom:1px solid var(--paper-line); vertical-align:middle; text-align:start; overflow-wrap:anywhere; }
-.paper-page .quiz-management-table thead th { background:var(--paper-surface) !important; color:var(--paper-ink) !important; font-weight:700; white-space:nowrap; }
+.paper-page .quiz-management-table thead th { background:var(--paper-accent) !important; color:var(--paper-accent-text) !important; font-weight:700; white-space:nowrap; }
 .paper-page .quiz-management-table tbody tr:hover { background:var(--paper-soft); }
 .paper-page .quiz-management-table tr:last-child td { border-bottom:0; }
 .paper-page .quiz-management-table .quiz-table-index { width:3.2rem; color:var(--paper-muted); font-variant-numeric:tabular-nums; }
@@ -626,14 +626,58 @@ body:has(#paper-take) #content-body { padding:0; }
 #paper-open-side { position:fixed; right:.8rem; bottom:calc(var(--paper-foot,60px) + .7rem); z-index:21; border-radius:999px; color:var(--paper-accent); box-shadow:0 6px 20px #0003; }
 #paper-take .paper-divider { display:none; }
 html.paper-lock { overflow:hidden; }
+#paper-narrow { display:none; }
+#paper-bar { width:100%; height:6px; margin:.35rem 0 0; accent-color:var(--paper-ok); }
+#paper-take .paper-option-list { grid-template-columns:repeat(var(--columns,1),minmax(0,1fr)); }
+#paper-take .paper-map-numbers button.is-here { border-color:var(--paper-accent); }
+#paper-next span::after { content:" →"; }
+#paper-next.is-last span::after { content:""; }
 @media (min-width:1000px) {
-    #paper-take.is-split .paper-exam-main { padding:0; }
+    #paper-take { display:grid; grid-template-columns:224px minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) auto; height:var(--paper-work,90dvh); padding:0; overflow:hidden; }
+    #paper-take.is-narrow { grid-template-columns:72px minmax(0,1fr); }
+    #paper-take > :is(.paper-exam-bar,.paper-map,.paper-foot) { grid-column:1; border-right:1px solid var(--paper-line); background:var(--paper-card); }
+    #paper-take .paper-exam-bar { position:relative; top:0; flex-direction:column; align-items:stretch; gap:.5rem; margin:0; padding:.7rem .75rem; border-width:0 1px 0 0; }
+    #paper-take .paper-exam-bar h1 { white-space:normal; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; padding-right:1.6rem; line-height:1.3; }
+    #paper-place { display:block; margin:.2rem 0 0; }
+    #paper-take .paper-exam-bar > .paper-inline { display:grid; grid-template-columns:1fr; gap:.45rem; }
+    #paper-take .paper-exam-bar > .paper-inline:empty { display:none; }
+    #paper-take .paper-timer { text-align:center; font-size:1.25rem; padding:.3rem; }
+    #paper-take .paper-narrow-spacer { display:none; }
+    #paper-narrow { display:inline-flex; position:absolute; right:.35rem; top:.45rem; min-height:30px; min-width:30px; padding:0; }
+    #paper-take .paper-map { position:static; width:auto; max-height:none; overflow:auto; padding:.4rem .75rem .75rem; border-width:1px 1px 1px 0; border-radius:0; box-shadow:none; scrollbar-width:thin; }
+    #paper-take .paper-map .paper-map-numbers { grid-template-columns:repeat(5,minmax(0,1fr)); gap:.3rem; }
+    #paper-take .paper-map-numbers button { min-height:34px; }
+    #paper-take .paper-map-legend { display:grid; grid-template-columns:1fr 1fr; }
+    #paper-next-empty { width:100%; margin-top:.7rem; font-size:.88rem; }
+    #paper-take .paper-foot { position:static; margin:0; padding:.6rem .75rem; display:block; border-width:0 1px 0 0; }
+    #paper-take .paper-foot > :is(#paper-map-open,#paper-strip) { display:none; }
+    #paper-take .paper-foot > .paper-inline { display:grid; grid-template-columns:40px minmax(0,1fr); gap:.4rem; }
+    #paper-take .paper-foot > .paper-inline button { padding-inline:.3rem; }
+    #paper-take .paper-exam-main { grid-column:2; grid-row:1 / 4; overflow:auto; padding:1rem; background:var(--paper-surface); }
+    #paper-take:not(.is-split) .paper-stage { max-width:1080px; }
+    #paper-take.is-split .paper-exam-main { padding:0; overflow:hidden; }
+    #paper-take.is-split .paper-stage { height:100%; }
     #paper-take.is-split .paper-stage h2 { display:none; }
-    #paper-take .paper-group.has-side { display:grid; grid-template-columns:var(--paper-left,50%) 13px minmax(0,1fr); gap:0; height:var(--paper-work,70dvh); margin:0 -.9rem; align-items:stretch; }
-    #paper-take .paper-group.has-side > .paper-side { position:static; max-height:none; overflow:auto; padding:1rem 1.2rem; }
+    #paper-take .paper-question { scroll-margin-top:.8rem; }
+    #paper-take .paper-group.has-side { display:grid; grid-template-columns:var(--paper-left,50%) 13px minmax(0,1fr); gap:0; height:100%; margin:0; align-items:stretch; }
+    #paper-take .paper-group.has-side > .paper-side { position:static; max-height:none; overflow:auto; padding:1rem 1.2rem; background:var(--paper-card); }
     #paper-take .paper-group.has-side > .paper-items { overflow:auto; padding:1rem; background:var(--paper-surface); }
-    #paper-take .paper-group.has-side .paper-question { scroll-margin-top:.7rem; }
     #paper-take .paper-group.has-side > .paper-divider { display:block; cursor:col-resize; touch-action:none; border-inline:1px solid var(--paper-line); background:linear-gradient(var(--paper-muted),var(--paper-muted)) center/2px 30px no-repeat var(--paper-card); }
+    #paper-take.is-narrow .paper-exam-bar { padding:2.4rem .35rem .5rem; }
+    #paper-take.is-narrow .paper-exam-bar > div:first-of-type { display:none; }
+    #paper-take.is-narrow #paper-narrow { right:50%; transform:translateX(50%); }
+    #paper-take.is-narrow #paper-narrow i { transform:rotate(180deg); }
+    #paper-take.is-narrow .paper-timer { font-size:.82rem; padding:.25rem 0; }
+    #paper-take.is-narrow #paper-submit { font-size:.85rem; padding:.3rem .1rem; min-height:34px; }
+    #paper-take.is-narrow .paper-map { padding:.4rem .6rem; }
+    #paper-take.is-narrow .paper-map :is(.paper-map-legend,.paper-map-heading,#paper-next-empty,progress,small) { display:none; }
+    #paper-take.is-narrow .paper-map-tools { justify-content:center; font-size:.78rem; text-align:center; }
+    #paper-take.is-narrow .paper-map .paper-map-numbers { grid-template-columns:1fr; }
+    #paper-take.is-narrow .paper-foot { padding:.45rem .4rem; }
+    #paper-take.is-narrow .paper-foot > .paper-inline { grid-template-columns:1fr; }
+    #paper-take.is-narrow #paper-next { font-size:0; }
+    #paper-take.is-narrow #paper-next span::after { content:"→"; font-size:1rem; }
+    #paper-take.is-narrow #paper-next.is-last span::after { content:"Nộp"; font-size:.85rem; }
 }
 @media (max-width:999px) {
     #paper-take .paper-side.is-sheet { position:fixed; inset:var(--navbar-height,48px) 0 0; z-index:20; overflow:auto; padding:1rem 1rem 5rem; background:var(--paper-card); }
@@ -646,3 +690,55 @@ html.paper-lock { overflow:hidden; }
     #paper-map-open span { font-size:.9rem; }
     #paper-take .paper-exam-bar h1 { font-size:.98rem; }
 }
+
+@media (min-width:1000px) { html:has(#paper-take),body:has(#paper-take) { overflow-y:hidden; } }
+/* Maths tools */
+.qm-palette { display:grid; gap:.25rem; width:100%; padding:.3rem 0 .15rem; }
+.paper-page .qm-tabs { display:flex; gap:.1rem; overflow-x:auto; scrollbar-width:none; }
+.paper-page .qm-tabs button { min-height:26px; padding:0 .55rem; border:0; border-bottom:2px solid transparent; border-radius:0; background:none; color:var(--paper-muted); font-size:.84rem; white-space:nowrap; }
+.paper-page .qm-tabs button[aria-pressed=true] { color:var(--paper-accent); border-bottom-color:var(--paper-accent); }
+.paper-page .qm-keys { display:flex; flex-wrap:wrap; gap:.2rem; max-height:6.2rem; overflow:auto; }
+.paper-page .qm-keys button { min-width:36px; min-height:34px; padding:.1rem .4rem; border-color:var(--paper-line); background:var(--paper-card); font-size:.9rem; font-weight:400; }
+.paper-page .qm-keys .katex { font-size:1em; }
+.paper-page .qm-errors { white-space:pre-line; font-size:.9rem; overflow-wrap:anywhere; }
+.paper-page .pe-format button[aria-pressed=true] { color:var(--paper-accent); background:var(--paper-soft); }
+.paper-page .qm-drawing { width:min(1180px,calc(100% - 1rem)); }
+.paper-page .qm-drawing-body { display:grid; grid-template-columns:10.5rem minmax(0,1fr) minmax(0,1fr); gap:.8rem; margin:.7rem 0; }
+.paper-page .qm-models { display:grid; gap:.2rem; align-content:start; }
+.paper-page .qm-models button { justify-content:flex-start; text-align:left; min-height:34px; font-size:.9rem; border-color:transparent; background:none; }
+.paper-page .qm-models button[aria-pressed=true] { background:var(--paper-soft); color:var(--paper-accent); }
+.paper-page .qm-view { display:grid; place-items:center; min-height:14rem; overflow:auto; padding:.8rem; border:1px solid var(--paper-line); border-radius:9px; background:#fff; }
+.paper-page .qm-view p { color:#33475f; }
+.paper-page .qm-view .paper-error { color:#ac263b; }
+.paper-page .qm-view img { max-width:100%; height:auto; }
+@media (max-width:860px) { .paper-page .qm-drawing-body { grid-template-columns:minmax(0,1fr); } .paper-page .qm-models { grid-template-columns:1fr 1fr; } }
+/* LaTeX by question */
+.paper-page .tex-bar .tex-run { display:flex; }
+.paper-page .tex-bar .tex-run button { min-height:34px; padding:.2rem .7rem; border-radius:0; margin-left:-1px; }
+.paper-page .tex-bar .tex-run button:first-child { border-radius:7px 0 0 7px; }
+.paper-page .tex-bar .tex-run button:last-child { border-radius:0 7px 7px 0; }
+.paper-page .tex-files:not(:has(.tex-file:nth-child(2))):not(:has(.tex-pictures)) { display:none; }
+.paper-page .tex-bar > button[aria-pressed=true] { color:var(--paper-accent); background:var(--paper-soft); }
+.paper-page .is-tex .qm-palette { padding:0; }
+.paper-page .is-tex .qm-keys { max-height:4.6rem; }
+.paper-page .is-tex .pe-outline { border-bottom:0; }
+.paper-page .tex-pdf.is-one .tex-page { width:100% !important; }
+.paper-page #tex-state.is-ok { color:var(--paper-ok); }
+.paper-page #tex-state.is-bad { color:var(--paper-danger); }
+body:has(.pe.is-tex) footer { display:none; }
+#content:has(.pe.is-tex),#content:has(.pe.is-tex) #content-body { padding-bottom:0; }
+.paper-page:has(.pe.is-tex) { padding-bottom:0; }
+#page-container:has(.pe.is-tex) { min-height:0; padding-bottom:0; margin-bottom:0; }
+.paper-page .is-tex .tex-problems { max-height:24%; }
+.paper-page .qm-keys button { height:34px; overflow:hidden; }
+.paper-page .qm-keys .mfrac { font-size:.82em; }
+.paper-page .qm-drawing-body > label { align-content:start; }
+/* Same table head and width as the other HNCode lists. */
+.paper-page:has(.paper-library-list,.quiz-management-table):not(:has(.pe-split)) { max-width:1400px; }
+.paper-page .quiz-management-table thead th { font-weight:600; }
+.paper-page .quiz-management-table thead th:first-child { border-top-left-radius:8px; }
+.paper-page .quiz-management-table thead th:last-child { border-top-right-radius:8px; }
+.paper-page .quiz-management-table tbody tr:nth-child(even) { background:color-mix(in srgb,var(--paper-surface) 60%,transparent); }
+.paper-page .quiz-management-table :is(th,td) { padding-block:.6rem; }
+.paper-page .quiz-workspace:has(.quiz-management-table) { max-width:none; }
+.paper-page .paper-statement { display:flex; gap:.5rem; align-items:baseline; min-width:0; }
