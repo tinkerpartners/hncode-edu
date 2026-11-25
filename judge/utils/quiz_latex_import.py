@@ -185,6 +185,54 @@ def group_at(source, start, opening="{", closing="}"):
     raise PaperError("Nhóm nội dung LaTeX chưa đóng dấu ngoặc.")
 
 
+TABLE = re.compile(
+    r"\\begin\{(tabular\*?|tabularx|longtable)\}(?:\s*\[[^\]]*\])?(.*?)\\end\{\1\}",
+    re.S,
+)
+BOX = re.compile(r"\{\{\{(.*?)\}\}\}", re.S)
+
+
+def table_rows(match):
+    """Mark the cells of a table; ruled tables become Markdown tables."""
+    content = match[2].lstrip()
+    for _ in range(2 if match[1] in {"tabular*", "tabularx"} else 1):
+        if content.startswith("{"):
+            _, end = group_at(content, 0)
+            content = content[end:].lstrip()
+    ruled = bool(re.search(r"\\(?:hline|cline|toprule|midrule)", content))
+    content = re.sub(
+        r"\\(?:hline|toprule|midrule|bottomrule|endhead|endfirsthead|centering)(?![A-Za-z])"
+        r"|\\(?:cline|cmidrule)(?:\([a-z]+\))?\{[^{}]*\}",
+        " ",
+        content,
+    )
+    content = re.sub(
+        r"\\multicolumn\s*\{\s*(\d+)\s*\}\s*\{[^{}]*\}\s*",
+        "",
+        content,
+    )
+    rows = [
+        [re.sub(r"\s+", " ", cell).strip() for cell in re.split(r"(?<!\\)&", row)]
+        for row in re.split(r"\\\\(?:\s*\[[^\]]*\])?|\\tabularnewline", content)
+    ]
+    rows = [row for row in rows if any(row)]
+    if not rows:
+        return ""
+    if not ruled:
+        # Columns only line the text up: keep one line per row.
+        return (
+            "\n\n"
+            + "\n\n".join("   ".join(c for c in row if c) for row in rows)
+            + "\n\n"
+        )
+    width = max(map(len, rows))
+    lines = [
+        "\x0e" + "\x0f".join(row + [""] * (width - len(row))) + "\x0e" for row in rows
+    ]
+    lines.insert(1, "\x0e" + "\x0f".join(["---"] * width) + "\x0e")
+    return "\n\n" + "\n".join(lines) + "\n\n"
+
+
 class LatexProject:
     def __init__(self, sources, main, image_refs=None):
         # Styles and bibliographies only matter to the compiler.
@@ -399,7 +447,14 @@ class LatexProject:
         return raw.strip()
 
     def convert(self, raw, location, issues):
-        raw = self.expand_macros(self.drop_drawings(self.clean_markers(raw), issues))
+        raw = self.drop_drawings(self.clean_markers(raw), issues)
+        raw = re.sub(
+            r"\\renewcommand\*?\s*\{?\\arraystretch\}?\s*\{[^{}]*\}"
+            r"|\\setlength\s*\{?\\tabcolsep\}?\s*\{[^{}]*\}",
+            "",
+            raw,
+        )
+        raw = self.expand_macros(raw)
         maths = []
         math_pattern = re.compile(
             r"\$\$.*?\$\$|(?<!\\)\$(?:\\.|[^$])*?(?<!\\)\$|\\\[.*?\\\]|\\\(.*?\\\)",
@@ -437,6 +492,7 @@ class LatexProject:
             return f"[Cần bổ sung ảnh {name}]"
 
         raw = re.sub(r"\\includegraphics(?:\[[^\]]*\])?\s*\{([^{}]+)\}", image, raw)
+        raw = TABLE.sub(table_rows, raw)
         raw = re.sub(r"\\begin\{(?:center|flushleft|flushright)\}\s*", "\n", raw)
         raw = re.sub(
             r"\\(?:rule|hspace|vspace)\*?(?:\[[^\]]*\])?(?:\{[^{}]*\}){1,2}", "", raw
@@ -481,6 +537,18 @@ class LatexProject:
         unknown = sorted(set(re.findall(r"\\[A-Za-z]+", raw)))
         if unknown:
             issues.append("Rà các lệnh chưa chuyển đổi: " + ", ".join(unknown[:8]))
+        # A bar inside a formula would split the table cell.
+        raw = re.sub(
+            r"\x0e[^\n]*\x0e",
+            lambda row: "| "
+            + re.sub(
+                r"\x03(\d+)\x04",
+                lambda m: maths[int(m[1])].replace("|", r"\vert "),
+                row[0][1:-1],
+            ).replace("\x0f", " | ")
+            + " |",
+            raw,
+        )
         raw = re.sub(r"\x03(\d+)\x04", lambda m: maths[int(m[1])], raw)
         raw = "\n".join(line.strip() for line in raw.splitlines())
         raw = re.sub(r"\x05([^\x06]*)\x06", r"[HÌNH TIKZ \1]", raw)
@@ -513,10 +581,15 @@ class LatexProject:
         answer, full = "", ""
         if box:
             raw = self.clean_markers(box[1]).strip()
-            found = re.search(r"\{\{\{(.*?)\}\}\}", raw, re.S)
+            found = BOX.search(raw)
             answer = re.sub(r"\s+", " ", found[1] if found else raw).strip().strip("$")
             answer = answer.replace("{,}", ",").strip()
-            full = re.sub(r"\s+", " ", raw.replace("{", "").replace("}", "")).strip()
+            full = re.sub(
+                r"\\\\(?:\[[^\]]*\])?", "; ", raw.replace("{", "").replace("}", "")
+            )
+            full = (
+                re.sub(r"\s+", " ", full).replace(":;", ":").replace(" ;", ";").strip()
+            )
         q = {"id": qid, "points": points or "1", "source": location}
         rows = [
             piece
@@ -532,7 +605,23 @@ class LatexProject:
                     options.append({"id": mark[2].lower(), "text": mark[4].strip()})
                 elif row.strip() and options:
                     options[-1]["text"] += "\n" + row.strip()
-        if len(options) >= 2:
+        blanks = []
+        if box and len(options) < 2:
+            for value in BOX.findall(raw):
+                value = re.sub(r"\s+", " ", value).strip().strip("$")
+                blanks.append([value.replace("{,}", ",").strip()])
+        if 2 <= len(blanks) <= 20 and all(v[0] for v in blanks):
+            # Several answer boxes: every one of them must be answered.
+            count = iter(range(1, len(blanks) + 1))
+            sheet = BOX.sub(lambda m: f" \x10{next(count)}\x11 ", raw)
+            sheet = self.convert(sheet, location, notes)
+            sheet = re.sub(r" *\x10(\d+)\x11 *", r" [[\1]] ", sheet)
+            sheet = re.sub(r" +([,;.)])", r"\1", re.sub(r"[ \t]+", " ", sheet))
+            body = f"{body}\n\n**Trả lời:**\n\n" + "\n".join(
+                line.strip() for line in sheet.split("\n")
+            )
+            q.update(kind="FB", key=blanks)
+        elif len(options) >= 2:
             body = "\n".join(rows[:first]).strip()
             key = [o["id"] for o in options if o["id"] == answer.lower()]
             same = [o["id"] for o in options if o["text"].strip("$ ") == answer]
@@ -541,7 +630,7 @@ class LatexProject:
                 key = []
             q.update(kind="MC", options=options, key=key or same)
         elif re.fullmatch("[A-H]", answer):
-            last = max("D", answer)
+            last = max("D", answer, self.last_label(stem))
             q.update(
                 kind="MC",
                 fixed=True,
@@ -564,6 +653,17 @@ class LatexProject:
         if issues:
             q["import_issues"] = list(dict.fromkeys(issues))
         return q
+
+    def last_label(self, stem):
+        """Last letter that labels a choice inside the drawings of a question."""
+        code = "".join(
+            self.codes.get(n, "") for n in re.findall("\x05([^\x06]*)\x06", stem)
+        )
+        seen = set(re.findall(r"\{\s*(?:\\[A-Za-z]+\s*\{?\s*)*([A-H])\s*\}", code))
+        last = "A"
+        while chr(ord(last) + 1) in seen:
+            last = chr(ord(last) + 1)
+        return last if "A" in seen else "A"
 
     def safe_question(self, builder, content, qid, points, location):
         """One unreadable question must not stop the rest of the project."""
@@ -793,6 +893,34 @@ class LatexProject:
         }
 
 
+def tidy_preamble(source):
+    """Give repeated packages their options first, so TeX sees no option clash.
+
+    Every line stays where it was; only the first line gains a prefix.
+    """
+    start = re.search(r"\\documentclass", source)
+    stop = source.find(r"\begin{document}")
+    if not start or stop < 0 or "PassOptionsToPackage" in source[:stop]:
+        return source
+    seen, wanted = {}, {}
+    for options, names in re.findall(
+        r"^[^%\n]*?\\usepackage\s*(?:\[([^\]]*)\])?\s*\{([^{}]*)\}",
+        source[:stop],
+        re.M,
+    ):
+        for name in map(str.strip, names.split(",")):
+            seen[name] = seen.get(name, 0) + 1
+            if options.strip():
+                wanted.setdefault(name, []).append(options.strip())
+    prefix = "".join(
+        f"\\PassOptionsToPackage{{{','.join(dict.fromkeys(options))}}}{{{name}}}"
+        for name, options in wanted.items()
+        if name in {"xcolor", "tcolorbox"}
+        or (seen[name] > 1 and len(set(options)) < seen[name])
+    )
+    return source[: start.start()] + prefix + source[start.start() :]
+
+
 def read_latex(filename, raw, save_image, main=None):
     files, sources = project_files(filename, raw)
     extra, budget = {}, MAX_SOURCE - sum(len(s) for s in sources.values())
@@ -814,4 +942,7 @@ def read_latex(filename, raw, save_image, main=None):
             except PaperError as error:
                 project.warnings.append(f"{name}: {error}")
     data = project.parse()
+    kept = data.get("_source") or {}
+    if kept.get("main") in kept.get("files", {}):
+        kept["files"][kept["main"]] = tidy_preamble(kept["files"][kept["main"]])
     return data, project.warnings

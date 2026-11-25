@@ -11,7 +11,7 @@ from PIL import Image
 
 from judge.tests import test_quiz_paper as paper_tests
 from judge.utils import quiz_tikz
-from judge.utils.quiz_latex_import import LatexProject, read_latex
+from judge.utils.quiz_latex_import import LatexProject, read_latex, tidy_preamble
 from judge.views.quiz_paper import _save_image
 
 MAIN = r"""\documentclass{article}
@@ -50,6 +50,49 @@ class ProjectImportTest(SimpleTestCase):
         self.assertEqual(list(first), list(second["_tikz"]))
         third = LatexProject({"main.tex": MAIN.replace("(0,0)", "(1,1)")}, None).parse()
         self.assertNotEqual(list(first), list(third["_tikz"]))
+
+
+class AnswerSheetTest(SimpleTestCase):
+    def test_option_clash_is_repaired_without_moving_lines(self):
+        source = (
+            "\\documentclass{article}\n\\usepackage{tcolorbox}\n"
+            "\\usepackage[most]{tcolorbox}\n\\usepackage[table]{xcolor}\n"
+            "\\begin{document}\\end{document}"
+        )
+        tidy = tidy_preamble(source)
+        self.assertEqual(tidy.count("\n"), source.count("\n"))
+        self.assertIn("\\PassOptionsToPackage{most}{tcolorbox}", tidy)
+        self.assertIn("\\PassOptionsToPackage{table}{xcolor}", tidy)
+        self.assertEqual(tidy_preamble(tidy), tidy)
+
+    def read(self, stem, solution):
+        source = MAIN.replace("One $x$", stem).replace("{{{1}}}", solution)
+        data = LatexProject({"main.tex": source}, None).parse()
+        return data["sections"][0]["groups"][0]["questions"][0]
+
+    def test_every_answer_box_is_graded(self):
+        q = self.read("Dates", r"Day {{{14}}} Month {{{9}}}")
+        self.assertEqual((q["kind"], q["key"]), ("FB", [["14"], ["9"]]))
+        self.assertTrue(q["body"].endswith("Day [[1]] Month [[2]]"))
+
+    def test_one_box_stays_a_plain_answer(self):
+        q = self.read("Height", "{{{17}}} cm")
+        self.assertEqual((q["kind"], q["key"]), ("NU", "17"))
+
+    def test_ruled_table_becomes_a_table(self):
+        q = self.read(
+            r"T \renewcommand{\arraystretch}{1.3}\begin{tabular}{|c|c|}\hline"
+            r"\textbf{A} & $|x|$ \\ \hline 1 & 2 \\ \hline\end{tabular}",
+            "{{{1}}}",
+        )
+        self.assertIn(r"| **A** | $\vert x\vert $ |", q["body"])
+        self.assertIn("| 1 | 2 |", q["body"])
+        self.assertNotIn("import_issues", q)
+
+    def test_letters_follow_the_drawing(self):
+        drawing = "".join(r"\node {%s};" % x for x in "ABCDEFGH")
+        q = self.read(r"\begin{tikzpicture}%s\end{tikzpicture}" % drawing, "{{{G}}}")
+        self.assertEqual(len(q["options"]), 8)
 
 
 @override_settings(QUIZ_TIKZ_URL="http://tex.invalid/")
