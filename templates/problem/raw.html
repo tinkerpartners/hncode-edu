@@ -1,9 +1,9 @@
 <!DOCTYPE html>
 <html class="problem-raw">
   <head>
-    <link rel="stylesheet" href="{{ static('style.css') }}?v=20261114review1">
+    <link rel="stylesheet" href="{{ static('style.css') }}?v=20261125b">
     <link rel="stylesheet" href="{{ static('pygment-github.css') }}" type="text/css">
-    <link rel="stylesheet" href="{{ static('markdown.css') }}?v=20261014c">
+    <link rel="stylesheet" href="{{ static('markdown.css') }}?v=20261124t">
     <link rel="stylesheet" href="{{ static('fontawesome/css/all.min.css') }}">
     <link rel="stylesheet" href="style.css">
     <link rel="stylesheet" href="pygment-github.css" type="text/css">
@@ -64,14 +64,16 @@
     <h2 style="display: inline-block;">{{ problem_name }}</h2>
 
     <div class="new-problem-info">
+      {% if contest_problem %}
+        <span class="info-block">
+          <i class="fa fa-check"></i><span class="pi-name"> {{ _('Contest points') }}:</span>
+          <span class="new-pi-value">{{ contest_problem.points }}{% if contest_problem.partial %} (p){% endif %}</span>
+        </span>
+      {% endif %}
       <span class="info-block">
-        <i class="fa fa-check"></i><span class="pi-name"> {{ _('Points:') }}</span>
+        <i class="fa fa-signal"></i><span class="pi-name"> {{ _('Difficulty') }}:</span>
         <span class="new-pi-value">
-          {% if contest_problem %}
-            {{ contest_problem.points }} {% if contest_problem.partial %}(p){% endif %}
-          {% else %}
-            {{ problem.points|floatformat }} {% if problem.partial %}(p){% endif %}
-          {% endif %}
+          {% include "problem/difficulty.html" %}
         </span>
       </span>
 
@@ -100,7 +102,7 @@
     <div class="content-description printing">
       {{ description|markdown|reference|absolutify(url)|str|safe }}
     </div>
-    <script src="{{ static('katex_config.js') }}"></script>
+    <script src="{{ static('katex_config.js') }}?v=20261124c"></script>
     {% include "katex-load.html" %}
     <script>
       // Auto-open all spoilers/details elements

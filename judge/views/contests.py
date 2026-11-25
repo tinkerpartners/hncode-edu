@@ -915,6 +915,13 @@ class ContestProblemDetail(ProblemDetail):
             raise Http404()
         return problem
 
+    def hides_difficulty(self, contest_problem):
+        if super().hides_difficulty(contest_problem):
+            return True
+        return not self.contest.ended and not (
+            self.contest.is_editable_by(self.request.user)
+        )
+
     def get_sidebar_problems(self, completed_ids, attempted_ids):
         contest = self.contest
         hidden_ids = hidden_result_problem_ids(contest, self.request.user)
@@ -1257,8 +1264,8 @@ class ContestJoin(LoginRequiredMixin, ContestMixin, BaseDetailView):
         ):
             return generic_message(
                 request,
-                "Phiên thi thử đang chạy",
-                "Hãy hoàn thành phiên thi thử trước khi tham gia kỳ thi khác.",
+                _("Mock exam in progress"),
+                _("Finish your mock exam before joining another contest."),
                 status=409,
             )
         if profile.current_contest is not None:

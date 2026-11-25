@@ -44,7 +44,7 @@
     {{ lesson.content|markdown|reference|str|safe }}
   </div>
   {% if lesson_quizzes %}
-    <h3 class="course-content-title">{{_("Quizzes")}}</h3>
+    <h2 style="margin: 1em 0 0.2em"><i class="fa fa-fw fa-list-alt"></i>{{ _("Quizzes") }}</h2>
     <ul class="course-problem-list">
       {% for quiz_item in lesson_quizzes %}
         {% set quiz = quiz_item.quiz %}
@@ -82,17 +82,17 @@
       <br>
     </ul>
   {% endif %}
-  <h3 class="course-content-title">{{_("Problems")}}</h3>
+  <h2 style="margin: 1em 0 0.2em"><i class="fa fa-fw fa-question-circle"></i>{{ _("Problems") }}</h2>
   {% if lesson_problems %}
-    <div class="hn-assessment-scroll" role="region" aria-label="Bài tập Lesson" tabindex="0">
-      <table class="table striped hn-assessment-table">
+    <div class="hn-assessment-scroll" role="region" aria-label="{{ _('Lesson problems') }}" tabindex="0">
+      <table class="table striped hn-assessment-table{% if is_editable %} hn-assessment-wide{% endif %}">
         <thead>
           <tr>
             <th scope="col">STT</th>
             <th scope="col">{{ _('Problem') }}</th>
-            <th scope="col" class="assessment-number">Điểm Lesson</th>
-            <th scope="col" class="assessment-number">Điểm bài</th>
-            <th scope="col">Dạng bài tập</th>
+            <th scope="col" class="assessment-number">{{ _('Lesson points') }}</th>
+            <th scope="col" class="assessment-number">{{ _('Difficulty') }}</th>
+            {% if is_editable %}<th scope="col">{{ _('Problem types') }}</th>{% endif %}
           </tr>
         </thead>
         <tbody>
@@ -105,12 +105,11 @@
                 {% if pp and pp.is_result_hidden %}
                   <i class="fa fa-eye-slash gray" title="{{ _('Hidden') }}"></i>
                 {% elif problem.id in completed_problem_ids %}
-                  <i class="fa fa-check-circle solved-problem-color" title="Đã hoàn thành"></i>
+                  <i class="fa fa-check-circle solved-problem-color" title="{{ _('Fully solved') }}"></i>
                 {% elif problem.id in attempted_problem_ids %}
-                  <i class="fa fa-minus-circle attempted-problem-color" title="Đã nộp"></i>
+                  <i class="fa fa-minus-circle attempted-problem-color" title="{{ _('Submitted') }}"></i>
                 {% endif %}
                 <a href="{{ url('course_lesson_problem_detail', course.slug, lesson.id, problem.code) }}">{{ problem.translated_name(LANGUAGE_CODE) }}</a>
-                <small class="assessment-code">{{ problem.code }}</small>
               </td>
               <td class="assessment-number">
                 {% if pp and pp.is_result_hidden %}
@@ -120,8 +119,10 @@
                   <span class="assessment-denominator">/ {{ item.score }}</span>
                 {% endif %}
               </td>
-              <td class="assessment-number">{{ problem.points|floatformat }}</td>
-              <td>{% with tags=problem.get_types_name() %}{% include "widgets/assessment-tags.html" %}{% endwith %}</td>
+              <td class="assessment-number">{% include "problem/difficulty.html" %}</td>
+              {% if is_editable %}
+                <td>{% with tags=problem.get_types_name() %}{% include "widgets/assessment-tags.html" %}{% endwith %}</td>
+              {% endif %}
             </tr>
           {% endfor %}
         </tbody>

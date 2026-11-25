@@ -1064,7 +1064,7 @@
     .no-courses {
         text-align: center;
         padding: 60px 20px;
-        color: #718096;
+        color: #5b6577;
         background: #f7fafc;
         border-radius: 12px;
 
@@ -1385,9 +1385,20 @@
             box-shadow: inset -2px 0 0 color-mix(in srgb, currentColor 25%, transparent);
         }
 
+        thead th:nth-child(1) {
+            padding-inline: 0.1em;
+            font-size: 13px;
+            text-align: center;
+        }
+
         tbody td.user-name {
             text-align: left;
             overflow-wrap: anywhere;
+            white-space: normal;
+
+            * {
+                white-space: normal;
+            }
         }
 
         // Header cells already have the opaque theme colour.
