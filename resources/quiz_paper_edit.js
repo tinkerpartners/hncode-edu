@@ -41,6 +41,7 @@
     const questionForms = new WeakMap();
     const cards = new Map();
     let choiceGroup = 0;
+    let review = null;
     let groupToSave;
     let issues = [];
 
@@ -143,7 +144,7 @@
         selected = q;
         for (const [other, card] of cards) card.classList.toggle('is-current', other === q);
         for (const button of byId('paper-outline').querySelectorAll('button')) button.setAttribute('aria-current', button.peQuestion === q);
-        if (onlyCurrent) renderPreview();
+        if (onlyCurrent || scope === 'r') renderPreview();
         reveal(cards.get(q), byId('paper-sections'));
     }
 
@@ -151,6 +152,13 @@
         if (scope === 'l') {
             if (q.source) latex.goto(q.source.file, q.source.line);
             select(q);
+            return;
+        }
+        if (scope === 'r') {
+            select(q);
+            showPane('edit');
+            review.render(byId('paper-pane'), q);
+            refreshOutline();
             return;
         }
         if (scope !== 'q') {
@@ -408,8 +416,13 @@
 
     function growField(field) {
         const fit = () => {
+            // One scrollbar for the whole form; a field is as tall as its text.
+            if (window.CSS?.supports?.('field-sizing', 'content')) return;
+            const pane = byId('paper-pane');
+            const top = pane.scrollTop;
             field.style.height = 'auto';
-            field.style.height = Math.min(520, field.scrollHeight + 2) + 'px';
+            field.style.height = field.scrollHeight + 2 + 'px';
+            pane.scrollTop = top;
         };
         field.addEventListener('input', fit);
         requestAnimationFrame(fit);
@@ -863,7 +876,7 @@
             ['Xóa câu', () => removeQuestion(section, group, q), {danger: true}],
         ]));
         head.append(tools);
-        card.append(head, spot(paint(element('div'), q.body || 'Chưa có nội dung', q), q, 'body'));
+        card.append(head, spot(paint(element('div'), (q.kind === 'FB' ? String(q.body || '').replace(/\[\[(\d{1,2})\]\]/g, '……($1)……') : q.body) || 'Chưa có nội dung', q.kind === 'FB' ? null : q), q, 'body'));
         if (q.options?.length && q.kind !== 'TF') {
             const list = element('ol', null, 'pe-options');
             q.options.forEach((option, index) => {
@@ -1130,12 +1143,17 @@
             row.append(element('strong', section.title || 'Phần'));
             for (const group of section.groups) for (const q of group.questions) {
                 number++;
-                const jump = action(String(number), () => openQuestion(q));
+                const jump = action(null, () => openQuestion(q));
                 const issue = questionIssue(q);
+                const state = review?.state(q) || '';
+                const plain = String(q.body || '').replace(/!\[[^\]]*\]\([^)]*\)|\[HÌNH[^\]]*\]|[*_$#|]|<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+                jump.append(element('b', String(number)), element('span', plain.slice(0, 90) || '(chưa có nội dung)'));
+                jump.dataset.state = state;
+                jump.hidden = scope === 'r' && !review.visible(q) && q !== selected;
                 jump.peQuestion = q;
                 jump.classList.toggle('has-issue', Boolean(issue));
                 jump.setAttribute('aria-current', selected === q);
-                jump.setAttribute('aria-label', 'Tới câu ' + number + (issue ? ', ' + issue : ''));
+                jump.setAttribute('aria-label', 'Tới câu ' + number + (issue ? ', ' + issue : state ? ', ' + review.labels[state] : ''));
                 row.append(jump);
             }
             outline.append(row);
@@ -1151,11 +1169,19 @@
         if (scope === 'l' && name !== 'l') latex.leave();
         scope = name;
         root.classList.toggle('is-text', name === 'p' || name === 'a');
+        root.classList.toggle('is-review', name === 'r');
         for (const button of root.querySelectorAll('[data-scope]')) button.setAttribute('aria-pressed', button.dataset.scope === name);
         if (name === 'l') {
             textBase = null;
             editing = editingSection = null;
             latex.open(location);
+            return;
+        }
+        if (name === 'r') {
+            textBase = editing = editingSection = null;
+            selected = (selected && place(selected) && selected) || data.sections.flatMap(s => s.groups.flatMap(g => g.questions))[0] || null;
+            if (selected) openSolutions.add(selected);
+            render();
             return;
         }
         if (name === 'q') {
@@ -1367,6 +1393,7 @@
     }
 
     function renderPane() {
+        if (scope === 'r') { review.render(byId('paper-pane'), selected); return; }
         if (scope !== 'q') return;
         const pane = byId('paper-pane');
         if (lastField && !lastField.isConnected) lastField = null;
@@ -1397,7 +1424,7 @@
         if (!data.sections.length) ensureSection();
         if (!data.sections.some(s => s.groups.length)) area.append(element('p', 'Đề chưa có câu nào.', 'pe-empty'));
         if (onlyIssues && !data.sections.some(s => s.groups.some(g => g.questions.some(questionIssue)))) onlyIssues = false;
-        const only = onlyCurrent && selected ? place(selected) : null;
+        const only = (onlyCurrent || scope === 'r') && selected ? place(selected) : null;
         let number = 0;
         data.sections.forEach((section, index) => {
             const box = element('section', null, 'pe-section');
@@ -1751,7 +1778,8 @@
         root.classList.toggle('is-full', on);
         document.documentElement.classList.toggle('pe-lock', on);
         byId('paper-full').setAttribute('aria-pressed', on);
-        byId('paper-full').textContent = on ? 'Thu nhỏ' : 'Toàn màn hình';
+        byId('paper-full').title = on ? 'Thu nhỏ (Esc)' : 'Toàn màn hình';
+        byId('paper-full').setAttribute('aria-label', on ? 'Thu nhỏ' : 'Toàn màn hình');
         window.dispatchEvent(new Event('resize'));
     }
     byId('paper-math-insert').addEventListener('click', insertMath);
@@ -1781,7 +1809,7 @@
     });
     const split = byId('paper-split');
     const fitSplit = () => {
-        if (split.offsetParent) split.style.setProperty('--pe-height', Math.max(440, window.innerHeight - split.getBoundingClientRect().top - (root.classList.contains('is-full') ? 0 : window.scrollY) - 14) + 'px');
+        if (split.offsetParent) { const tall = Math.max(440, window.innerHeight - split.getBoundingClientRect().top - (root.classList.contains('is-full') ? 0 : window.scrollY) - 14) + 'px'; split.style.setProperty('--pe-height', tall); byId('pe-panel-questions').style.setProperty('--pe-rail', tall); }
     };
     window.addEventListener('resize', fitSplit, {passive: true});
     if (window.ResizeObserver) new ResizeObserver(fitSplit).observe(byId('paper-outline'));
@@ -2007,6 +2035,29 @@
             byId('paper-undo').hidden = false;
             byId('paper-undo-text').textContent = 'Đã cập nhật câu hỏi từ nguồn.';
         },
+    });
+    review = window.quizReview({
+        root, data, element, action, api, mark, message, byId, paint, paintAll, place, ordinal, answerLine, offerUndo,
+        issueOf: questionIssue,
+        open: q => { openSolutions.add(q); openQuestion(q); },
+        edit: q => { selected = q; setScope('q'); openQuestion(q); },
+        show: () => { if (scope === 'r') { review.render(byId('paper-pane'), selected); refreshOutline(); } },
+        redraw: renderAgain,
+    });
+    byId('paper-arrange')?.addEventListener('click', async event => {
+        const form = byId('paper-import-form');
+        const field = form.elements.namedItem('markdown');
+        const list = byId('paper-arrange-notes');
+        const button = event.currentTarget;
+        button.disabled = true;
+        byId('paper-import-status').textContent = 'AI đang sắp xếp…';
+        try {
+            const result = await api(root.dataset.save, {action: 'ai', task: 'arrange', text: field.value});
+            field.value = result.text;
+            field.rows = 14;
+            list.replaceChildren(...result.notes.map(text => element('li', text)));
+            byId('paper-import-status').textContent = 'Đã sắp xếp. Đối chiếu rồi bấm Thêm vào đề.';
+        } catch (err) { byId('paper-import-status').textContent = err.message; } finally { button.disabled = false; }
     });
     window.quizPrint({
         root, data, element, action, api, mark, byId,

@@ -121,6 +121,10 @@ class PrintWriterTest(SimpleTestCase):
         self.assertIn("\\begin{tabular}{|c|c|}", tex)
         self.assertIn("\\uline{2}", tex)
 
+    def test_choice_letters_are_not_smileys(self):
+        self.assertIn("B) D:", markdown("A and B) D: x", emoticons=False))
+        self.assertIn("big-emoji", markdown("A and B) x"))
+
     def test_empty_or_broken_paper(self):
         for bad in ({}, {"sections": []}, paper(), {"sections": [{"groups": 3}]}):
             with self.assertRaises(PaperError):

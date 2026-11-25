@@ -386,18 +386,24 @@ def _sanitize_iframe_autoplay(soup):
 _markdown_local = threading.local()
 
 
-def _get_markdown_instance():
-    inst = getattr(_markdown_local, "instance", None)
+def _get_markdown_instance(emoticons=True):
+    name = "instance" if emoticons else "plain_instance"
+    inst = getattr(_markdown_local, name, None)
     if inst is None:
         inst = _markdown.Markdown(
-            extensions=EXTENSIONS, extension_configs=EXTENSION_CONFIGS
+            extensions=[
+                e
+                for e in EXTENSIONS
+                if emoticons or not isinstance(e, EmoticonExtension)
+            ],
+            extension_configs=EXTENSION_CONFIGS,
         )
-        _markdown_local.instance = inst
+        setattr(_markdown_local, name, inst)
     return inst
 
 
-def markdown(value, lazy_load=False):
-    md = _get_markdown_instance()
+def markdown(value, lazy_load=False, emoticons=True):
+    md = _get_markdown_instance(emoticons)
     html = md.reset().convert(value)
 
     html = bleach.clean(

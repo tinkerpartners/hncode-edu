@@ -64,6 +64,8 @@ from judge.models import (
 )
 from judge.models.quiz import get_fill_blanks
 from judge.models.course import EDITABLE_ROLES
+from judge.utils import quiz_ai
+from judge.utils.permissions import can_use_ai_features
 from judge.utils.contest_strict import strict_quiz_gate, strict_session_ok
 from judge.utils.course_prerequisites import get_lesson_lock_status
 from judge.utils.quiz_delivery import configure_delivery
@@ -837,6 +839,11 @@ def edit(request, code):
         deliveries=deliveries,
         delivery_configs=delivery_configs,
         can_draw=bool(drawing_service()),
+        ai_state=(
+            ("1" if quiz_ai.enabled() else "0")
+            if can_use_ai_features(request.user)
+            else ""
+        ),
     )
 
 
@@ -999,6 +1006,49 @@ def _compile_project(request, quiz, data):
         "timeout": bool(result.get("timeout")),
         "log": str(result.get("log", ""))[-12000:],
     }
+
+
+def _ai(request, quiz, data):
+    """Run one AI task on the question or text on screen. Saves nothing."""
+    if not can_use_ai_features(request.user):
+        raise PermissionDenied
+    if not quiz_ai.enabled():
+        raise PaperError("Máy chủ chưa có khóa AI.")
+    task, question = data.get("task"), data.get("question")
+    if task not in {"review", "tidy", "arrange"}:
+        raise PaperError("Thao tác không hợp lệ.")
+    if task != "arrange" and (
+        not isinstance(question, dict) or len(json.dumps(question)) > 120000
+    ):
+        raise PaperError("Câu hỏi không hợp lệ.")
+    # A few questions at a time per person.
+    lock = next(
+        (
+            name
+            for name in (f"quiz-ai:{request.user.pk}:{i}" for i in range(3))
+            if cache.add(name, 1, 320)
+        ),
+        None,
+    )
+    if lock is None:
+        raise PaperError("AI đang xử lý các câu trước. Chờ một chút.")
+    try:
+        if task == "arrange":
+            return quiz_ai.arrange(text(data.get("text", ""), 40000))
+        if task == "tidy":
+            return quiz_ai.tidy(question)
+
+        def load(token):
+            record = QuizPaperAsset.objects.filter(quiz=quiz, token=token).first()
+            if record is None or not record.mime.startswith("image/"):
+                return None
+            return bytes(record.content)
+
+        return quiz_ai.review(question, text(data.get("prompt", ""), 20000), load)
+    except (KeyError, TypeError, AttributeError, ValidationError) as error:
+        raise PaperError("Câu hỏi có phần bị lỗi cấu trúc.") from error
+    finally:
+        cache.delete(lock)
 
 
 PRINT_FILE = "de-in.tex"
@@ -1219,6 +1269,8 @@ def save(request, code):
         data = payload(request)
         if data.get("action") == "compile":
             return private(JsonResponse(_compile_project(request, quiz, data)))
+        if data.get("action") == "ai":
+            return private(JsonResponse(_ai(request, quiz, data)))
         if data.get("action") == "print":
             return private(JsonResponse(_print_paper(request, quiz, data)))
         if data.get("action") == "tikz":
@@ -2173,7 +2225,8 @@ def begin(request, code, delivery_id=None):
 @lru_cache(maxsize=512)
 def _cached_markdown(value):
     """Reuse sanitized fragments. Answer values are added after this step."""
-    return markdown(value)
+    # In an exam "B)" is a choice and "D:" a label, never a smiley.
+    return markdown(value, emoticons=False)
 
 
 def _html(quiz, value, review_session=None, work_session=None):
@@ -2186,7 +2239,11 @@ def _html(quiz, value, review_session=None, work_session=None):
     source = source.replace("<u>", '<span style="text-decoration:underline">').replace(
         "</u>", "</span>"
     )
-    return _cached_markdown(source) if len(source) <= 4096 else markdown(source)
+    return (
+        _cached_markdown(source)
+        if len(source) <= 4096
+        else markdown(source, emoticons=False)
+    )
 
 
 INLINE_BLANK = re.compile(r"\[\[([0-9]{1,2})\]\]")

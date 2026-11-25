@@ -1,8 +1,8 @@
 {% extends "quiz/paper/base.html" %}
 {% from "quiz/paper/import-guide.html" import import_guide, label_fields with context %}
-{% block js_media %}<script defer src="{{ static('quiz_paper_latex.js') }}?v=20261125j"></script><script defer src="{{ static('quiz_paper_print.js') }}?v=20261125k"></script><script defer src="{{ static('quiz_paper_edit.js') }}?v=20261125k"></script>{% endblock %}
+{% block js_media %}<script defer src="{{ static('quiz_paper_latex.js') }}?v=20261125j"></script><script defer src="{{ static('quiz_paper_print.js') }}?v=20261125k"></script><script defer src="{{ static('quiz_paper_review.js') }}?v=20261125q"></script><script defer src="{{ static('quiz_paper_edit.js') }}?v=20261125m"></script>{% endblock %}
 {% block paper_content %}
-  <div id="paper-builder" class="pe" data-save="{{ url('paper_save', quiz.code) }}" data-import="{{ url('paper_import', quiz.code) }}" data-bank="{{ url('paper_bank', quiz.code) }}" data-revision="{{ draft.revision }}"{% if can_draw %} data-draw="1"{% endif %}>
+  <div id="paper-builder" class="pe" data-save="{{ url('paper_save', quiz.code) }}" data-import="{{ url('paper_import', quiz.code) }}" data-bank="{{ url('paper_bank', quiz.code) }}" data-revision="{{ draft.revision }}"{% if can_draw %} data-draw="1"{% endif %}{% if ai_state %} data-ai="{{ ai_state }}"{% endif %}>
     <form id="paper-csrf" hidden>{% csrf_token %}</form>
     <script id="paper-data" type="application/json">{{ draft.data|tojson }}</script>
     <script id="paper-kinds" type="application/json">{{ kinds|tojson }}</script>
@@ -34,17 +34,20 @@
           <button type="button" data-scope="p" aria-pressed="false">Phần</button>
           <button type="button" data-scope="a" aria-pressed="false">Cả đề</button>
           <button type="button" data-scope="l" aria-pressed="false" hidden>LaTeX</button>
+          <button type="button" data-scope="r" aria-pressed="false">Duyệt</button>
         </div>
         <div class="pe-switch" role="group" aria-label="Bố cục">
           <button type="button" data-pane="edit" aria-pressed="false">Sửa</button>
           <button type="button" data-pane="both" aria-pressed="true">Chia đôi</button>
           <button type="button" data-pane="view" aria-pressed="false">Xem</button>
         </div>
-        <button type="button" id="paper-full" class="paper-quiet" aria-pressed="false">Toàn màn hình</button>
+        <button type="button" id="paper-full" class="paper-quiet" aria-pressed="false" aria-label="Toàn màn hình" title="Toàn màn hình"><i class="fa fa-expand" aria-hidden="true"></i></button>
         <span class="pe-grow"></span>
         <span id="paper-builder-check" hidden><button type="button" id="paper-open-issue" class="pe-filter"></button></span>
-        <button type="button" id="paper-open-import"><i class="fa fa-upload" aria-hidden="true"></i> Nhập tệp</button>
-        <button type="button" id="paper-open-bank"><i class="fa fa-database" aria-hidden="true"></i> Lấy câu có sẵn</button>
+        <details class="pe-menu pe-menu-end"><summary><i class="fa fa-plus" aria-hidden="true"></i> Thêm câu</summary><div class="pe-menu-list">
+          <button type="button" id="paper-open-import" class="paper-quiet"><i class="fa fa-upload" aria-hidden="true"></i> Nhập tệp</button>
+          <button type="button" id="paper-open-bank" class="paper-quiet"><i class="fa fa-database" aria-hidden="true"></i> Lấy câu có sẵn</button>
+        </div></details>
         <button type="button" id="paper-open-print"><i class="fa fa-print" aria-hidden="true"></i> In / PDF</button>
         <details class="pe-menu pe-menu-end"><summary aria-label="Công cụ khác">⋯</summary><div class="pe-menu-list">
           <button type="button" id="paper-add-section" class="paper-quiet">Thêm phần mới</button>
@@ -85,6 +88,8 @@
         <div class="paper-heading"><h2>Nhập tệp</h2><button type="button" data-close aria-label="Đóng">×</button></div>
         <label>Tệp đề (Word, Markdown, LaTeX hoặc ZIP Overleaf)<input type="file" name="source" accept=".docx,.md,.txt,.tex,.zip"></label>
         <label>Hoặc dán nội dung<textarea rows="4" name="markdown" placeholder="Câu 1. Nội dung câu hỏi"></textarea></label>
+        {% if ai_state == '1' %}<div class="paper-inline"><button type="button" id="paper-arrange" class="paper-quiet">AI sắp xếp theo mẫu</button><span class="pe-meta">Dùng khi đề dán vào chưa đúng mẫu</span></div>
+        <ul id="paper-arrange-notes" class="pe-print-notes"></ul>{% endif %}
         <details><summary>Đáp án rời, file chính LaTeX</summary><div class="paper-form paper-expand">
           <label>Tệp đáp án riêng<input type="file" name="key" accept=".docx,.md,.txt"></label>
           <label class="paper-check"><input type="checkbox" name="key_only" value="1"> Chỉ cập nhật đáp án cho đề đang mở</label>
