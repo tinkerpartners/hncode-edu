@@ -20,8 +20,8 @@
     {% for q in block['items'] %}
       {% set key = q.key %}
       <article class="paper-question" id="question-{{ q.ordinal }}" data-key="{{ key }}" data-kind="{{ q.kind }}" data-number="{{ q.ordinal }}" tabindex="-1">
-        <header><strong>Câu {{ q.ordinal }}</strong><span>{{ q.points }} đ</span>{% if interactive %}{% if q.kind in ('MC', 'TF') %}<button class="paper-quiet paper-clear" type="button">Bỏ chọn</button>{% endif %}<button type="button" class="paper-flag" aria-label="Đánh dấu xem lại câu {{ q.ordinal }}" aria-pressed="false"><b aria-hidden="true">⚑</b></button>{% endif %}</header>
-        {{ q.body_html|safe }}
+        <header><strong class="paper-number">Câu {{ q.ordinal }}</strong><span>{{ (q.points ~ '').replace('.', ',') }} điểm</span>{% if interactive %}{% if q.kind in ('MC', 'TF') %}<button class="paper-quiet paper-clear" type="button">Bỏ chọn</button>{% endif %}<button type="button" class="paper-flag" aria-label="Đánh dấu xem lại câu {{ q.ordinal }}" aria-pressed="false"><b aria-hidden="true">⚑</b></button>{% endif %}</header>
+        <div class="paper-body">{{ q.body_html|safe }}</div>
         {% if interactive %}
         {% if q.kind in ('MC', 'MA', 'TF') %}
           <div class="paper-option-list">{% for option in q.options %}
@@ -33,8 +33,8 @@
               <div class="paper-statement">{% if q.kind == 'TG' %}<b>{{ 'abcdefghijklmnop'[loop.index0] }})</b>{% endif %}<div>{{ option.html|safe }}</div></div>
               {% if q.kind == 'TG' %}
                 <fieldset class="paper-segments" data-part="{{ option.id }}"><legend class="paper-sr">Ý {{ loop.index }}</legend>
-                  <label><input type="radio" name="{{ key }}/{{ option.id }}" value="true" {% if q.answer and q.answer.get(option.id) is sameas true %}checked{% endif %}> Đúng</label>
-                  <label><input type="radio" name="{{ key }}/{{ option.id }}" value="false" {% if q.answer and q.answer.get(option.id) is sameas false %}checked{% endif %}> Sai</label>
+                  <label><input type="radio" name="{{ key }}/{{ option.id }}" value="true" {% if q.answer and q.answer.get(option.id) is sameas true %}checked{% endif %}><span>Đúng</span></label>
+                  <label><input type="radio" name="{{ key }}/{{ option.id }}" value="false" {% if q.answer and q.answer.get(option.id) is sameas false %}checked{% endif %}><span>Sai</span></label>
                   <button type="button" class="paper-quiet paper-clear" aria-label="Bỏ chọn ý {{ loop.index }}">×</button>
                 </fieldset>
               {% else %}
@@ -52,7 +52,7 @@
         {% elif q.kind == 'ES' %}
           <label>Câu trả lời<textarea rows="6" maxlength="12000">{{ q.answer or '' }}</textarea></label>
         {% else %}
-          <label>{{ 'Đáp số' if q.kind == 'NU' else 'Câu trả lời' }}<input type="text" {{ 'inputmode=decimal' if q.kind == 'NU' }} maxlength="400" value="{{ q.answer or '' }}" autocomplete="off"></label>
+          <label class="paper-reply">{{ 'Đáp số' if q.kind == 'NU' else 'Câu trả lời' }}<input type="text" {{ 'inputmode=decimal' if q.kind == 'NU' }} maxlength="400" value="{{ q.answer or '' }}" autocomplete="off"></label>
         {% endif %}
         {% elif q.earned is defined %}
           <p><strong>{{ q.earned if q.earned is not none else 'Chờ chấm' }}</strong> / {{ q.points }}</p>

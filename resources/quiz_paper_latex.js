@@ -679,11 +679,10 @@ window.quizLatex = ctx => {
         const sync = action('→ PDF', toPage, 'paper-quiet');
         sync.title = 'Tới vị trí con trỏ trong PDF cả đề (Ctrl + Alt + J)';
         const symbols = window.quizMath.palette(insertMath);
-        try { symbols.hidden = localStorage.getItem('hncode-tex-math') === '0'; } catch { /* optional */ }
-        const sigma = action('∑ Ký hiệu', () => {
+        symbols.hidden = true;
+        const sigma = action('∑ Công cụ Toán', () => {
             symbols.hidden = !symbols.hidden;
             sigma.setAttribute('aria-pressed', String(!symbols.hidden));
-            try { localStorage.setItem('hncode-tex-math', symbols.hidden ? '0' : '1'); } catch { /* optional */ }
             editor.resize();
         }, 'paper-quiet');
         sigma.setAttribute('aria-pressed', String(!symbols.hidden));

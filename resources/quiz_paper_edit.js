@@ -525,33 +525,40 @@
         tool('B', 'Đậm (Ctrl+B)', () => wrapText('**', '**', 'đậm'), 'pe-b');
         tool('I', 'Nghiêng (Ctrl+I)', () => wrapText('*', '*', 'nghiêng'), 'pe-i');
         tool('U', 'Gạch chân (Ctrl+U)', () => wrapText('<u>', '</u>', 'gạch chân'), 'pe-u');
-        const symbols = window.quizMath.palette(tex => {
+        tool('Danh sách', 'Danh sách', () => wrapText('\n- ', '', 'mục'));
+        tool('Bảng', 'Chèn bảng', () => wrapText('\n\n| Cột 1 | Cột 2 |\n|---|---|\n| ', ' | 2 |\n\n', '1'));
+        tool('Ảnh', 'Chèn ảnh', () => take.click());
+        // Everything for maths stays folded until it is asked for.
+        const tools = element('div', null, 'qm-tools');
+        tools.id = 'paper-math-tools';
+        tools.hidden = !mathOpen;
+        const row = element('div', null, 'qm-actions');
+        const part = (label, title, run) => {
+            const button = action(label, run);
+            button.title = title;
+            button.addEventListener('mousedown', event => event.preventDefault());
+            row.append(button);
+        };
+        part('Soạn công thức trực quan', 'Ô công thức trực quan (Ctrl+M)', openMath);
+        if (root.dataset.draw) part('Vẽ hình, đồ thị, bảng biến thiên', 'Hình TikZ theo mẫu', openDrawing);
+        tools.append(window.quizMath.palette(tex => {
             const field = lastField?.isConnected ? lastField : byId('paper-pane').querySelector('textarea');
             if (field) window.quizMath.insertInto(field, tex);
-        });
-        symbols.hidden = !mathOpen();
-        tool('∑ Ký hiệu', 'Bảng ký hiệu toán', event => {
-            symbols.hidden = !symbols.hidden;
-            event.currentTarget.setAttribute('aria-pressed', String(!symbols.hidden));
-            try { localStorage.setItem('hncode-quiz-math', symbols.hidden ? '0' : '1'); } catch { /* optional */ }
-        });
-        bar.lastChild.setAttribute('aria-pressed', String(!symbols.hidden));
-        tool('Gõ trực quan', 'Ô công thức trực quan (Ctrl+M)', openMath);
-        if (root.dataset.draw) tool('Hình vẽ', 'Hình học, đồ thị, bảng biến thiên', openDrawing);
-        tool('Ảnh', 'Chèn ảnh', () => take.click());
-        tool('Bảng', 'Chèn bảng', () => wrapText('\n\n| Cột 1 | Cột 2 |\n|---|---|\n| ', ' | 2 |\n\n', '1'));
-        tool('• Danh sách', 'Danh sách', () => wrapText('\n- ', '', 'mục'));
-        bar.append(symbols);
+        }), row);
+        tool('Công cụ Toán', 'Ký hiệu, công thức, hình vẽ', event => {
+            mathOpen = !mathOpen;
+            tools.hidden = !mathOpen;
+            event.currentTarget.setAttribute('aria-expanded', String(mathOpen));
+        }, 'qm-toggle');
+        const toggle = bar.lastChild;
+        toggle.setAttribute('aria-expanded', String(mathOpen));
+        toggle.setAttribute('aria-controls', tools.id);
+        toggle.prepend(element('span', '∑', 'qm-sigma'));
+        bar.append(tools);
         return bar;
     }
 
-    // The palette opens by itself for papers that already use formulas.
-    function mathOpen() {
-        let saved = null;
-        try { saved = localStorage.getItem('hncode-quiz-math'); } catch { /* optional */ }
-        if (saved !== null) return saved === '1';
-        return /\$|\\\(/.test(JSON.stringify(data.sections).slice(0, 60000));
-    }
+    let mathOpen = false;
 
     function mathErrors(card, q) {
         const note = element('p', null, 'paper-error qm-errors');
@@ -979,7 +986,7 @@
         const [items, item] = lane(section, group, q);
         const at = items.indexOf(item);
         const meta = element('span', types[q.kind] + ' · ' + String(q.points).replace('.', ',') + ' điểm', 'pe-meta');
-        head.append(element('strong', 'Câu ' + number), meta);
+        head.append(element('strong', 'Câu ' + number, 'pe-badge'), meta);
         if (issue) head.append(element('span', issue, 'pe-issue'));
         const tools = element('div', null, 'pe-tools');
         const edit = action('Sửa', () => openQuestion(q));
@@ -1032,7 +1039,7 @@
         card.tabIndex = -1;
         questionForms.set(q, card);
         const heading = element('header', null, 'pe-edit-head');
-        heading.append(element('strong', 'Câu ' + number));
+        heading.append(element('strong', 'Câu ' + number, 'pe-badge'));
         const picker2 = picker('image/png,image/jpeg,image/webp,image/gif', async file => {
             const field = lastField?.isConnected ? lastField : card.querySelector('textarea');
             try {

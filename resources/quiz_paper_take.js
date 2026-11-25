@@ -454,7 +454,8 @@
         const index = pageOf(q);
         if (index !== current) showPage(index, true);
         q.focus({preventScroll: true});
-        q.scrollIntoView({block: 'start'});
+        if (wide.matches && !pages[index].split && pages[index].questions[0] === q) examMain.scrollTop = 0;
+        else q.scrollIntoView({block: 'start'});
     }
     for (const button of mapButtons.values()) {
         button.addEventListener('click', () => jump(byId('question-' + button.dataset.jump)));
