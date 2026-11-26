@@ -187,11 +187,23 @@ Menu ⋯ ở từng đề: **Lưu trữ** (ẩn khỏi danh sách, xem lại b�
 
 ## AI và biên dịch TeX trên máy chủ
 
-Hai việc này chạy trong tiến trình web. Mặc định tắt: `QUIZ_AI_ENABLED = False`, không đặt `QUIZ_TIKZ_URL`. Khi bật, cả web chỉ chạy `QUIZ_HEAVY_SLOTS` (mặc định 2) việc nặng một lúc. Trước khi bật trên VPS (uWSGI 4 tiến trình, `harakiri = 60`), cần chuyển sang tác vụ nền.
+Biên dịch LaTeX, in PDF, dựng hình và AI chạy bằng Celery (`judge.tasks.quiz_paper.run_quiz_job`, `QUIZ_JOBS_ASYNC = True`), không giữ tiến trình web. Trang gửi việc, nhận mã việc rồi hỏi lại tới khi xong; kết quả chỉ người gửi lấy được, lấy xong thì xóa, việc bỏ dở bị xóa sau 1 giờ. Mỗi người tối đa 6 việc chờ. Tải mã LaTeX vẫn chạy ngay trong yêu cầu.
+
+- Cần worker Celery đang chạy. Muốn tách khỏi worker chấm bài, đặt `QUIZ_JOB_QUEUE` (hoặc biến môi trường cùng tên) và chạy thêm `celery -A dmoj_celery worker -Q <tên> -c 2`.
+- Không có worker thì đặt `QUIZ_JOBS_ASYNC = False`: các việc chạy trong yêu cầu web, mỗi tiến trình tối đa `QUIZ_HEAVY_SLOTS` việc. Khi đó không nên bật trên VPS (uWSGI `harakiri = 60`).
+- AI mặc định tắt (`QUIZ_AI_ENABLED = False`); bật bằng cài đặt hoặc biến môi trường `QUIZ_AI_ENABLED=1`, cần `OPENROUTER_API_KEY`, trần chi phí `QUIZ_AI_USD_PER_DAY`. Biên dịch TeX bật khi đặt `QUIZ_TIKZ_URL`.
+
+## Thi thử và Contest ảo
+
+Lượt tham gia ảo (Contest ảo, thi thử của Thư viện đề) làm được đề nhiều phần theo đồng hồ riêng của lượt đó và xem kết quả khi lượt kết thúc. Lượt xem (spectate) không làm bài. Thi thử tạo từ bộ đề có Quiz nhiều phần dùng đúng phiên bản và mức xem lại của nơi giao gốc; Quiz cũ (một phần) chưa dùng được trong thi thử.
+
+## Bài nghe trên điện thoại
+
+Bấm **Nghe bài** mở khóa âm thanh ngay trong lần chạm (Safari trên iPhone đòi điều này), tải bài nghe rồi phát. Lượt chỉ bị trừ khi bài đã phát; không ghi được lượt thì dừng phát. Tệp âm thanh trả theo đoạn (`Range`) như Safari cần. Giám thị hoặc giáo viên cấp thêm lượt nghe cho từng học sinh ở **Sửa lần giao → Cấp thêm lượt nghe** (cả trong Contest); học sinh tải lại trang để thấy lượt mới.
 
 ## Migration
 
-`0296_quiz_delivery_lifecycle`: ràng buộc lần giao "tối đa một nơi" (cho phép xóa Bài học, Khóa học, Contest đã có đề), cột số câu, điểm, lưu trữ của bản nháp. `0297_quiz_delivery_rules`: giờ mở/đóng, mức và thời điểm xem lại của lần giao; bảng gia hạn riêng và nhật ký chấm lại. `0298_merge_quiz_main`: nối nhánh Quiz với main. Các cột mới có giá trị mặc định ở cơ sở dữ liệu nên mã cũ vẫn ghi được trong lúc chuyển.
+`0296_quiz_delivery_lifecycle`: ràng buộc lần giao "tối đa một nơi" (cho phép xóa Bài học, Khóa học, Contest đã có đề), cột số câu, điểm, lưu trữ của bản nháp. `0297_quiz_delivery_rules`: giờ mở/đóng, mức và thời điểm xem lại của lần giao; bảng gia hạn riêng và nhật ký chấm lại. `0298_quiz_jobs`: bảng việc chạy nền, cột thêm lượt nghe. `0299_merge_quiz_main`: nối nhánh Quiz với main. Các cột mới có giá trị mặc định ở cơ sở dữ liệu nên mã cũ vẫn ghi được trong lúc chuyển.
 
 ## Chế độ LaTeX
 

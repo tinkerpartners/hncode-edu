@@ -70,6 +70,7 @@ def question(kind="MC", **extra):
 @override_settings(
     OPENROUTER_API_KEY="test", QUIZ_AI_ENABLED=True, QUIZ_AI_USD_PER_DAY=5
 )
+@override_settings(QUIZ_JOBS_ASYNC=False)
 class QuizAITest(TestCase):
     setUpTestData = classmethod(paper_tests.PaperContestTest.setUpTestData.__func__)
     route = paper_tests.PaperContestTest.route
@@ -210,6 +211,7 @@ class QuizAITest(TestCase):
         for i in range(2):
             cache.set(f"quiz-heavy:{i}", 1, 60)
         busy = self.post_json("save", body)
+        cache.clear()
         self.assertEqual(busy.status_code, 400)
         self.assertIn("đang bận", busy.json()["error"])
         with patch("judge.views.quiz_paper.can_use_ai_features", return_value=False):

@@ -24,15 +24,16 @@
     {% endif %}
     <div class="paper-inline"><button type="submit" class="paper-primary">Lưu lần giao</button></div>
   </form>
-  {% if not delivery.contest_id %}
+  {% set listening = delivery.version.data.sections|map(attribute='groups')|sum(start=[])|selectattr('audio')|list %}
+  {% if not delivery.contest_id or listening %}
     <section class="paper-card paper-form">
-      <h2>Gia hạn riêng</h2>
+      <h2>{{ 'Cấp thêm lượt nghe' if delivery.contest_id else 'Gia hạn riêng' }}</h2>
       {% if extensions %}
         <div class="quiz-table-wrap" role="region" aria-label="Gia hạn riêng" tabindex="0"><table class="quiz-management-table">
-          <thead><tr><th scope="col">Học sinh</th><th scope="col">Thêm phút</th><th scope="col">Thêm lượt</th><th scope="col">Đóng riêng</th><th scope="col">Thao tác</th></tr></thead>
+          <thead><tr><th scope="col">Học sinh</th><th scope="col">Thêm phút</th><th scope="col">Thêm lượt</th><th scope="col">Thêm lượt nghe</th><th scope="col">Đóng riêng</th><th scope="col">Thao tác</th></tr></thead>
           <tbody>{% for e in extensions %}<tr>
             <td class="quiz-table-title" data-label="Học sinh"><strong>{{ e.user.user.get_full_name() or e.user.user.username }}</strong><small class="quiz-table-meta">{{ e.user.user.username }}</small></td>
-            <td data-label="Thêm phút">{{ e.minutes or '—' }}</td><td data-label="Thêm lượt">{{ e.attempts or '—' }}</td>
+            <td data-label="Thêm phút">{{ e.minutes or '—' }}</td><td data-label="Thêm lượt">{{ e.attempts or '—' }}</td><td data-label="Thêm lượt nghe">{{ e.plays or '—' }}</td>
             <td data-label="Đóng riêng">{{ e.close_at|date('H:i d/m/Y') if e.close_at else '—' }}</td>
             <td class="quiz-table-actions" data-label="Thao tác"><form method="post">{% csrf_token %}<input type="hidden" name="action" value="unextend"><button type="submit" name="extension" value="{{ e.pk }}" class="paper-quiet paper-danger">Bỏ</button></form></td>
           </tr>{% endfor %}</tbody></table></div>
@@ -41,11 +42,12 @@
         {% csrf_token %}<input type="hidden" name="action" value="extend">
         <div class="paper-form-grid">
           <label>Tài khoản<input name="username" maxlength="150" required autocomplete="off"></label>
-          <label>Thêm phút<input type="number" name="minutes" min="0" max="1440" value="0"></label>
-          {% if delivery.lesson_id %}<label>Thêm lượt<input type="number" name="attempts" min="0" max="100" value="0"></label>{% endif %}
-          <label>Đóng riêng lúc<input type="datetime-local" name="close_at"></label>
+          {% if not delivery.contest_id %}<label>Thêm phút<input type="number" name="minutes" min="0" max="1440" value="0"></label>{% endif %}
+          {% if delivery.lesson_id %}<label>Thêm lượt làm<input type="number" name="attempts" min="0" max="100" value="0"></label>{% endif %}
+          {% if listening %}<label>Thêm lượt nghe<input type="number" name="plays" min="0" max="20" value="0"></label>{% endif %}
+          {% if not delivery.contest_id %}<label>Đóng riêng lúc<input type="datetime-local" name="close_at"></label>{% endif %}
         </div>
-        <p class="pe-meta">Bài đang làm nhận hạn mới ở lần lưu kế tiếp. Giờ đóng riêng chỉ có tác dụng khi lần giao có giờ đóng.</p>
+        <p class="pe-meta">{% if delivery.contest_id %}Dùng khi thí sinh báo lỗi âm thanh. Thí sinh tải lại trang để thấy lượt mới.{% else %}Bài đang làm nhận hạn mới ở lần lưu kế tiếp, lượt nghe mới khi tải lại trang. Giờ đóng riêng chỉ có tác dụng khi lần giao có giờ đóng.{% endif %}</p>
         <div class="paper-inline"><button type="submit">Gia hạn</button></div>
       </form>
     </section>

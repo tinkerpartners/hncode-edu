@@ -670,14 +670,23 @@
         const show = text => { note.textContent = text; };
         button.disabled = left < 1;
         if (left < 1) show('Đã hết lượt nghe');
+        // Safari allows sound only from a tap: the element is started inside it.
+        const SILENT = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
         button.addEventListener('click', async () => {
             button.disabled = true;
+            if (!sound) {
+                sound = new Audio();
+                sound.src = SILENT;
+                sound.play().catch(() => {});
+            }
             try {
-                if (!sound) {
+                if (!sound.dataset.ready) {
                     show('Đang tải bài nghe…');
                     const response = await fetch(box.dataset.audio, {credentials: 'same-origin'});
                     if (!response.ok) throw new Error('Chưa tải được bài nghe. Bấm nghe để thử lại.');
-                    sound = new Audio(URL.createObjectURL(await response.blob()));
+                    sound.pause();
+                    sound.src = URL.createObjectURL(await response.blob());
+                    sound.dataset.ready = '1';
                     sound.addEventListener('timeupdate', () => { if (sound.duration) bar.value = sound.currentTime / sound.duration; });
                     sound.addEventListener('ended', () => {
                         bar.value = 0;
@@ -685,22 +694,28 @@
                         show(left < 1 ? 'Đã hết lượt nghe' : 'Còn ' + left + ' lượt');
                     });
                 }
-                // The turn is counted only once the recording is ready to play.
-                if (preview) { sound.currentTime = 0; await sound.play(); button.disabled = false; show('Đang phát'); return; }
-                const response = await fetch(root.dataset.endpoint, {
-                    method: 'POST', credentials: 'same-origin',
-                    headers: {'Content-Type': 'application/json', 'X-CSRFToken': token()},
-                    body: JSON.stringify({play: box.dataset.key}),
-                });
-                const result = await response.json();
-                if (result.result) { window.location.assign(result.result); return; }
-                if (!response.ok) { left = 0; throw new Error(result.error); }
-                left = result.left;
                 sound.currentTime = 0;
+                // A turn is counted only once the recording really plays.
                 await sound.play();
-                show('Đang phát · còn ' + left + ' lượt');
+                if (preview) { button.disabled = false; show('Đang phát'); return; }
+                let result;
+                try {
+                    const response = await fetch(root.dataset.endpoint, {
+                        method: 'POST', credentials: 'same-origin',
+                        headers: {'Content-Type': 'application/json', 'X-CSRFToken': token()},
+                        body: JSON.stringify({play: box.dataset.key}),
+                    });
+                    result = await response.json();
+                    if (result.result) { window.location.assign(result.result); return; }
+                    if (!response.ok) { left = 0; throw new Error(result.error); }
+                } catch (error) {
+                    sound.pause();
+                    throw new Error(error.message || 'Chưa ghi được lượt nghe. Kiểm tra mạng rồi bấm nghe lại.');
+                }
+                left = result.left;
+                show('Đang phát' + (left === null ? '' : ' · còn ' + left + ' lượt'));
             } catch (error) {
-                show(error.message || 'Chưa phát được bài nghe.');
+                show(error.message || 'Chưa phát được bài nghe. Bấm nghe lại.');
                 button.disabled = left < 1;
             }
         });

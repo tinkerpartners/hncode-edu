@@ -161,8 +161,6 @@ def _save_rules(request, quiz, delivery):
 
 
 def _extend(request, delivery):
-    if delivery.contest_id:
-        raise PaperError("Contest dùng giờ của ca thi.")
     name = request.POST.get("username", "").strip()
     profile = Profile.objects.filter(user__username=name).first()
     if profile is None:
@@ -170,10 +168,14 @@ def _extend(request, delivery):
     values = {
         "minutes": whole(request.POST.get("minutes") or 0, 0, 1440, "Số phút"),
         "attempts": whole(request.POST.get("attempts") or 0, 0, 100, "Số lượt"),
+        "plays": whole(request.POST.get("plays") or 0, 0, 20, "Số lượt nghe"),
         "close_at": moment(request.POST.get("close_at"), "Giờ đóng riêng"),
     }
+    if delivery.contest_id:
+        # A contest keeps its own clock; only listening can be granted.
+        values.update(minutes=0, attempts=0, close_at=None)
     if not any(values.values()):
-        raise PaperError("Nhập số phút, số lượt hoặc giờ đóng riêng.")
+        raise PaperError("Nhập số phút, lượt làm, lượt nghe hoặc giờ đóng riêng.")
     QuizPaperExtension.objects.update_or_create(
         delivery=delivery, user=profile, defaults=values
     )

@@ -46,10 +46,12 @@ def start_session(quiz, participation=None, *, delivery=None, profile=None):
             pk=participation.pk
         )
         current = timezone.now()
+        start = participation.real_start if participation.virtual else None
+        start = start or participation.contest.start_time
         if (
-            participation.virtual
+            participation.spectate
             or participation.is_disqualified
-            or not participation.contest.start_time <= current < participation.end_time
+            or not start <= current < participation.end_time
         ):
             raise PaperError("Ca thi không mở cho lượt làm này.")
         profile = participation.user

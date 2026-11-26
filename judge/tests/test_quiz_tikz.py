@@ -86,6 +86,7 @@ class DrawingScanTest(SimpleTestCase):
             self.assertEqual((images, list(problems)), ({0: b"a"}, [1]))
 
 
+@override_settings(QUIZ_JOBS_ASYNC=False)
 class DrawingViewTest(TestCase):
     setUpTestData = classmethod(paper_tests.PaperContestTest.setUpTestData.__func__)
     setUp = paper_tests.PaperContestTest.setUp

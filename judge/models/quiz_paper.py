@@ -1,4 +1,5 @@
 from decimal import Decimal, InvalidOperation
+from uuid import uuid4
 
 from django.db import models
 from django.db.models import Q
@@ -142,6 +143,7 @@ class QuizPaperExtension(models.Model):
     user = models.ForeignKey("Profile", on_delete=models.CASCADE, related_name="+")
     minutes = models.PositiveSmallIntegerField(default=0)
     attempts = models.PositiveSmallIntegerField(default=0)
+    plays = models.PositiveSmallIntegerField(default=0, db_default=0)
     close_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
@@ -169,6 +171,19 @@ class QuizPaperRegrade(models.Model):
 
     class Meta:
         ordering = ["-pk"]
+
+
+class QuizPaperJob(models.Model):
+    """A long task (TeX, AI) run by a worker so that it holds no web process."""
+
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    owner = models.ForeignKey("Profile", on_delete=models.CASCADE, related_name="+")
+    quiz = models.ForeignKey("Quiz", on_delete=models.CASCADE, related_name="+")
+    action = models.CharField(max_length=10)
+    state = models.CharField(max_length=10, default="queued")
+    created = models.DateTimeField(auto_now_add=True, db_index=True)
+    payload = models.BinaryField()
+    result = models.BinaryField(null=True)
 
 
 class QuizPaperAsset(models.Model):

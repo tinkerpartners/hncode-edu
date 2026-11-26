@@ -96,6 +96,7 @@ class AnswerSheetTest(SimpleTestCase):
 
 
 @override_settings(QUIZ_TIKZ_URL="http://tex.invalid/")
+@override_settings(QUIZ_JOBS_ASYNC=False)
 class ProjectCompileTest(TestCase):
     setUpTestData = classmethod(paper_tests.PaperContestTest.setUpTestData.__func__)
     route = paper_tests.PaperContestTest.route

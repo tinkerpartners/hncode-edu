@@ -1,17 +1,22 @@
 from base64 import b64encode
 import io
 import json
+import logging
+import os
 import re
+import zlib
 from contextlib import contextmanager
 from copy import deepcopy
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import PurePath
 from secrets import token_hex
+from types import SimpleNamespace
 from uuid import UUID, uuid4, uuid5
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from bs4 import BeautifulSoup, NavigableString
+from celery.exceptions import SoftTimeLimitExceeded
 from django.conf import settings as site_settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -59,6 +64,7 @@ from judge.models import (
     QuizPaperBankItem,
     QuizPaperDelivery,
     QuizPaperDraft,
+    QuizPaperJob,
     QuizPaperSession,
     QuizPaperVersion,
     QuizAttempt,
@@ -1174,6 +1180,7 @@ def _intake(data):
     return quiz_intake.inspect(raw, key)
 
 
+logger = logging.getLogger(__name__)
 PRINT_FILE = "de-in.tex"
 
 
@@ -1411,6 +1418,91 @@ def _drawing_files(quiz, images, wanted):
     return files
 
 
+JOBS = {
+    "compile": lambda request, quiz, data: _compile_project(request, quiz, data),
+    "ai": lambda request, quiz, data: _ai(request, quiz, data),
+    "print": lambda request, quiz, data: _print_paper(request, quiz, data),
+    "tikz": lambda request, quiz, data: _render_drawings(request, quiz, data),
+}
+
+
+def _pack(value):
+    return zlib.compress(json.dumps(value).encode(), 3)
+
+
+def _unpack(raw):
+    return json.loads(zlib.decompress(bytes(raw)))
+
+
+def _queue(request, quiz, data):
+    from judge.tasks.quiz_paper import run_quiz_job
+
+    if len(json.dumps(data)) > 8_000_000:
+        raise PaperError("Nội dung quá lớn để xử lý.")
+    waiting = QuizPaperJob.objects.filter(
+        owner=request.profile, state__in=("queued", "running")
+    )
+    if waiting.count() >= 6:
+        raise PaperError("Đang có nhiều việc chờ xử lý. Chờ xong rồi thử lại.")
+    job = QuizPaperJob.objects.create(
+        owner=request.profile, quiz=quiz, action=data["action"], payload=_pack(data)
+    )
+    queue = getattr(site_settings, "QUIZ_JOB_QUEUE", None) or os.environ.get(
+        "QUIZ_JOB_QUEUE"
+    )
+    transaction.on_commit(
+        lambda: run_quiz_job.apply_async(
+            (str(job.pk),), **({"queue": queue} if queue else {})
+        )
+    )
+    return {"job": str(job.pk)}
+
+
+def _job_state(request, pk):
+    try:
+        job = QuizPaperJob.objects.get(pk=UUID(str(pk)), owner=request.profile)
+    except (ValueError, QuizPaperJob.DoesNotExist):
+        return json_error("Không còn việc này. Thử lại.", 404)
+    if job.state in ("queued", "running"):
+        return private(JsonResponse({"job": str(job.pk), "state": job.state}))
+    result = _unpack(job.result)
+    job.delete()
+    if job.state == "error":
+        return json_error(result.get("error", "Chưa xử lý được. Thử lại."))
+    return private(JsonResponse(result))
+
+
+def run_job(pk):
+    """Run one queued job in a worker, with the rights of the person who asked."""
+    updated = QuizPaperJob.objects.filter(pk=pk, state="queued").update(state="running")
+    job = (
+        QuizPaperJob.objects.select_related("owner__user", "quiz").filter(pk=pk).first()
+    )
+    if not updated or job is None:
+        return
+    owner = job.owner
+    request = SimpleNamespace(user=owner.user, profile=owner)
+    try:
+        if not job.quiz.is_editable_by(owner.user):
+            raise PermissionDenied
+        result, state = (
+            JOBS[job.action](request, job.quiz, _unpack(job.payload)),
+            "done",
+        )
+    except (PaperError, AttributeError) as err:
+        result, state = {"error": str(err)}, "error"
+    except PermissionDenied:
+        result, state = {"error": "Bạn không còn quyền sửa đề này."}, "error"
+    except SoftTimeLimitExceeded:
+        result, state = {
+            "error": "Xử lý quá lâu. Thử lại với nội dung ngắn hơn."
+        }, "error"
+    except Exception:
+        logger.exception("Quiz job %s failed", pk)
+        result, state = {"error": "Chưa xử lý được. Thử lại sau."}, "error"
+    QuizPaperJob.objects.filter(pk=pk).update(state=state, result=_pack(result))
+
+
 def _text_view(data):
     """Show draft sections as plain exam text, or read edited text back."""
     old = data.get("sections")
@@ -1431,16 +1523,21 @@ def save(request, code):
     editor(request, quiz)
     try:
         data = payload(request)
-        if data.get("action") == "compile":
-            return private(JsonResponse(_compile_project(request, quiz, data)))
-        if data.get("action") == "ai":
-            return private(JsonResponse(_ai(request, quiz, data)))
-        if data.get("action") == "intake":
+        action = data.get("action")
+        if action == "job":
+            return _job_state(request, data.get("id"))
+        if action in JOBS:
+            if action == "ai" and not can_use_ai_features(request.user):
+                raise PermissionDenied
+            if action == "ai" and not quiz_ai.enabled():
+                raise PaperError("Máy chủ chưa bật AI.")
+            if getattr(site_settings, "QUIZ_JOBS_ASYNC", False) and not (
+                action == "print" and data.get("want") == "tex"
+            ):
+                return private(JsonResponse(_queue(request, quiz, data)))
+            return private(JsonResponse(JOBS[action](request, quiz, data)))
+        if action == "intake":
             return private(JsonResponse(_intake(data)))
-        if data.get("action") == "print":
-            return private(JsonResponse(_print_paper(request, quiz, data)))
-        if data.get("action") == "tikz":
-            return private(JsonResponse(_render_drawings(request, quiz, data)))
         if data.get("action") in {"to_text", "from_text"}:
             return private(JsonResponse(_text_view(data)))
         if data.get("action") == "render":
@@ -2357,7 +2454,7 @@ def _participation(request, quiz):
     if (
         not getattr(request, "in_contest", False)
         or participation is None
-        or participation.virtual
+        or participation.spectate
     ):
         return None
     if not ContestProblem.objects.filter(
@@ -2652,6 +2749,8 @@ def display(
             }
             if group.get("audio"):
                 plays = group["audio"]["plays"]
+                if plays:
+                    plays += layout.get(PLAYS + "+", 0)
                 used = layout.get(PLAYS, {}).get(f"{section['id']}/{gid}", 0)
                 block["audio"] = {
                     "key": f"{section['id']}/{gid}",
@@ -2760,7 +2859,7 @@ def take(request, code, pk):
         sections=display(
             quiz,
             session.version.data,
-            session.layout,
+            _with_extra_plays(session),
             session.answers,
             work_session=session.pk,
         ),
@@ -2770,6 +2869,13 @@ def take(request, code, pk):
             else None
         ),
     )
+
+
+def _with_extra_plays(session):
+    extension = extension_for(session.delivery, session.attempt.user)
+    if not extension or not extension.plays:
+        return session.layout
+    return {**session.layout, PLAYS + "+": extension.plays}
 
 
 def _count_play(session, key):
@@ -2785,6 +2891,9 @@ def _count_play(session, key):
     )
     if limit is None:
         raise PaperError("Bài nghe không thuộc đề của bạn.")
+    extension = extension_for(session.delivery, session.attempt.user)
+    if limit and extension:
+        limit += extension.plays
     counts = session.layout.setdefault(PLAYS, {})
     used = counts.get(key, 0)
     if limit and used >= limit:
@@ -2938,13 +3047,16 @@ def _visible(request, quiz, session, slot=None):
         )
     if not session.attempt.contest_participation_id:
         return not getattr(request, "in_contest", False)
-    contest = session.attempt.contest_participation.contest
+    participation = session.attempt.contest_participation
+    contest = participation.contest
     if contest.is_editable_by(request.user):
         return True
+    # A practice run of a past contest ends with the person's own clock.
+    over = participation.ended if participation.virtual else contest.ended
     if slot is not None:
-        return timezone.now() >= contest.end_time and not slot.is_result_hidden
+        return over and not slot.is_result_hidden
     return (
-        timezone.now() >= contest.end_time
+        over
         and ContestProblem.objects.filter(
             quiz=quiz,
             contest=contest,
@@ -3177,7 +3289,31 @@ def asset(request, code, token):
         ):
             raise Http404
     record = get_object_or_404(QuizPaperAsset, quiz=quiz, token=token)
-    response = HttpResponse(bytes(record.content), content_type=record.mime)
+    content = bytes(record.content)
+    wanted = re.fullmatch(
+        r"bytes=(\d{0,12})-(\d{0,12})", request.headers.get("Range", "")
+    )
+    if wanted and record.mime.startswith("audio/") and (wanted[1] or wanted[2]):
+        size = len(content)
+        if wanted[1]:
+            first = int(wanted[1])
+            last = min(int(wanted[2]) if wanted[2] else size - 1, size - 1)
+        else:
+            first, last = max(0, size - int(wanted[2])), size - 1
+        if first > last or first >= size:
+            refused = HttpResponse(status=416)
+            refused["Content-Range"] = f"bytes */{size}"
+            return private(refused)
+        response = HttpResponse(
+            content[first : last + 1], status=206, content_type=record.mime
+        )
+        response["Content-Range"] = f"bytes {first}-{last}/{size}"
+        response["Accept-Ranges"] = "bytes"
+        response["X-Content-Type-Options"] = "nosniff"
+        return private(response)
+    response = HttpResponse(content, content_type=record.mime)
+    if record.mime.startswith("audio/"):
+        response["Accept-Ranges"] = "bytes"
     response["X-Content-Type-Options"] = "nosniff"
     return private(response)
 

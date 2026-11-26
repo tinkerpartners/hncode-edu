@@ -100,10 +100,19 @@ def _attempt_data(rows, participation):
 
 def _paper_entries(request, contest, papers, participation):
     sessions = {}
-    live = participation is not None and participation.live and not participation.ended
+    live = (
+        participation is not None
+        and not participation.spectate
+        and not participation.ended
+    )
     if request.user.is_authenticated and (live or contest.ended):
         queries = QuizPaperSession.objects.filter(
             attempt__contest_participation__contest=contest,
+            **(
+                {"attempt__contest_participation": participation}
+                if participation is not None
+                else {}
+            ),
             attempt__user=request.profile,
             attempt__quiz_id__in=[row.quiz_id for row in papers],
         )

@@ -941,6 +941,11 @@
 
     function answerLine(q) {
         if (q.kind === 'TF') return q.key?.[0] === 'true' ? 'Đúng' : q.key?.[0] === 'false' ? 'Sai' : '';
+        // Choices are read by the letter the paper shows.
+        if (['MC', 'MA'].includes(q.kind) && Array.isArray(q.key)) {
+            const ids = (q.options || []).map(o => o.id);
+            return q.key.map(id => ids.includes(id) ? String.fromCharCode(65 + ids.indexOf(id)) : id).join(', ');
+        }
         return keyText(q);
     }
 
@@ -1715,6 +1720,15 @@
         let result;
         try { result = await response.json(); } catch { throw new Error('Máy chủ không trả về dữ liệu. Vui lòng thử lại.'); }
         if (!response.ok) throw Object.assign(new Error(result.error || 'Thao tác chưa hoàn tất.'), {status: response.status});
+        // Compiling and AI run in a worker; ask until the answer is ready.
+        if (result.job && data?.action !== 'job') {
+            for (let wait = 800, waited = 0; waited < 360000; waited += wait, wait = Math.min(wait * 1.4, 3000)) {
+                await new Promise(done => setTimeout(done, wait));
+                const state = await api(url, {action: 'job', id: result.job});
+                if (!state.job) return state;
+            }
+            throw new Error('Việc xử lý quá lâu. Thử lại sau.');
+        }
         return result;
     }
 

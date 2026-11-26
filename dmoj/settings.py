@@ -673,7 +673,10 @@ QUIZ_AI_ENABLED = False
 QUIZ_AI_MODEL = "openai/gpt-6-luna"
 QUIZ_AI_CHECK_MODEL = "openai/gpt-6-sol"
 QUIZ_AI_USD_PER_DAY = 5
-# AI and TeX answer inside a web request, so only this many run at once.
+# TeX and AI run in Celery so that they never hold a web process. Without a
+# worker, set False: they then run inside the request, a few at a time.
+QUIZ_JOBS_ASYNC = True
+QUIZ_JOB_QUEUE = None
 QUIZ_HEAVY_SLOTS = 2
 STANDARDIZATION_LLM_EFFORT = "medium"  # low | medium | high | xhigh | max
 STANDARDIZATION_LLM_TIMEOUT = 300  # seconds per request
