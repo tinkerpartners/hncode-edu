@@ -1,7 +1,7 @@
 {% extends "quiz/workspace.html" %}
 {% from "quiz/paper/import-guide.html" import import_guide, label_fields, template_picker, source_fields with context %}
 {% set workspace_tab = 'questions' if mode in ('bank', 'saved') else 'papers' %}
-{% block media %}{{ super() }}<link rel="stylesheet" href="{{ static('quiz_import_table.css') }}?v=20261126whole1">{% endblock %}
+{% block media %}{{ super() }}<link rel="stylesheet" href="{{ static('quiz_import_table.css') }}?v=20261126optin1">{% endblock %}
 {% block js_media %}<script defer src="{{ static('quiz_import_table.js') }}?v=20261126import"></script>{% endblock %}
 {% block workspace_actions %}
   {% if mode in ('bank', 'saved') %}<a class="paper-button" href="{{ url('question_bank_list') }}">{{ _("Về Ngân hàng") }}</a>
@@ -43,7 +43,7 @@
       </div>
       {% if quiz %}<p class="quiz-import-note">Nội dung đã lưu trong bản nháp. Sửa nội dung, đáp án, điểm và lời giải tại đây. Mở trình soạn để chỉnh bố cục và giao bài.</p>{% endif %}
       <p class="pe-meta">“Đủ cấu trúc” chỉ xác nhận định dạng và dữ liệu bắt buộc; giáo viên cần kiểm tra tính đúng của đề, đáp án và lời giải.</p>
-      {% if autocheck is defined %}<section class="quiz-import-auto" aria-label="Rà soát tự động"><div><strong>Đã tự rà soát cấu trúc — không dùng API</strong><p>{{ autocheck.missing }} câu thiếu đáp án · {{ autocheck.source }} câu cần đối chiếu nguồn · {{ autocheck.structure }} câu lỗi cấu trúc / trùng phương án · {{ autocheck.multipart }} câu nhiều ý nhưng chỉ một ô trả lời</p></div><a class="paper-button" href="{{ url('paper_edit', quiz.code) }}?review=1">AI tự chỉnh và rà toàn đề</a></section>{% endif %}
+      {% if autocheck is defined %}<section class="quiz-import-auto" aria-label="Rà soát tự động"><div><strong>Đã tự rà soát cấu trúc — không dùng API</strong><p>{{ autocheck.missing }} câu thiếu đáp án · {{ autocheck.source }} câu cần đối chiếu nguồn · {{ autocheck.structure }} câu lỗi cấu trúc / trùng phương án · {{ autocheck.multipart }} câu nhiều ý nhưng chỉ một ô trả lời</p></div><a class="paper-button" href="{{ url('paper_edit', quiz.code) }}">Xem và sửa đề</a></section>{% endif %}
       {% set errors = rows|selectattr('error')|list %}{% if errors %}<section class="paper-card paper-form" role="alert" aria-label="{{ _('Cần sửa trước khi giao') }}"><strong>{{ errors|length }} {{ _('mục cần sửa') }}</strong><div class="paper-inline">{% for row in errors %}<button type="button" data-import-open="{{ row.index }}">{{ row.part }} · {{ row['items'][0].id if row['items'] else row.index + 1 }}</button>{% endfor %}</div></section>{% endif %}
       {% if structure %}<p class="paper-error" role="status">{{ structure }}</p>{% endif %}
       {% if staged %}{% for warning in staged.warnings %}<p class="paper-error">{{ warning }}</p>{% endfor %}{% endif %}

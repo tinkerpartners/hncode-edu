@@ -73,14 +73,14 @@ window.quizReview = ({root, data, element, action, api, message, paint, paintAll
             tools.append(element('strong','Đang xử lý '+batch.done+'/'+batch.total),action(batch.stop?'Đang dừng…':'Dừng sau câu này',()=>{batch.stop=true;show();},'pr-batch-stop'));
         } else {
             if (ai) {
-                tools.append(action('AI tự chỉnh toàn đề',()=>runAll(),'paper-primary'));
+                tools.append(action('AI rà soát toàn đề',()=>runAll(),'paper-primary'));
                 if(all.some(uncertain)) tools.append(action('AI thử lại các câu còn lưu ý',()=>runAll(true),'paper-quiet'));
             }
             tools.append(action('Xem toàn đề và đáp án',viewWhole),action('Nhật ký sửa đổi',()=>logs(),'paper-quiet'));
         }
         box.append(tools);
-        box.append(element('p','AI tự lưu vào bản nháp và ghi trước/sau trên máy chủ. Các phiên bản đã giao và điểm học sinh được giữ. Có thể dừng rồi chạy tiếp; câu không đổi được dùng lại kết quả.','pe-meta'));
-        if (!batch) {
+        box.append(element('p','Tải đề lên, xem và sửa trước. AI chỉ chạy khi bạn bấm nút AI rà soát. Khi chạy, AI tự chỉnh bản nháp và ghi nhật ký trước/sau; bạn xem lại toàn đề ở bước cuối.','pe-meta'));
+        if (!batch && all.some(q=>q.ai_auto || q.import_issues?.length)) {
             const confirmation=element('label',null,'paper-check');
             const check=element('input');check.type='checkbox';
             confirmation.append(check,element('span','Tôi đã xem toàn bộ đề, đáp án và các lưu ý; đã sửa những chỗ cần thiết.'));
@@ -149,5 +149,5 @@ window.quizReview = ({root, data, element, action, api, message, paint, paintAll
         }
         return pane;
     }
-    return {state,visible,labels,render(pane,q){window.quizReview.current=q;const top=pane.scrollTop;pane.replaceChildren(panel(q));pane.scrollTop=top;paintAll(pane);}};
+    return {state,visible,labels,start:()=>runAll(),render(pane,q){window.quizReview.current=q;const top=pane.scrollTop;pane.replaceChildren(panel(q));pane.scrollTop=top;paintAll(pane);}};
 };

@@ -2449,6 +2449,12 @@
         edit: q => { selected = q; setScope('q'); openQuestion(q); },
         show: () => { if (scope === 'r') { review.render(byId('paper-pane'), selected); refreshOutline(); } },
     });
+    byId('paper-ai-review')?.addEventListener('click', () => {
+        if (textPending) { message('Nhận phần văn bản đang sửa trước khi nhờ AI rà soát.', true); return; }
+        showTab('questions');
+        setScope('r');
+        review.start();
+    });
     root.addEventListener('click', event => {
         if (!autoBusy || event.target.closest('.pr-batch-stop')) return;
         event.preventDefault(); event.stopImmediatePropagation();

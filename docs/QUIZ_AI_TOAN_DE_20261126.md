@@ -9,18 +9,29 @@ của bản đó vẫn được tận dụng.
 ## Quy trình người dùng
 
 1. Nhập cả đề từ Word `.docx`, Markdown, LaTeX hoặc ZIP project như hiện có.
-2. Tại bảng rà chọn **AI tự chỉnh và rà toàn đề**. Trong trình soạn có cùng
-   mục **Soạn nâng cao → AI và rà toàn đề**.
-3. Bấm **AI tự chỉnh toàn đề** một lần. Hệ thống xử lý lần lượt toàn bộ câu,
+2. Chọn **Xem và sửa đề**, đọc đề và đáp án, chỉnh trực tiếp nếu cần. **AI là
+   tùy chọn**: tải tệp, mở đề và xem trước không chạy AI, không tốn API. Đề đủ
+   dữ liệu có thể dùng theo quy trình hiện có mà không cần chạy AI.
+3. Khi cần hỗ trợ, bấm **AI rà soát** trên thanh công cụ một lần. Hệ thống
+   mở phần rà soát và xử lý lần lượt toàn bộ câu,
    tự cập nhật **bản nháp đã lưu trên máy chủ**, không yêu cầu nhận từng câu.
-4. Xem **AI đã chỉnh**, **Cần xem lại**, **Nhật ký sửa đổi** hoặc **Xem toàn đề
+4. Nếu đã chạy AI, xem **AI đã chỉnh**, **Cần xem lại**, **Nhật ký sửa đổi** hoặc **Xem toàn đề
    và đáp án**. Có thể mở và sửa trực tiếp câu cần sửa như trình soạn thường.
-5. Sau khi kiểm tra, tích xác nhận và bấm **Xác nhận đã xem lại toàn đề** một
+5. Sau lượt AI và khi đã kiểm tra, tích xác nhận và bấm **Xác nhận đã xem lại toàn đề** một
    lần. Sau đó giao bài theo quy trình hiện có.
 
 Đây là **xác nhận của giáo viên**, không phải AI tự công bố đề đã đúng 100%.
 Hệ thống kiểm dữ liệu bắt buộc trước khi xác nhận/giao; câu cần chấm máy phải
 có đáp án hợp lệ, các ảnh/công thức còn thiếu vẫn phải được bổ sung.
+
+Mục **Soạn nâng cao → Rà soát và nhật ký** chỉ mở không gian xem kết quả;
+không tự gọi AI. Tại đó có nút **AI rà soát toàn đề** để chủ động chạy khi cần.
+
+Kiểm tra cập nhật luồng tùy chọn: 57 test liên quan đạt; trình duyệt Chrome
+và WebKit tải thật cả ba loại tệp, mở đề, xem trước đều không gửi yêu cầu AI.
+Chỉ sau thao tác bấm **AI rà soát** mới có yêu cầu AI. Ca bấm nút dùng phản
+hồi thử để không phát sinh chi phí API; hồ sơ ở
+`D:/AI-Code/Build_HNCode/.local/qa/quiz-ai-optin-20261126/`.
 
 ## AI tự sửa những gì
 

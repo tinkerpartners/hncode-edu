@@ -8,6 +8,8 @@ from unittest.mock import patch
 from django.contrib.admin.models import LogEntry
 from django.core.cache import cache
 from django.test import TestCase, override_settings
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.urls import reverse
 
 from judge.tests import test_quiz_paper as paper_tests
 from judge.tests.test_quiz_ai import Fake, question, solved
@@ -387,3 +389,45 @@ class QuizAutoTest(TestCase):
             {"action": "ai", "task": "auto", "ref": "I/1", "revision": 2},
         ):
             self.assertEqual(self.post_json("save", payload).status_code, 403)
+
+    def test_upload_view_and_preview_do_not_require_or_call_ai(self):
+        from judge.models import Quiz
+        from judge.utils.quiz_templates import template_file
+
+        for kind in ("md", "docx", "tex"):
+            with self.subTest(kind=kind), patch.object(
+                quiz_ai, "get_provider", side_effect=AssertionError("AI must be opt-in")
+            ):
+                raw, name, _ = template_file("independent", kind)
+                response = self.client.post(
+                    reverse("paper_upload"),
+                    {
+                        "source": SimpleUploadedFile(name, raw),
+                        "title": "Optional AI " + kind,
+                    },
+                )
+                self.assertEqual(response.status_code, 302)
+                quiz = Quiz.objects.get(title="Optional AI " + kind)
+                self.assertFalse(
+                    any(
+                        q.get("ai_auto")
+                        for _, _, _, q in auto.entries(quiz.paper_draft.data)
+                    )
+                )
+                self.assertContains(
+                    self.client.get(reverse("paper_edit", args=[quiz.code])),
+                    'id="paper-ai-review"',
+                )
+                self.assertEqual(
+                    self.client.post(
+                        reverse("paper_save", args=[quiz.code]),
+                        {
+                            "action": "preview",
+                            "title": quiz.title,
+                            "description": "",
+                            "paper": quiz.paper_draft.data,
+                        },
+                        content_type="application/json",
+                    ).status_code,
+                    200,
+                )
