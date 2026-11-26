@@ -1,6 +1,6 @@
 {% extends "quiz/paper/base.html" %}
 {% from "quiz/workspace-nav.html" import workspace_nav with context %}
-{% block media %}{{ super() }}<link rel="stylesheet" href="{{ static('quiz_workspace.css') }}?v=20261126ux1">{% endblock %}
+{% block media %}{{ super() }}<link rel="stylesheet" href="{{ static('quiz_workspace.css') }}?v=20261126ui">{% endblock %}
 {% block paper_content %}
   <div class="quiz-workspace">
     {{ workspace_nav(workspace_tab|default(page_type), 'paper-workspace-nav', page_type == 'grading' or (pending_grading_count is defined and pending_grading_count > 0)) }}

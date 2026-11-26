@@ -521,10 +521,17 @@
         const side = pages[current]?.groups[0].querySelector('.paper-side');
         button.hidden = true;
         if (!side || !pages[current].split || !window.IntersectionObserver) return;
-        sideWatch = new IntersectionObserver(([entry]) => {
-            if (!side.classList.contains('is-sheet')) button.hidden = wide.matches || entry.isIntersecting;
+        const visibleQuestions = new Set();
+        sideWatch = new IntersectionObserver(entries => {
+            for (const entry of entries) {
+                if (entry.isIntersecting) visibleQuestions.add(entry.target);
+                else visibleQuestions.delete(entry.target);
+            }
+            // Keep the passage available while answering, even when its last
+            // few lines remain visible above a short question.
+            if (!side.classList.contains('is-sheet')) button.hidden = wide.matches || !visibleQuestions.size;
         }, {rootMargin: '-80px 0px'});
-        sideWatch.observe(side);
+        for (const question of pages[current].questions) sideWatch.observe(question);
     }
     wide.addEventListener?.('change', () => { closeSide(); showMap(false); watchSide(); updateStickyOffset(); });
     showMap(false);
@@ -555,6 +562,14 @@
     if (window.ResizeObserver) new ResizeObserver(() => { clearTimeout(fitTimer); fitTimer = setTimeout(fitOptions, 120); }).observe(examMain);
     document.fonts?.ready.then(() => fitOptions());
     window.addEventListener('load', () => setTimeout(fitOptions, 300));
+    for (const group of root.querySelectorAll('.paper-group.has-side')) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'paper-to-items';
+        button.textContent = 'Tới câu hỏi ↓';
+        button.addEventListener('click', () => jump(group.querySelector('.paper-question')));
+        group.querySelector('.paper-side').prepend(button);
+    }
     byId('paper-open-side').addEventListener('click', event => {
         const side = pages[current].groups[0].querySelector('.paper-side');
         if (side.classList.contains('is-sheet')) { closeSide(); return; }
@@ -715,7 +730,11 @@
                 left = result.left;
                 show('Đang phát' + (left === null ? '' : ' · còn ' + left + ' lượt'));
             } catch (error) {
-                show(error.message || 'Chưa phát được bài nghe. Bấm nghe lại.');
+                show(error.name === 'NotSupportedError'
+                    ? 'Trình duyệt chưa phát được tệp âm thanh này. Hãy báo giáo viên để kiểm tra tệp.'
+                    : error.name === 'NotAllowedError'
+                        ? 'Trình duyệt cần thêm một lần bấm để phát âm thanh. Bấm Nghe bài để thử lại.'
+                        : (error.message || 'Chưa phát được bài nghe. Bấm nghe lại.'));
                 button.disabled = left < 1;
             }
         });

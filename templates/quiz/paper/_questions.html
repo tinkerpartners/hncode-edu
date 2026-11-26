@@ -20,11 +20,11 @@
         {% for q in block['items'] %}
           {% set key = q.key %}
           <article class="paper-question" id="question-{{ q.ordinal }}" data-key="{{ key }}" data-kind="{{ q.kind }}" data-number="{{ q.ordinal }}" tabindex="-1">
-            <header><strong class="paper-number">{{ _("Câu") }} {{ q.ordinal }}</strong><span>{{ (q.points ~ '').replace('.', ',') }} điểm</span>{% if interactive %}{% if q.kind in ('MC', 'TF') %}<button class="paper-quiet paper-clear" type="button">Bỏ chọn</button>{% endif %}<button type="button" class="paper-flag" aria-label="Đánh dấu xem lại câu {{ q.ordinal }}" aria-pressed="false"><b aria-hidden="true">⚑</b></button>{% endif %}</header>
-            <div class="paper-body">{{ q.body_html|safe }}</div>
+            <header><strong class="paper-number" id="question-number-{{ q.ordinal }}">{{ _("Câu") }} {{ q.ordinal }}</strong><span>{{ (q.points ~ '').replace('.', ',') }} điểm</span>{% if interactive %}{% if q.kind in ('MC', 'TF') %}<button class="paper-quiet paper-clear" type="button">Bỏ chọn</button>{% endif %}<button type="button" class="paper-flag" aria-label="Đánh dấu xem lại câu {{ q.ordinal }}" aria-pressed="false"><b aria-hidden="true">⚑</b></button>{% endif %}</header>
+            <div class="paper-body" id="question-body-{{ q.ordinal }}">{{ q.body_html|safe }}</div>
             {% if interactive %}
               {% if q.kind in ('MC', 'MA', 'TF') %}
-                <div class="paper-option-list">{% for option in q.options %}
+                <div class="paper-option-list" role="group" aria-labelledby="question-number-{{ q.ordinal }} question-body-{{ q.ordinal }}">{% for option in q.options %}
                   <label class="paper-option"><input type="{{ 'checkbox' if q.kind == 'MA' else 'radio' }}" name="{{ key }}" value="{{ option.id }}" {% if q.answer and option.id in q.answer %}checked{% endif %}>{% if q.kind != 'TF' and not q.bare %}<span class="paper-letter">{{ 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[loop.index0] }}</span>{% endif %}{{ option.html|safe }}</label>
                 {% endfor %}</div>
               {% elif q.kind in ('TG', 'MT') %}

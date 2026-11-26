@@ -229,3 +229,6 @@ Ctrl+S lưu, Ctrl+B/I/U định dạng, Ctrl+M công thức, Ctrl+Enter thêm c�
 [Hướng dẫn giáo viên: Word, Markdown, LaTeX/Overleaf](QUIZ_NHAP_DE_HUONG_DAN.md).
 Có 12 tệp mẫu theo ba cấu trúc, bảng rà theo phần và xác nhận trước khi bổ sung
 hoặc thay toàn bộ bản nháp. [Bàn giao và hồ sơ kiểm thử](QUIZ_NHAP_DE_BAN_GIAO_20261126.md).
+
+Rà font chữ, bảng, điều khiển và màn hình làm bài:
+[Báo cáo giao diện ngày 26/11/2026](QUIZ_RA_SOAT_GIAO_DIEN_20261126.md).

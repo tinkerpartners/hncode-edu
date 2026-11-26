@@ -31,8 +31,8 @@
     <div class="paper-map-numbers" id="paper-strip"></div>
     <div class="paper-inline"><button type="button" id="paper-prev" aria-label="Nhóm câu trước">←</button><button type="button" id="paper-next" class="paper-primary"><span></span></button></div>
   </nav>
-  <dialog id="paper-submit-dialog" class="paper-dialog">
-    <h2>Nộp toàn bộ bài?</h2><p id="paper-submit-summary"></p>
+  <dialog id="paper-submit-dialog" class="paper-dialog" aria-labelledby="paper-submit-title" aria-describedby="paper-submit-summary">
+    <h2 id="paper-submit-title">Nộp toàn bộ bài?</h2><p id="paper-submit-summary"></p>
     <div class="paper-inline"><button type="button" id="paper-return">{{ _("Tiếp tục làm") }}</button><button type="button" id="paper-confirm" class="paper-primary">Xác nhận nộp</button></div>
   </dialog>
 </div>

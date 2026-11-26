@@ -80,8 +80,10 @@
 .quiz-import-steps li { padding:.6rem .8rem; background:var(--paper-surface); border:1px solid var(--paper-line); border-radius:8px; color:var(--paper-muted); }
 .quiz-import-steps li[aria-current] { color:var(--paper-ink); border-color:var(--paper-accent); font-weight:650; }
 @media(max-width:740px) {
-    .quiz-status-tabs { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
-    .quiz-status-tabs a { justify-content:space-between; }
+    .quiz-status-tabs { display:flex; flex-wrap:nowrap; max-width:100%; overflow-x:auto; padding-bottom:.3rem; scrollbar-width:thin; }
+    .quiz-status-tabs a { flex:none; justify-content:space-between; white-space:nowrap; }
+    .quiz-workspace .quiz-workspace-filters { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .quiz-workspace .quiz-workspace-filters > label:first-child,.quiz-workspace .quiz-filter-actions { grid-column:1 / -1; }
     .quiz-table-summary span { flex-basis:100%; }
     .quiz-import-steps { gap:.4rem; }
     .quiz-import-steps li { flex:1 1 100%; }
