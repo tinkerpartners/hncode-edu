@@ -236,3 +236,7 @@ Rà font chữ, bảng, điều khiển và màn hình làm bài:
 [Bảng danh sách, bộ lọc và menu thao tác](QUIZ_BANG_VA_BO_LOC_20261126.md):
 tìm theo lĩnh vực, kiến thức, kỳ thi và bảng thi có sẵn; menu nổi không làm
 giãn hàng, bảng quản lý và luyện tập dùng cùng thiết kế.
+
+[AI và rà soát đề ngày 26/11/2026](QUIZ_AI_RA_SOAT_20261126.md): kiểm đầu ra
+theo cấu trúc thật, giữ đề gốc, tự phát hiện lỗi, lọc câu cần xử lý, gợi ý đáp
+án còn thiếu và hồ sơ thử Word/Markdown/LaTeX trên local.

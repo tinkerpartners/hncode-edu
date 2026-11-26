@@ -95,9 +95,9 @@ window.quizIntake = ({root, data, element, action, api, mark, byId, paint, paint
                 fix.disabled = !wrong.length;
                 head.append(fix, action('AI sửa cả đề', () => many(blocks.filter(b => b.kind !== 'end' && b.text.trim()), 'all'), 'paper-quiet'));
             }
-            const safe = offers.filter(b => !b.proposal.warnings.length);
+            const safe = offers.filter(b => b.proposal.safe === true);
             if (offers.length) {
-                const all = action('Nhận ' + safe.length + ' đề xuất không có cảnh báo', () => acceptAll(safe));
+                const all = action('Nhận ' + safe.length + ' đề xuất đã qua kiểm tra cấu trúc', () => acceptAll(safe));
                 all.disabled = !safe.length || Boolean(job);
                 head.append(all);
             }
@@ -414,15 +414,17 @@ window.quizIntake = ({root, data, element, action, api, mark, byId, paint, paint
     function offer(before, result, accept, drop) {
         const box = element('section', null, 'qi-offer');
         box.append(element('h3', 'Đề xuất của AI'));
-        if (result.same) {
-            box.append(element('p', 'Không có gì cần đổi.', 'pe-meta'), action('Đóng', drop, 'paper-quiet'));
-            return box;
-        }
         for (const text of result.warnings) box.append(element('p', text, 'paper-error'));
+        if (result.retried) box.append(element('p', 'AI đã thử sửa lại một lần từ đề gốc sau khi kiểm tra máy phát hiện khác biệt.', 'pe-meta'));
+        if (!result.safe) box.append(element('p', 'Cần đối chiếu đề gốc trước khi nhận. Đề xuất này không được nhận hàng loạt.', 'paper-error'));
         if (result.notes.length) {
             const notes = element('ul', null, 'pr-notes');
             for (const text of result.notes) notes.append(element('li', text));
             box.append(notes);
+        }
+        if (result.same) {
+            box.append(element('p', result.safe ? 'Không có gì cần đổi.' : 'AI giữ nguyên nội dung; vẫn cần kiểm tra các lưu ý trên.', 'pe-meta'), action('Đóng', drop, 'paper-quiet'));
+            return box;
         }
         const rows = element('div', null, 'qi-diff');
         for (const [sign, text] of diff(before.trim(), result.text.trim())) {
@@ -432,7 +434,7 @@ window.quizIntake = ({root, data, element, action, api, mark, byId, paint, paint
             rows.append(row);
         }
         const bar = element('div', null, 'paper-inline');
-        bar.append(action('Nhận', accept, 'paper-primary'), action('Bỏ', drop, 'paper-quiet'));
+        bar.append(action(result.safe ? 'Nhận' : 'Tôi đã đối chiếu — nhận bản nháp', accept, 'paper-primary'), action('Bỏ', drop, 'paper-quiet'));
         box.append(rows, bar);
         return box;
     }
@@ -493,6 +495,8 @@ window.quizIntake = ({root, data, element, action, api, mark, byId, paint, paint
             notes: done.flatMap(r => r.notes).slice(0, 12),
             warnings: [...new Set(done.flatMap(r => r.warnings))],
             same: done.every(r => r.same),
+            safe: done.every(r => r.safe === true),
+            retried: done.some(r => r.retried),
         };
     }
 

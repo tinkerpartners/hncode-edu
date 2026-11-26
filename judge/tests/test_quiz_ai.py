@@ -102,6 +102,239 @@ class QuizAITest(TestCase):
         self.assertEqual(len(fake.requests), 1)
         self.assertEqual(LLMUsageLedger.objects.get().step, "quiz_review")
 
+    def test_wrong_nested_schema_never_reaches_comparison(self):
+        for change in (
+            {"answers": "B"},
+            {"confidence": "certain"},
+            {"issues": [{"message": "x"}]},
+            {"extra": True},
+        ):
+            with self.subTest(change=change), self.assertRaisesMessage(
+                PaperError, "sai cấu trúc"
+            ):
+                self.review(Fake({**solved("B"), **change}), question())
+
+    def test_answer_contract_rejects_prose_unknown_boolean_and_bad_counts(self):
+        samples = [
+            (question(), ["The answer is B"]),
+            (question(), ["A", "B"]),
+            (question("TF", key=["false"]), ["unknown"]),
+            (question("TF", key=["false"]), ["Sai", "Đúng"]),
+            (question("OR", key=list("abcd")), ["0", "1", "2", "3"]),
+            (question("OR", key=list("abcd")), ["1", "1", "2", "3"]),
+            (question("SA", key=[["a"]], options=[]), ["a", "b"]),
+            (question("FB", key=[["a"], ["b"]], body="[[1]] [[2]]", options=[]), ["a"]),
+        ]
+        for q, values in samples:
+            with self.subTest(kind=q["kind"], values=values):
+                self.assertIsNone(quiz_ai._student(q, values))
+                self.assertFalse(quiz_ai._agrees(q, values))
+
+    def test_unclear_second_verdict_is_never_green(self):
+        q = question(explanation="Lời giải cần kiểm tra. " * 10)
+        result = self.review(Fake(solved("B"), judged("unclear")), q)
+        self.assertEqual(result["verdict"], "unclear")
+
+    def test_missing_key_proposal_is_checked_without_exposing_first_answer(self):
+        q = question(key=None)
+        fake = Fake(solved("B"), solved("B"))
+        result = self.review(fake, q)
+        self.assertEqual(result["verdict"], "proposed")
+        self.assertEqual(result["proposal_key"], ["b"])
+        self.assertIsNone(q["key"])
+        self.assertNotIn("Người giải độc lập", str(fake.requests[1].user))
+        self.assertEqual(fake.requests[1].model, "openai/gpt-6-sol")
+
+    def test_missing_key_disagreement_does_not_propose(self):
+        result = self.review(Fake(solved("B"), solved("C")), question(key=None))
+        self.assertEqual(result["verdict"], "unclear")
+        self.assertIsNone(result["proposal_key"])
+
+    def test_missing_answer_proposals_validate_all_machine_graded_kinds(self):
+        options = [{"id": x, "text": x.upper()} for x in "abcd"]
+        cases = [
+            (question("MC", key=None), ["B"], ["b"]),
+            (question("MA", key=None), ["A", "C"], ["a", "c"]),
+            (question("TF", key=None), ["Sai"], ["false"]),
+            (
+                question("TG", options=options, key=None),
+                ["Đúng", "Sai", "Đúng", "Sai"],
+                dict(zip("abcd", [True, False, True, False])),
+            ),
+            (
+                question(
+                    "MT",
+                    options=options[:2],
+                    targets=[{"id": "x", "text": "One"}, {"id": "y", "text": "Two"}],
+                    key=None,
+                ),
+                ["A", "B"],
+                {"a": "x", "b": "y"},
+            ),
+            (question("SA", options=[], key=None), ["Hà Nội"], [["Hà Nội"]]),
+            (
+                question("FB", options=[], body="[[1]] và [[2]]", key=None),
+                ["3", "4"],
+                [["3"], ["4"]],
+            ),
+            (question("NU", options=[], key=None, decimals=2), ["0.50"], "0.50"),
+        ]
+        order = question("OR", options=options, key=None)
+        shown = [o["id"] for o in quiz_ai._orders(order, "1")[0]]
+        cases.append((order, [str(shown.index(x) + 1) for x in "abcd"], list("abcd")))
+        for q, answers, expected in cases:
+            with self.subTest(kind=q["kind"]):
+                if q["kind"] == "MT":
+                    left, right = quiz_ai._orders(q, q["id"])
+                    ids = [item["id"] for item in right]
+                    answers = [
+                        quiz_ai.LETTERS[ids.index(expected[item["id"]])]
+                        for item in left
+                    ]
+                result = self.review(Fake(solved(*answers), solved(*answers)), q)
+                self.assertEqual(result["verdict"], "proposed")
+                self.assertEqual(result["proposal_key"], expected)
+                self.assertIsNone(q["key"])
+
+    def test_free_audit_groups_missing_conversion_and_structure(self):
+        q = question(
+            "SA",
+            key=None,
+            body="- **(a)** X\n- **(b)** Y",
+            import_issues=["Đối chiếu nguồn"],
+        )
+        with patch.object(
+            quiz_ai, "get_provider", side_effect=AssertionError("No API")
+        ):
+            self.assertEqual(
+                {i["code"] for i in quiz_ai.audit(q)},
+                {"missing", "source", "multipart"},
+            )
+            draft = self.quiz.paper_draft
+            draft.data = {
+                "sections": [
+                    {
+                        "id": "I",
+                        "title": "I",
+                        "groups": [{"id": "g1", "questions": [q]}],
+                    }
+                ]
+            }
+            draft.save()
+            response = self.client.get(self.route("import_review"))
+            self.assertContains(response, "Rà soát và nhận gợi ý")
+            self.assertEqual(response.context_data["autocheck"]["missing"], 1)
+
+    def test_multiple_parts_cannot_be_squeezed_into_one_short_answer(self):
+        q = question("SA", options=[], key=None, body="Tính:\n(a) 2+3\n(b) 3+4")
+        fake = Fake(solved("5; 7"))
+        result = self.review(fake, q)
+        self.assertEqual(result["verdict"], "unclear")
+        self.assertNotIn("proposal_key", result)
+        self.assertEqual(len(fake.requests), 0)
+        self.assertEqual(result["cost"], "0")
+        q["body"] = "Tính:\n- **(a)** 2+3\n- **(b)** 3+4"
+        self.assertEqual(self.review(Fake(), q)["verdict"], "unclear")
+
+    def test_unavailable_picture_or_audio_cannot_be_approved(self):
+        token = "11111111-1111-1111-1111-111111111111"
+        for body in (
+            f"Xem ![H](asset:{token})",
+            "Xem ![H](https://example.com/x.png)",
+            "Xem [HÌNH TIKZ 1]",
+        ):
+            result = self.review(Fake(solved("B")), question(body=body))
+            self.assertEqual(result["verdict"], "unclear")
+        with patch.object(quiz_ai, "get_provider", return_value=Fake(solved("B"))):
+            result = quiz_ai.review(
+                question(), "Listening", lambda _: None, audio_missing=True
+            )
+        self.assertEqual(result["verdict"], "unclear")
+
+    def test_model_reported_error_prevents_agreement(self):
+        issue = {
+            "field": "body",
+            "severity": "error",
+            "message": "Thiếu dữ kiện",
+            "suggestion": "Bổ sung",
+        }
+        result = self.review(
+            Fake(solved("B", issues=[issue]), judged("unclear")), question()
+        )
+        self.assertEqual(result["verdict"], "unclear")
+
+    def test_specialist_can_reject_a_false_alarm_from_first_model(self):
+        issue = {
+            "field": "body",
+            "severity": "error",
+            "message": "Thiếu dữ kiện",
+            "suggestion": "Bổ sung",
+        }
+        fake = Fake(solved("B", issues=[issue]), judged("key_correct"))
+        result = self.review(fake, question())
+        self.assertEqual(result["verdict"], "key_ok")
+        self.assertFalse(result["issues"])
+        self.assertEqual(result["reasoning"], "j")
+        self.assertEqual(fake.requests[1].model, "openai/gpt-6-sol")
+
+    def test_format_safe_flag_detects_changed_math_and_question_shape(self):
+        source = "Câu 1. Tính $-2 + 3$\nLoại: Đáp số\nĐáp án: 1\nĐiểm: 2"
+        self.assertTrue(self.mend(source, source)[0]["safe"])
+        for changed in (
+            source.replace("-2", "2"),
+            source.replace("+", "-"),
+            source.replace("Điểm: 2", "Điểm: 3"),
+            source.replace("Câu 1", "Câu 2"),
+        ):
+            self.assertFalse(self.mend(changed, source)[0]["safe"])
+
+    def test_notes_or_unparsed_source_are_not_bulk_safe(self):
+        fake = Fake(
+            {
+                "text": "Câu 1. Tính 1\nLoại: Đáp số\nĐáp án: 1",
+                "notes": ["Cần xác minh nguồn"],
+            },
+            {
+                "text": "Câu 1. Tính 1\nLoại: Đáp số\nĐáp án: 1",
+                "notes": ["Cần xác minh nguồn"],
+            },
+        )
+        result = self.run_with(fake, quiz_ai.mend, "đề chưa đọc được")
+        self.assertFalse(result["safe"])
+
+    def test_formatter_retries_once_from_original_when_checks_fail(self):
+        source = "Câu 1. Tính $-2+3$\nA. 0\nB. 1\nĐáp án: B"
+        wrong = source.replace("B. 1", "B. 9")
+        fake = Fake({"text": wrong, "notes": []}, {"text": source, "notes": []})
+        result = self.run_with(fake, quiz_ai.mend, source)
+        self.assertTrue(result["safe"])
+        self.assertTrue(result["retried"])
+        self.assertEqual(result["text"], source)
+        self.assertEqual(result["cost"], "0.002")
+        self.assertIn(source, fake.requests[1].user)
+        self.assertNotIn("B. 9", fake.requests[1].user)
+        self.assertEqual(len(fake.requests), 2)
+
+    def test_failed_retry_keeps_original_warning_and_never_becomes_bulk_safe(self):
+        source = "Câu 1. Chọn\nA. 0\nB. 1\nĐáp án: B"
+        fake = Fake(
+            {"text": source.replace("Đáp án: B", "Đáp án: A"), "notes": []},
+            LLMProviderError("quota", "limit"),
+        )
+        result = self.run_with(fake, quiz_ai.mend, source)
+        self.assertFalse(result["safe"])
+        self.assertTrue(any("Đáp án khác" in w for w in result["warnings"]))
+        self.assertTrue(any("Chưa tự sửa lại" in w for w in result["warnings"]))
+
+    def test_format_cannot_drop_shared_passage_while_retaining_questions(self):
+        source = "Ngữ liệu: Lan goes to school by bus.\nCâu 1. How does Lan go to school?\nA. Bike\nB. Bus\nĐáp án: B\nHết ngữ liệu"
+        changed = source.replace("Ngữ liệu: Lan goes to school by bus.\n", "").replace(
+            "\nHết ngữ liệu", ""
+        )
+        result, _ = self.mend(changed, source)
+        self.assertFalse(result["safe"])
+        self.assertTrue(any("Ngữ liệu" in w for w in result["warnings"]))
+
     def test_disagreement_goes_to_the_stronger_model(self):
         fake = Fake(solved("C"), judged("key_wrong", "C"))
         result = self.review(fake, question())
@@ -144,7 +377,7 @@ class QuizAITest(TestCase):
         self.assertTrue(parts[1]["image_url"]["url"].startswith("data:image/jpeg"))
 
     def mend(self, answer, text, *args):
-        fake = Fake({"text": answer, "notes": []})
+        fake = Fake({"text": answer, "notes": []}, {"text": answer, "notes": []})
         return self.run_with(fake, quiz_ai.mend, text, *args), fake
 
     def test_mend_is_read_back_and_lists_every_risky_change(self):
@@ -236,4 +469,4 @@ class QuizAITest(TestCase):
                     "question": question(body=f"Xem ![H]({token})"),
                 },
             )
-        self.assertEqual(len(fake.requests[0].user), 1)
+        self.assertFalse(fake.requests)

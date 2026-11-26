@@ -2407,7 +2407,7 @@
         },
     });
     review = window.quizReview({
-        root, data, element, action, api, mark, message, paint, paintAll, place, ordinal, answerLine,
+        root, data, element, action, api, mark, message, paint, paintAll, place, ordinal, answerLine, offerUndo,
         issueOf: questionIssue,
         open: q => { openSolutions.add(q); openQuestion(q); },
         edit: q => { selected = q; setScope('q'); openQuestion(q); },
@@ -2493,6 +2493,7 @@
     showPane(window.matchMedia('(max-width:900px)').matches ? 'edit' : 'both', true);
     selected = editing = data.sections.flatMap(s => s.groups.flatMap(g => g.questions))[0] || null;
     render();
+    if (new URLSearchParams(window.location.search).get('review') === '1') setScope('r');
     // A fresh import draws once by itself; later runs are the teacher's choice.
     if (root.dataset.draw && revision === 0 && pendingDrawings().length) draw(pendingDrawings());
 })();

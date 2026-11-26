@@ -529,7 +529,12 @@ html.pe-lock { overflow:hidden; }
 .paper-page .pr-panel { display:flex; flex-direction:column; gap:.8rem; }
 .paper-page .pr-summary { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem .8rem; padding-bottom:.7rem; border-bottom:1px solid var(--paper-line); }
 .paper-page .pr-summary progress { flex:1 1 6rem; accent-color:var(--paper-ok); }
+.paper-page .pr-auto-summary { flex-basis:100%; margin:0; line-height:1.5; color:var(--paper-ink); }
+.paper-page .pr-local { padding:.8rem; border:1px solid var(--paper-line); border-radius:8px; background:var(--paper-soft); line-height:1.55; }
+.paper-page .pr-local ul { margin:.5rem 0 0; padding-left:1.25rem; }
 .paper-page .pr-summary .pe-scope button { min-height:32px; padding:.2rem .6rem; }
+.paper-page .pr-summary .pe-scope { display:flex; flex-wrap:wrap; gap:.3rem; width:100%; }
+.paper-page .pr-summary .pe-scope button { flex:0 1 auto; border-radius:6px !important; white-space:normal; }
 .paper-page .pr-head { display:flex; align-items:center; gap:.6rem; }
 .paper-page .pr-head > strong { font-size:1.1rem; }
 .paper-page .pr-head > .paper-inline { margin-left:auto; gap:.25rem; }

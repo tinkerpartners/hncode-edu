@@ -679,7 +679,13 @@ def paper_import_review(request, code):
         return redirect("paper_import_review", code)
     draft = quiz.paper_draft
     rows, structure = [], ""
+    autocheck = dict.fromkeys(("missing", "source", "structure", "multipart"), 0)
     try:
+        checks = [quiz_ai.audit(q) for _, _, q in questions(draft.data)]
+        autocheck = {
+            code: sum(any(i["code"] == code for i in found) for found in checks)
+            for code in autocheck
+        }
         rows = review_rows(draft.data, {})
         if rows and not any(row["error"] for row in rows):
             normalized, _, _ = _normalize(draft.data)
@@ -701,6 +707,7 @@ def paper_import_review(request, code):
         revision=draft.revision,
         totals=review_totals(rows),
         kinds=kind_labels(),
+        autocheck=autocheck,
     )
 
 
@@ -1218,7 +1225,7 @@ def _ai(request, quiz, data):
         raise PaperError("AI đang xử lý các câu trước. Chờ một chút.")
     try:
         if task == "mend":
-            with _heavy("ai", 120):
+            with _heavy("ai", 220):
                 return quiz_ai.mend(
                     text(data.get("text", ""), 20000),
                     data.get("target"),
@@ -1234,7 +1241,12 @@ def _ai(request, quiz, data):
             return bytes(record.content)
 
         with _heavy("ai", 220):
-            return quiz_ai.review(question, text(data.get("prompt", ""), 20000), load)
+            return quiz_ai.review(
+                question,
+                text(data.get("prompt", ""), 20000),
+                load,
+                audio_missing=data.get("audio_missing") is True,
+            )
     except (KeyError, TypeError, AttributeError, ValidationError) as error:
         raise PaperError("Câu hỏi có phần bị lỗi cấu trúc.") from error
     finally:
