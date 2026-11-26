@@ -13,6 +13,7 @@ from judge.utils.quiz_paper_import import format_key, set_answer_key
 
 def review_rows(paper, defaults):
     rows = []
+    ordinal = 0
     types = kind_labels()
     for si, section in enumerate(paper["sections"]):
         for gi, group in enumerate(section["groups"]):
@@ -31,6 +32,10 @@ def review_rows(paper, defaults):
                     else "Cụm ngữ liệu"
                 ),
                 "part": part,
+                "part_id": section["id"],
+                "prompt": group.get("prompt", ""),
+                "group_title": group.get("title", ""),
+                "audio": bool(group.get("audio")),
                 "kind": kind,
                 "type": types.get(kind, f"Cụm {len(questions)} câu"),
                 "items": [],
@@ -39,6 +44,7 @@ def review_rows(paper, defaults):
             }
             prepared = []
             for qi, question in enumerate(questions):
+                ordinal += 1
                 copy = {
                     **question,
                     **{
@@ -49,6 +55,8 @@ def review_rows(paper, defaults):
                 }
                 prepared.append(copy)
                 detail = {
+                    "ordinal": ordinal,
+                    "source": question.get("source"),
                     "ref": f"{si}.{gi}.{qi}",
                     "id": question.get("id", ""),
                     "kind": question.get("kind", ""),
@@ -104,6 +112,12 @@ def review_totals(rows):
     return {
         "valid": sum(not row["error"] for row in rows),
         "questions": sum(len(row["items"]) for row in rows),
+        "parts": len({row["part_id"] for row in rows}),
+        "passages": sum(
+            bool(row["prompt"] or row["group_title"] or len(row["items"]) > 1)
+            for row in rows
+        ),
+        "audio": sum(row["audio"] for row in rows),
         "points": sum(
             (row["points"] for row in rows if row["points"] is not None), Decimal(0)
         ),

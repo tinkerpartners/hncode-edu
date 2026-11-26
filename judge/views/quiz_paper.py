@@ -356,6 +356,8 @@ def _unclear(data, warnings):
 def _create_uploaded_paper(request):
     upload = request.FILES.get("source")
     markdown_source = request.POST.get("markdown", "")
+    if upload and markdown_source.strip():
+        raise PaperError("Chỉ chọn tệp hoặc dán nội dung cho mỗi lần đọc đề.")
     if not upload and not markdown_source.strip():
         raise PaperError("Chọn tệp đề hoặc dán Markdown.")
     title = given_title = request.POST.get("title", "").strip()
@@ -648,7 +650,21 @@ def paper_import_review(request, code):
                     raise PaperError(
                         "Bản nháp vừa thay đổi. Kiểm tra bảng mới rồi sửa lại."
                     )
-                if request.POST.get("action") == "keys":
+                if request.POST.get("action") == "points":
+                    value = str(points(request.POST.get("points", "")))
+                    chosen = request.POST.get("part", "")
+                    sections = [
+                        s
+                        for s in draft.data["sections"]
+                        if not chosen or s["id"] == chosen
+                    ]
+                    if not sections:
+                        raise PaperError("Phần đã chọn không còn tồn tại.")
+                    for section in sections:
+                        for group in section["groups"]:
+                            for question in group["questions"]:
+                                question["points"] = value
+                elif request.POST.get("action") == "keys":
                     _apply_review_key(draft.data, request.FILES.get("key"))
                 else:
                     _update_review_question(request, draft.data)
@@ -1816,6 +1832,8 @@ def ingest(request, code):
                     )
                 )
             upload, key_upload = request.FILES.get("source"), request.FILES.get("key")
+            if upload and request.POST.get("markdown", "").strip():
+                raise PaperError("Chỉ chọn tệp hoặc dán nội dung cho mỗi lần đọc đề.")
             if request.POST.get("intake") == "1":
                 return private(
                     JsonResponse(
@@ -3728,6 +3746,16 @@ def sample(request, kind):
         for p in ("judge.add_quiz", "judge.change_quiz", "judge.add_quizquestion")
     ):
         raise PermissionDenied
+    if request.GET.get("profile"):
+        from judge.utils.quiz_templates import template_file
+
+        try:
+            content, filename, mime = template_file(request.GET["profile"], kind)
+        except PaperError:
+            raise Http404
+        response = HttpResponse(content, content_type=mime)
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
+        return private(response)
     if kind in {"tex", "latex_zip"}:
         from judge.utils.quiz_latex_examples import LATEX_MAIN, latex_project
 
@@ -3766,7 +3794,14 @@ def sample(request, kind):
 @login_required
 @require_POST
 def project_manifest(request):
-    if request.in_contest or not request.user.has_perm("judge.add_quiz"):
+    if request.in_contest or not any(
+        request.user.has_perm(permission)
+        for permission in (
+            "judge.add_quiz",
+            "judge.change_quiz",
+            "judge.add_quizquestion",
+        )
+    ):
         raise PermissionDenied
     upload = request.FILES.get("source")
     if not upload or upload.size > MAX_PROJECT:
@@ -3776,7 +3811,19 @@ def project_manifest(request):
             raise PaperError("Chọn tệp .tex hoặc ZIP project.")
         _, files = project_files(upload.name, upload.read())
         candidates = main_candidates(files)
-        return private(JsonResponse({"files": sorted(files), "candidates": candidates}))
+        return private(
+            JsonResponse(
+                {
+                    "files": sorted(files),
+                    "candidates": candidates,
+                    "selected": (
+                        candidates[0]
+                        if len(candidates) == 1
+                        else sorted(files)[0] if len(files) == 1 else None
+                    ),
+                }
+            )
+        )
     except PaperError as err:
         return json_error(err)
 

@@ -382,9 +382,16 @@
         byId('paper-draw-text').textContent = 'Đang dựng ' + ids.length + ' hình…';
         try {
             const result = {images: {}, errors: {}};
-            for (const part of [ids.filter(id => id.startsWith('ve00-')), ids.filter(id => !id.startsWith('ve00-'))]) {
+            const sources = new Map();
+            for (const id of ids) {
+                const source = id.startsWith('ve00-') ? null :
+                    (data._import_sources || []).find(item => item._drawing_ids?.includes(id)) || data._source;
+                if (!sources.has(source)) sources.set(source, []);
+                sources.get(source).push(id);
+            }
+            for (const [source, part] of sources) {
                 if (!part.length) continue;
-                const done = await api(root.dataset.save, {action: 'tikz', ids: part, paper: {_source: data._source, _tikz: data._tikz}});
+                const done = await api(root.dataset.save, {action: 'tikz', ids: part, paper: {_source: source, _tikz: data._tikz}});
                 Object.assign(result.images, done.images);
                 Object.assign(result.errors, done.errors);
             }
@@ -1833,35 +1840,75 @@
         notice.textContent = warnings.join(' ');
     }
 
-    function mergeImported(next) {
-        const [first] = data.sections;
-        if (data.sections.length === 1 && first.id === 'A' && first.title === 'Phần 1' &&
-            !first.groups.length && !first.instructions && !first.shuffle && !first.shuffle_choices) {
-            data.sections = [];
-        }
-        for (const section of next.sections) {
-            const existing = data.sections.find(s => s.id === section.id);
-            if (!existing) continue;
-            const ids = new Set(existing.groups.flatMap(g => g.questions.map(q => q.id)));
-            if (section.groups.some(g => g.questions.some(q => ids.has(q.id)))) {
-                throw new Error('Phần ' + section.id + ' có mã câu trùng. Đổi mã hoặc thay nội dung phần trước khi nhập.');
+    function mergeImported(next, options={}) {
+        const copy=window.quizPaperImport.clone;
+        const before=copy(data);
+        const result=window.quizPaperImport.plan(data,next,options);
+        const adoptingSource=Boolean(next._source && (options.replace || result.previous===0));
+        if (next._source && !adoptingSource) {
+            data._import_sources ||= [];
+            if (data._import_sources.length>=8) throw new Error('Đề đã giữ 8 nguồn bổ sung. Lưu nguồn hiện có trước khi nhập thêm.');
+            data._import_sources.push({...copy(next._source), _drawing_ids: Object.keys(next._tikz || {})});
+            // Source coordinates belong to the incoming project, not the main one.
+            const oldKeys=new Set(data.sections.flatMap(s=>s.groups.flatMap(g=>g.questions.map(q=>s.id+'/'+q.id))));
+            for(const s of result.sections) for(const g of s.groups) for(const q of g.questions) {
+                if(!oldKeys.has(s.id+'/'+q.id)) delete q.source;
             }
         }
-        for (const section of next.sections) {
-            const existing = data.sections.find(s => s.id === section.id);
-            if (!existing) {
-                data.sections.push(section);
-                continue;
-            }
-            for (const group of section.groups) {
-                if (existing.groups.some(g => g.id === group.id)) group.id = nextId(existing.groups, 'g');
-                existing.groups.push(group);
-            }
+        data.sections=result.sections;
+        if(options.replace) {
+            delete data._source;delete data._tikz;delete data._intake;delete data._import_sources;
+            byId('paper-scale').checked=data.scale10=next.scale10===true;
         }
-        if (next._source) data._source = next._source;
-        if (next._tikz) data._tikz = {...ownDrawings(), ...next._tikz};
-        if (next._source) { latex.reset(); showLatexChoice(); }
-        if (next.scale10) byId('paper-scale').checked = data.scale10 = true;
+        if(adoptingSource) data._source=copy(next._source);
+        data._tikz=result.drawings;
+        if(adoptingSource || options.replace) { latex.reset();showLatexChoice(); }
+        selected=editing=null;
+        offerUndo('Đã nhập '+result.added+' câu. Có thể hoàn tác.',()=>{
+            for(const name of Object.keys(data)) delete data[name];
+            Object.assign(data,before);selected=editing=null;
+            byId('paper-scale').checked=data.scale10===true;latex.reset();showLatexChoice();
+        });
+        return result;
+    }
+
+    let pendingImport=null;
+    function previewImport(result) {
+        pendingImport=result;
+        byId('paper-import-mode').value='append';
+        byId('paper-import-replace-confirm').checked=false;
+        const target=byId('paper-import-target');target.replaceChildren();
+        const fresh=element('option','Giữ các phần trong tệp');fresh.value='';target.append(fresh);
+        for(const section of data.sections) { const opt=element('option',section.title);opt.value=section.id;target.append(opt); }
+        const count=window.quizPaperImport.count(result.paper.sections);
+        byId('paper-import-overview').textContent=result.paper.sections.length+' phần · '+count+' câu · Chưa thay đổi đề hiện tại.';
+        const parts=byId('paper-import-parts');parts.replaceChildren();
+        for(const s of result.paper.sections) parts.append(element('li',s.title+' · '+window.quizPaperImport.count([s])+' câu'));
+        byId('paper-import-dialog').close();refreshImportPositions();
+        byId('paper-import-preview').showModal();
+    }
+    function refreshImportPositions() {
+        const replacing=byId('paper-import-mode').value==='replace';
+        byId('paper-import-replace-check').hidden=!replacing;
+        const target=byId('paper-import-target');target.disabled=replacing;
+        const after=byId('paper-import-after');after.replaceChildren();
+        const end=element('option','Cuối phần');end.value='';after.append(end);
+        const section=data.sections.find(s=>s.id===target.value);
+        for(const [index,g] of (section?.groups || []).entries()) { const opt=element('option','Sau cụm/câu '+(index+1));opt.value=g.id;after.append(opt); }
+        after.disabled=replacing || !section;
+        updateImportPlan();
+    }
+    function updateImportPlan() {
+        if(!pendingImport) return;
+        const options={replace:byId('paper-import-mode').value==='replace',target:byId('paper-import-target').value,after:byId('paper-import-after').value};
+        const note=byId('paper-import-plan'),button=byId('paper-import-apply');
+        try {
+            const result=window.quizPaperImport.plan(data,pendingImport.paper,options);
+            note.textContent=(options.replace?'Thay '+result.previous+' câu cũ bằng ':'Giữ '+result.previous+' câu cũ, thêm ')+result.added+' câu. Sau nhập: '+result.total+' câu.';
+            if(pendingImport.paper._source && result.previous && !options.replace) note.textContent+=' Nguồn LaTeX được giữ riêng, không ghi đè project đang soạn.';
+            button.disabled=options.replace && !byId('paper-import-replace-confirm').checked;
+            button.textContent=options.replace?'Thay nội dung bản nháp':'Thêm vào đề';
+        }catch(error) { note.textContent=error.message;button.disabled=true; }
     }
 
     let takeFrom = 'papers';
@@ -2162,7 +2209,12 @@
     });
     for (const btn of root.querySelectorAll('[data-close]')) btn.addEventListener('click', () => btn.closest('dialog').close());
     byId('paper-open-import').addEventListener('click', () => byId('paper-import-dialog').showModal());
+    byId('paper-import-back').addEventListener('click', () => {
+        byId('paper-import-preview').close();
+        byId('paper-import-dialog').showModal();
+    });
     byId('paper-import-form').addEventListener('submit', async event => {
+        if(event.defaultPrevented) return;
         event.preventDefault();
         const form = event.currentTarget;
         const status = byId('paper-import-status');
@@ -2173,10 +2225,8 @@
         status.textContent = 'Đang đọc tệp…';
         try {
             const result = await api(root.dataset.import, fd);
-            if (fd.get('key_only')) {
-                data.sections = result.paper.sections;
-            }
-            else mergeImported(result.paper);
+            if (!fd.get('key_only')) { previewImport(result); return; }
+            data.sections = result.paper.sections;
             if (scope !== 'q') { textPending = false; setScope('q'); }
             renderAgain();
             form.reset();
@@ -2185,6 +2235,49 @@
             showNotice(result.warnings);
         } catch (err) { status.textContent = err.message + ' Bấm “Rà từng câu trước” để sửa nội dung rồi nhập.'; }
         finally { submit.disabled = false; }
+    });
+    for(const id of ['paper-import-mode','paper-import-target']) byId(id).addEventListener('change',refreshImportPositions);
+    for(const id of ['paper-import-after','paper-import-replace-confirm']) byId(id).addEventListener('change',updateImportPlan);
+    byId('paper-import-apply').addEventListener('click',()=>{
+        if(!pendingImport) return;
+        const replacing=byId('paper-import-mode').value==='replace';
+        if(replacing && !byId('paper-import-replace-confirm').checked) return;
+        try {
+            mergeImported(pendingImport.paper,{replace:replacing,target:byId('paper-import-target').value,after:byId('paper-import-after').value});
+            if(scope!=='q') { textPending=false;setScope('q'); }
+            renderAgain();showNotice(pendingImport.warnings || []);pendingImport=null;
+            byId('paper-import-preview').close();
+            byId('paper-import-form').reset();
+        }catch(error){ byId('paper-import-plan').textContent=error.message; }
+    });
+    function newAtSelection(passage) {
+        const section=data.sections.find(s=>s.groups.some(g=>g.questions.includes(selected))) || ensureSection();
+        const q=newQuestion(section),group=newGroup(section,[q]);
+        if(scope!=='q') setScope('q');
+        mark();renderPreview();
+        if(passage) openGroup(group);else openQuestion(q);
+    }
+    byId('paper-add-one').addEventListener('click',()=>newAtSelection(false));
+    byId('paper-add-passage').addEventListener('click',()=>newAtSelection(true));
+    const sourceFiles=byId('paper-import-source-file');
+    function viewImportedSource(){
+        const [index,name]=JSON.parse(sourceFiles.value || '[0,""]');
+        byId('paper-import-source-text').value=data._import_sources?.[index]?.files?.[name] || '';
+    }
+    byId('paper-import-source-open').addEventListener('click',()=>{
+        sourceFiles.replaceChildren();
+        for(const [index,source] of (data._import_sources || []).entries()) for(const name of Object.keys(source.files)) {
+            const opt=element('option','Nguồn '+(index+1)+' · '+name);opt.value=JSON.stringify([index,name]);sourceFiles.append(opt);
+        }
+        if(!sourceFiles.options.length){ message('Chưa có nguồn LaTeX nhập kèm. Nguồn chính mở trong Soạn nâng cao → Nguồn LaTeX.');return; }
+        viewImportedSource();byId('paper-import-sources').showModal();
+    });
+    sourceFiles.addEventListener('change',viewImportedSource);
+    byId('paper-import-source-download').addEventListener('click',()=>{
+        if(!sourceFiles.value) return;
+        const [,name]=JSON.parse(sourceFiles.value);
+        const url=URL.createObjectURL(new Blob([byId('paper-import-source-text').value],{type:'text/plain;charset=utf-8'}));
+        const link=element('a');link.href=url;link.download=name.split('/').at(-1);link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
     });
     byId('paper-open-bank').addEventListener('click', () => {
         const select = byId('paper-bank-section');

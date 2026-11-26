@@ -1,4 +1,18 @@
 /* The exam workspace follows the site's light and dark modes. */
+.quiz-import-start { display:grid; grid-template-columns:minmax(0,1.65fr) minmax(240px,1fr); gap:1.25rem; align-items:start; }
+.quiz-import-start > form { min-width:0; }
+.quiz-template-picker { padding:1rem; border:1px solid var(--paper-line); background:var(--paper-surface); border-radius:10px; }
+.quiz-template-links { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.5rem; }
+.quiz-source-switch { display:flex; flex-wrap:wrap; gap:.6rem 1.25rem; padding:.65rem 0; }
+.paper-page .quiz-source-switch .paper-check { min-height:40px; }
+.paper-page .pe-drop.is-dragging { background:var(--paper-soft); border-color:var(--paper-accent); }
+.quiz-import-review .quiz-import-summary { display:flex; flex-wrap:wrap; gap:.45rem; margin:.7rem 0; }
+.quiz-import-review .quiz-import-summary > span { padding:.4rem .65rem; border:1px solid var(--paper-line); border-radius:7px; background:var(--paper-surface); }
+.quiz-import-table tr.is-current { outline:2px solid var(--paper-accent); outline-offset:-2px; }
+.quiz-import-review .quiz-import-context { padding:.6rem; margin:.4rem 0; border-left:3px solid var(--paper-accent); background:var(--paper-soft); white-space:pre-wrap; }
+.quiz-import-detail > .paper-heading { position:sticky; top:0; background:var(--paper-card); z-index:2; padding:.4rem 0; }
+.quiz-import-detail .quiz-import-move { justify-content:space-between; margin-top:.65rem; }
+@media(max-width:850px) { .quiz-import-start { grid-template-columns:minmax(0,1fr); } }
 .quiz-entry-policy { display:grid; gap:.75rem; margin:.4rem 0; }
 .quiz-entry-policy > div { display:grid; grid-template-columns:9rem minmax(0,1fr); gap:.75rem; }
 .quiz-entry-policy dt { font-weight:650; }

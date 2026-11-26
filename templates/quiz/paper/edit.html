@@ -1,7 +1,7 @@
 {% extends "quiz/paper/base.html" %}
 {% from "quiz/paper/review-rules.html" import review_rules, review_script %}
-{% from "quiz/paper/import-guide.html" import import_guide, label_fields with context %}
-{% block js_media %}{{ review_script() }}<script defer src="{{ static('quiz_paper_math.js') }}?v=20261126v2"></script><script defer src="{{ static('quiz_paper_latex.js') }}?v=20261126v2"></script><script defer src="{{ static('quiz_paper_print.js') }}?v=20261126v2"></script><script defer src="{{ static('quiz_paper_review.js') }}?v=20261126v2"></script><script defer src="{{ static('quiz_paper_intake.js') }}?v=20261126v2"></script><script defer src="{{ static('quiz_paper_edit.js') }}?v=20261126v2"></script>{% endblock %}
+{% from "quiz/paper/import-guide.html" import import_guide, label_fields, source_fields, template_picker with context %}
+{% block js_media %}{{ review_script() }}<script defer src="{{ static('quiz_paper_math.js') }}?v=20261126import"></script><script defer src="{{ static('quiz_paper_latex.js') }}?v=20261126import"></script><script defer src="{{ static('quiz_paper_print.js') }}?v=20261126import"></script><script defer src="{{ static('quiz_paper_review.js') }}?v=20261126import"></script><script defer src="{{ static('quiz_paper_intake.js') }}?v=20261126import"></script><script defer src="{{ static('quiz_paper_edit.js') }}?v=20261126import"></script>{% endblock %}
 {% block paper_content %}
   <div id="paper-builder" class="pe" data-save="{{ url('paper_save', quiz.code) }}" data-import="{{ url('paper_import', quiz.code) }}" data-bank="{{ url('paper_bank', quiz.code) }}" data-revision="{{ draft.revision }}"{% if can_draw %} data-draw="1"{% endif %}{% if ai_state %} data-ai="{{ ai_state }}"{% endif %}>
     <form id="paper-csrf" hidden>{% csrf_token %}</form>
@@ -50,6 +50,8 @@
           <span class="pe-grow"></span>
           <span id="paper-builder-check" hidden><button type="button" id="paper-open-issue" class="pe-filter"></button></span>
           <details class="pe-menu pe-menu-end"><summary><i class="fa fa-plus" aria-hidden="true"></i> {{ _("Thêm câu") }}</summary><div class="pe-menu-list">
+            <button type="button" id="paper-add-one">{{ _('Soạn câu mới') }}</button>
+            <button type="button" id="paper-add-passage">{{ _('Ngữ liệu / bài nghe') }}</button>
             <button type="button" id="paper-open-import" class="paper-quiet"><i class="fa fa-upload" aria-hidden="true"></i> {{ _("Nhập tệp") }}</button>
             <button type="button" id="paper-open-bank" class="paper-quiet"><i class="fa fa-database" aria-hidden="true"></i> {{ _("Lấy câu có sẵn") }}</button>
           </div></details>
@@ -57,6 +59,7 @@
           <details class="pe-menu pe-menu-end"><summary aria-label="Công cụ khác">⋯</summary><div class="pe-menu-list">
             <button type="button" id="paper-add-section" class="paper-quiet">{{ _("Thêm phần mới") }}</button>
             <button type="button" id="paper-start-latex" class="paper-quiet">{{ _("Soạn bằng LaTeX") }}</button>
+            <button type="button" id="paper-import-source-open" class="paper-quiet">{{ _('Nguồn LaTeX nhập kèm') }}</button>
           </div></details>
         </div>
         <div class="pe-outline" id="paper-outline" role="navigation" aria-label="Danh sách câu"></div>
@@ -85,19 +88,34 @@
       <details><summary>Phân loại để dễ tìm</summary><div class="paper-expand">{{ label_fields({'subject': quiz.subject, 'topic': quiz.topic, 'tags': quiz.tags}, 'paper-label-') }}</div></details>
     </section>
     <dialog class="paper-dialog" id="paper-import-dialog">
-      <form id="paper-import-form" class="paper-form">
+      <form id="paper-import-form" class="paper-form" data-quiz-source>
+        {% csrf_token %}
         <div class="paper-heading"><h2>{{ _("Nhập tệp") }}</h2><button type="button" data-close aria-label="{{ _("Đóng") }}">×</button></div>
-        <label>Tệp đề (Word, Markdown, LaTeX hoặc ZIP Overleaf)<input type="file" name="source" accept=".docx,.md,.txt,.tex,.zip"></label>
-        <label>Hoặc dán nội dung<textarea rows="4" name="markdown" placeholder="Câu 1. Nội dung câu hỏi"></textarea></label>
+        {{ source_fields('paper-add-file') }}
         <details><summary>Đáp án rời, file chính LaTeX</summary><div class="paper-form paper-expand">
-          <label>Tệp đáp án riêng<input type="file" name="key" accept=".docx,.md,.txt"></label>
           <label class="paper-check"><input type="checkbox" name="key_only" value="1"> Chỉ cập nhật đáp án cho đề đang mở</label>
-          <label>File chính LaTeX<input name="main_file" placeholder="Tự chọn khi project chỉ có một file chính"></label>
         </div></details>
         <details><summary>Cách viết và tệp mẫu</summary><div class="paper-expand">{{ import_guide() }}</div></details>
         <p id="paper-import-status" role="status"></p>
-        <div class="paper-inline"><button class="paper-primary" type="submit">Thêm vào đề</button><button type="button" id="paper-read-intake">Rà từng câu trước{% if ai_state == '1' %}, có AI{% endif %}</button></div>
+        <div class="paper-inline"><button class="paper-primary" type="submit">{{ _('Đọc và xem trước') }}</button><button type="button" id="paper-read-intake">Rà từng câu trước{% if ai_state == '1' %}, có AI{% endif %}</button></div>
       </form>
+      <details><summary>{{ _('Tải mẫu và hướng dẫn') }}</summary>{{ template_picker('paper-add-template') }}</details>
+    </dialog>
+    <dialog class="paper-dialog" id="paper-import-preview" aria-labelledby="paper-import-preview-title">
+      <div class="paper-heading"><h2 id="paper-import-preview-title">{{ _('Nội dung sẽ thêm vào đề') }}</h2><button type="button" id="paper-import-back">{{ _('Quay lại') }}</button></div>
+      <div class="paper-form paper-expand">
+        <p id="paper-import-overview" role="status"></p><ul id="paper-import-parts" class="paper-list"></ul>
+        <label>{{ _('Cách nhập') }}<select id="paper-import-mode"><option value="append">{{ _('Bổ sung, giữ nguyên câu cũ') }}</option><option value="replace">{{ _('Thay toàn bộ nội dung bản nháp') }}</option></select></label>
+        <label>{{ _('Chèn vào') }}<select id="paper-import-target"></select></label>
+        <label>{{ _('Vị trí') }}<select id="paper-import-after"></select></label>
+        <p id="paper-import-plan" class="pe-meta" role="status"></p>
+        <label class="paper-check" id="paper-import-replace-check" hidden><input id="paper-import-replace-confirm" type="checkbox">{{ _('Tôi đồng ý thay toàn bộ câu trong bản nháp. Phiên bản đã giao được giữ nguyên.') }}</label>
+        <div class="paper-inline"><button type="button" id="paper-import-apply" class="paper-primary">{{ _('Thêm vào đề') }}</button><button type="button" data-close>{{ _('Chưa thêm') }}</button></div>
+      </div>
+    </dialog>
+    <dialog class="paper-dialog" id="paper-import-sources" aria-labelledby="paper-import-sources-title">
+      <div class="paper-heading"><h2 id="paper-import-sources-title">{{ _('Nguồn LaTeX đã nhập kèm') }}</h2><button type="button" data-close>{{ _('Đóng') }}</button></div>
+      <div class="paper-form"><p>{{ _('Nguồn bổ sung được giữ để đối chiếu; không ghi đè project LaTeX đang soạn. Tải file để chỉnh trên Overleaf hoặc sửa câu bằng form.') }}</p><label>{{ _('File nguồn') }}<select id="paper-import-source-file"></select></label><textarea id="paper-import-source-text" rows="14" readonly></textarea><div><button type="button" id="paper-import-source-download">{{ _('Tải file nguồn') }}</button></div></div>
     </dialog>
     <dialog class="paper-dialog qi" id="paper-intake-dialog" aria-labelledby="paper-intake-title">
       <div class="paper-heading"><h2 id="paper-intake-title">Rà đề trước khi nhập</h2><div class="paper-inline"><button type="button" id="paper-intake-drop" class="paper-quiet">Bỏ văn bản này</button><button type="button" data-close>Để sau</button></div></div>

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block media %}<link rel="stylesheet" href="{{ static('quiz_paper.css') }}?v=20261126v2"><script defer src="{{ static('quiz_labels.js') }}?v=20261126v2" data-label-source="{{ url('paper_label_suggestions') }}"></script>{% endblock %}
+{% block media %}<link rel="stylesheet" href="{{ static('quiz_paper.css') }}?v=20261126import"><script defer src="{{ static('quiz_labels.js') }}?v=20261126v2" data-label-source="{{ url('paper_label_suggestions') }}"></script><script defer src="{{ static('quiz_paper_import.js') }}?v=20261126import"></script><script defer src="{{ static('quiz_import_source.js') }}?v=20261126import"></script>{% endblock %}
 {% block title_row %}{% endblock %}
 {% block title_ruler %}{% endblock %}
 {% block body %}

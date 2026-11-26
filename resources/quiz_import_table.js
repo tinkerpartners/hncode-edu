@@ -16,6 +16,8 @@
     const folded = value => value.trim().normalize('NFC').toLocaleLowerCase('vi');
     const terms = new Map(rows.map(row => [row, folded(row.dataset.search)]));
     const reviewStateKey = 'quiz-review-return:' + location.pathname;
+    let changed=false;
+    let submitting=false;
     let returnState;
     try {
         returnState = JSON.parse(sessionStorage.getItem(reviewStateKey) || 'null');
@@ -33,6 +35,15 @@
         for (const row of rows) {
             row.hidden = !terms.get(row).includes(query) || (status.value && row.dataset.state !== status.value) || (part.value && row.dataset.part !== part.value);
             if (!row.hidden) shown++;
+        }
+        for (const heading of review.querySelectorAll('.quiz-import-section')) {
+            let row = heading.nextElementSibling;
+            let visible = false;
+            while (row && !row.classList.contains('quiz-import-section')) {
+                visible ||= !row.hidden;
+                row = row.nextElementSibling;
+            }
+            heading.hidden = !visible;
         }
         const selected = checks.filter(box => box.checked).length;
         count.textContent = 'Đang hiện ' + shown + ' / ' + rows.length + ' mục' + (apply ? ' · Đã chọn ' + selected : '');
@@ -56,10 +67,13 @@
     review.addEventListener('submit', event => {
         const form = event.target;
         if (!form.matches('[data-import-update]')) return;
+        submitting=true;changed=false;
+        const next=rows.filter(row=>!row.hidden).find(row=>Number(row.querySelector('[data-import-open]')?.dataset.importOpen)>Number(dialog.dataset.currentRow));
         try {
             sessionStorage.setItem(reviewStateKey, JSON.stringify({
                 search:search.value, status:status.value, part:part.value,
-                row:dialog.dataset.currentRow || '',
+                row:event.submitter?.value==='next' && next ? next.querySelector('[data-import-open]').dataset.importOpen : dialog.dataset.currentRow || '',
+                open:event.submitter?.value==='next' && Boolean(next),
             }));
         } catch (_) { /* Saving answers does not depend on browser storage. */ }
         if (!apply) return;
@@ -76,9 +90,16 @@
     review.addEventListener('click', event => {
         const trigger = event.target.closest('[data-import-open]');
         if (!trigger) return;
+        if(changed && !window.confirm('Bỏ thay đổi chưa lưu của mục đang sửa?')) return;
+        changed=false;
         const template = document.getElementById('quiz-import-item-' + trigger.dataset.importOpen);
         dialog.dataset.currentRow = trigger.dataset.importOpen;
         content.replaceChildren(template.content.cloneNode(true));
+        for(const row of rows) row.classList.toggle('is-current',row.querySelector('[data-import-open]')?.dataset.importOpen===dialog.dataset.currentRow);
+        const visible=rows.filter(row=>!row.hidden).map(row=>row.querySelector('[data-import-open]').dataset.importOpen);
+        const at=visible.indexOf(dialog.dataset.currentRow);
+        document.getElementById('quiz-import-prev').disabled=at<=0;
+        document.getElementById('quiz-import-next').disabled=at===visible.length-1;
         for (const form of content.querySelectorAll('[data-import-update]')) {
             const kind = form.elements.namedItem('kind');
             const answer = form.elements.namedItem('answer');
@@ -97,8 +118,19 @@
             kind.addEventListener('change', displayAnswer);
             displayAnswer();
         }
-        dialog.showModal();
+        if(!dialog.open) dialog.showModal();
     });
+    content.addEventListener('input',()=>{changed=true;});
+    for(const [id,direction] of [['quiz-import-prev',-1],['quiz-import-next',1]]) document.getElementById(id).addEventListener('click',()=>{
+        const visible=rows.filter(row=>!row.hidden).map(row=>row.querySelector('[data-import-open]'));
+        const at=visible.findIndex(button=>button.dataset.importOpen===dialog.dataset.currentRow);
+        visible[at+direction]?.click();
+    });
+    dialog.addEventListener('cancel',event=>{if(changed && !window.confirm('Đóng mà không lưu thay đổi?')) event.preventDefault();else changed=false;});
+    dialog.querySelector('form[method=dialog]').addEventListener('submit',event=>{
+        if(changed && !window.confirm('Đóng mà không lưu thay đổi?')) event.preventDefault();else changed=false;
+    });
+    window.addEventListener('beforeunload',event=>{if(changed && !submitting){event.preventDefault();event.returnValue='';}});
     refresh();
     if (returnState?.row) {
         const trigger = [...review.querySelectorAll('[data-import-open]')].find(
@@ -107,44 +139,7 @@
         if (trigger && !trigger.closest('tr').hidden) {
             trigger.focus({preventScroll:true});
             trigger.scrollIntoView({block:'center'});
+            if(returnState.open) trigger.click();
         }
     }
 })();
-
-document.querySelectorAll('[data-project-manifest]').forEach(input => {
-    let sequence = 0;
-    input.addEventListener('change', async () => {
-        const requestId = ++sequence;
-        const form = input.closest('form');
-        const label = form.querySelector('.quiz-project-main');
-        const status = form.querySelector('.quiz-project-status');
-        const select = label.querySelector('select');
-        select.replaceChildren();
-        label.hidden = true;
-        status.textContent = '';
-        const file = input.files[0];
-        if (!file || !/\.(tex|zip)$/i.test(file.name)) return;
-        const body = new FormData();
-        body.set('source', file);
-        status.textContent = 'Đang đọc danh sách file…';
-        try {
-            const response = await fetch(input.dataset.projectManifest, {
-                method:'POST', body, credentials:'same-origin',
-                headers:{'X-CSRFToken':form.querySelector('[name=csrfmiddlewaretoken]').value},
-            });
-            const result = await response.json();
-            if (requestId !== sequence) return;
-            if (!response.ok) throw new Error(result.error || 'Chưa đọc được project.');
-            for (const name of result.files) {
-                const option = document.createElement('option');
-                option.value = name;
-                option.textContent = name;
-                select.append(option);
-            }
-            if (result.candidates.length) select.value = result.candidates[0];
-            label.hidden = result.files.length < 2;
-            status.textContent = result.files.length + ' file LaTeX. ' +
-                (result.candidates.length > 1 ? 'Chọn file chính cần nhập.' : '');
-        } catch (err) { if (requestId === sequence) status.textContent = err.message; }
-    });
-});

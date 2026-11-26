@@ -223,3 +223,9 @@ Biên dịch chạy trong container `docker/quiz-tikz` (image khoảng 3,9 GB, T
 ## Phím tắt trang soạn
 
 Ctrl+S lưu, Ctrl+B/I/U định dạng, Ctrl+M công thức, Ctrl+Enter thêm câu, Alt+↑/↓ đổi câu, Enter sang phương án kế. Bấm chữ cái để chọn đáp án. Dán cả câu vào câu trống sẽ tự tách.
+
+## Nhập đề và bộ mẫu ngày 26/11/2026
+
+[Hướng dẫn giáo viên: Word, Markdown, LaTeX/Overleaf](QUIZ_NHAP_DE_HUONG_DAN.md).
+Có 12 tệp mẫu theo ba cấu trúc, bảng rà theo phần và xác nhận trước khi bổ sung
+hoặc thay toàn bộ bản nháp. [Bàn giao và hồ sơ kiểm thử](QUIZ_NHAP_DE_BAN_GIAO_20261126.md).
