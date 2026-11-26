@@ -158,6 +158,24 @@ class ProjectCompileTest(TestCase):
         response, _ = self.send(self.body(files={"main.tex": source}))
         self.assertEqual(response.json()["engine"], "xelatex")
 
+    def test_enclosing_zip_folder_resolves_styles_and_maps_source_locations(self):
+        response, post = self.send(
+            self.body(
+                main="exam/main.tex",
+                files={"exam/main.tex": MAIN, "exam/local.sty": "% style"},
+            ),
+            files=["main.tex"],
+            problems=[
+                {"file": "main.tex", "line": 3, "text": "Issue", "level": "error"}
+            ],
+        )
+        self.assertEqual(response.status_code, 200)
+        sent = post.call_args.kwargs["json"]
+        self.assertEqual(sent["main"], "main.tex")
+        self.assertEqual(set(sent["files"]), {"main.tex", "local.sty"})
+        self.assertEqual(response.json()["files"], ["exam/main.tex"])
+        self.assertEqual(response.json()["problems"][0]["file"], "exam/main.tex")
+
     def test_pictures_of_another_paper_are_not_sent(self):
         other = paper_tests.Quiz.objects.create(
             code="foreign", title="x", is_sectioned=True

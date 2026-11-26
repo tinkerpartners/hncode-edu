@@ -141,3 +141,11 @@
     .quiz-workspace .quiz-workspace-filters :is(input,select) { height:44px; min-height:44px; }
     .paper-page .quiz-row-menu :is(button,a.paper-button) { min-height:44px; }
 }
+
+/* Keep the paper catalogue readable while fitting more rows. */
+@media(min-width:741px) {
+    .quiz-workspace .quiz-library-panel .quiz-management-table :is(th,td) { padding:.45rem .65rem; }
+    .quiz-workspace .quiz-library-panel .quiz-table-title { max-width:38vw; }
+    .quiz-workspace .quiz-library-panel .quiz-workspace-name { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:1rem; }
+    .quiz-workspace .quiz-library-panel .quiz-table-number .quiz-table-meta { display:inline; margin-left:.4rem; }
+}

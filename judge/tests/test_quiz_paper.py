@@ -2,6 +2,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 from uuid import uuid4
 
+from bs4 import BeautifulSoup
 from django.contrib.auth.models import Permission, User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
@@ -324,6 +325,38 @@ class PaperContestTest(TestCase):
         self.assertEqual(self.client.get(self.route("edit")).status_code, 403)
         self.assertEqual(self.client.get(self.route("bank")).status_code, 403)
         self.assertEqual(self.client.post(self.route("begin")).status_code, 404)
+
+    def test_fraction_inputs_save_resume_and_grade_in_original_order(self):
+        draft = parse_markdown(
+            "@section A | Phân số\n@question f | FB | 2\n"
+            "A = ([[1]])/([[2]]) kg\n@answer 7 ; 12"
+        )
+        session = self.start(draft)
+        page = self.client.get(self.route("take", session.pk))
+        self.assertContains(page, 'class="paper-answer-fraction"')
+        self.assertContains(page, 'aria-label="Tử số, ô 1"')
+        self.assertNotContains(page, "@answer")
+        response = self.post_json(
+            "work", {"revision": 0, "answers": {"A/f": ["7", "12"]}}, session.pk
+        )
+        self.assertEqual(response.status_code, 200)
+        resumed = BeautifulSoup(
+            self.client.get(self.route("take", session.pk)).content, "html.parser"
+        )
+        self.assertEqual(
+            [
+                control["value"]
+                for control in resumed.select("input.paper-blank-inline")
+            ],
+            ["7", "12"],
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            submitted = self.post_json(
+                "work", {"revision": 1, "submit": True}, session.pk
+            )
+        self.assertEqual(submitted.status_code, 200)
+        session.refresh_from_db()
+        self.assertEqual(session.attempt.score, Decimal("2.00"))
 
     def test_editor_render_is_sanitized_and_limited_to_editors(self):
         body = {

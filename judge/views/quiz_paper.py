@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from copy import deepcopy
 from decimal import Decimal
 from functools import lru_cache
+from hashlib import sha256
 from pathlib import PurePath
 from secrets import token_hex
 from types import SimpleNamespace
@@ -1155,6 +1156,21 @@ def _heavy(kind, seconds):
         cache.delete(slot)
 
 
+def _project_aliases(files, main):
+    """Resolve a ZIP's enclosing folder without changing stored source paths."""
+    parent = str(PurePath(main).parent)
+    aliases, result = {}, {}
+    for name, value in files.items():
+        local = name
+        if parent != "." and name.startswith(parent + "/"):
+            local = name[len(parent) + 1 :]
+            aliases[local] = name
+        if local in result and result[local] != value:
+            raise PaperError(f"Project có tệp trùng tên {local} ở nhiều thư mục.")
+        result[local] = value
+    return result, aliases
+
+
 def _compile_project(request, quiz, data):
     paper = data.get("paper")
     files, main, images = _project_source(paper)
@@ -1170,17 +1186,24 @@ def _compile_project(request, quiz, data):
             else "pdflatex"
         )
     want = "pdf" if data.get("want") == "pdf" else ""
+    inputs, aliases = _project_aliases(
+        {
+            **{name: value.encode() for name, value in files.items()},
+            **_project_images(quiz, images),
+        },
+        main,
+    )
+    compile_main = next(
+        (alias for alias, name in aliases.items() if name == main), main
+    )
     lock = f"quiz-tikz:{request.user.pk}"
     if not cache.add(lock, 1, 170):
         raise PaperError("Đang biên dịch. Chờ xong rồi thử lại.")
     try:
         with _heavy("tex", 170):
             result = build_project(
-                main,
-                {
-                    **{name: value.encode() for name, value in files.items()},
-                    **_project_images(quiz, images),
-                },
+                compile_main,
+                inputs,
                 engine,
                 want,
             )
@@ -1191,8 +1214,11 @@ def _compile_project(request, quiz, data):
         "pages": [page for page in result["pages"] if isinstance(page, str)][:60],
         "sizes": result.get("sizes", [])[:60],
         "pdf": result.get("pdf", ""),
-        "problems": result.get("problems", [])[:120],
-        "files": result.get("files", []),
+        "problems": [
+            {**problem, "file": aliases.get(problem.get("file"), problem.get("file"))}
+            for problem in result.get("problems", [])[:120]
+        ],
+        "files": [aliases.get(name, name) for name in result.get("files", [])],
         "boxes": result.get("boxes", [])[:30000],
         "timeout": bool(result.get("timeout")),
         "log": str(result.get("log", ""))[-12000:],
@@ -1454,26 +1480,51 @@ def _render_own_drawings(request, quiz, ids, codes):
 
 
 def _draw(request, quiz, source, drawings, wanted, named, files):
+    # Cache the complete compilation context, not just a picture's code: macros,
+    # packages and included images can all change its appearance.
+    digest = sha256(
+        json.dumps(
+            [source, drawings, wanted, named, files, drawing_service()],
+            sort_keys=True,
+            ensure_ascii=False,
+        ).encode()
+    ).hexdigest()
+    key = f"quiz-tikz-v1:{quiz.pk}:{digest}"
+    held = cache.get(key)
+    if held:
+        tokens = [value.removeprefix("asset:") for value in held.values()]
+        if QuizPaperAsset.objects.filter(quiz=quiz, token__in=tokens).count() == len(
+            tokens
+        ):
+            return {"images": held, "errors": {}, "cached": len(held)}
     # One heavy run per person at a time.
     lock = f"quiz-tikz:{request.user.pk}"
     if not cache.add(lock, 1, 130):
         raise PaperError("Đang dựng hình khác. Chờ xong rồi thử lại.")
+    rendering = key + ":busy"
+    if not cache.add(rendering, 1, 130):
+        cache.delete(lock)
+        raise PaperError("Đề này đang dựng cùng bộ hình. Chờ xong rồi thử lại.")
     try:
         with _heavy("tex", 130):
             drawn, problems = render_drawings(source, drawings, wanted, files)
+        saved = {}
+        with transaction.atomic():
+            for number, raw in drawn.items():
+                try:
+                    saved[named[number]] = _save_image(quiz, raw)
+                except PaperError as err:
+                    problems[number] = str(err)
+        if not problems and len(saved) == len(wanted):
+            cache.set(key, saved, 30 * 24 * 60 * 60)
+        return {
+            "images": saved,
+            "errors": {named[i]: reason for i, reason in problems.items()},
+            "cached": 0,
+        }
     finally:
+        cache.delete(rendering)
         cache.delete(lock)
-    saved = {}
-    with transaction.atomic():
-        for number, raw in drawn.items():
-            try:
-                saved[named[number]] = _save_image(quiz, raw)
-            except PaperError as err:
-                problems[number] = str(err)
-    return {
-        "images": saved,
-        "errors": {named[i]: reason for i, reason in problems.items()},
-    }
 
 
 def _drawing_files(quiz, images, wanted):
@@ -2897,6 +2948,9 @@ def _html(quiz, value, review_session=None, work_session=None):
 
 
 INLINE_BLANK = re.compile(r"\[\[([0-9]{1,2})\]\]")
+ANSWER_FRACTION = re.compile(
+    r"\(\s*(\[\[[0-9]{1,2}\]\])\s*\)\s*/\s*\(\s*(\[\[[0-9]{1,2}\]\])\s*\)"
+)
 
 
 def _inline_blanks(html, count, answer):
@@ -2909,12 +2963,29 @@ def _inline_blanks(html, count, answer):
         int(value)
         for node in nodes
         for value in INLINE_BLANK.findall(node)
-        if node.parent.name not in {"code", "pre", "script"}
+        if not any(parent.name in {"code", "pre", "script"} for parent in node.parents)
     )
     if matches != list(range(1, count + 1)):
         return html, False
     for node in nodes:
-        if node.parent.name in {"code", "pre", "script"}:
+        if any(parent.name in {"code", "pre", "script"} for parent in node.parents):
+            continue
+        last = 0
+        for match in ANSWER_FRACTION.finditer(node):
+            node.insert_before(NavigableString(node[last : match.start()]))
+            fraction = tree.new_tag("span", attrs={"class": "paper-answer-fraction"})
+            for part, text in zip(("numerator", "denominator"), match.groups()):
+                slot = tree.new_tag("span", attrs={"class": "paper-" + part})
+                slot.string = text
+                fraction.append(slot)
+            node.insert_before(fraction)
+            last = match.end()
+        if last:
+            node.insert_before(NavigableString(node[last:]))
+            node.extract()
+    nodes = [node for node in tree.find_all(string=True) if INLINE_BLANK.search(node)]
+    for node in nodes:
+        if any(parent.name in {"code", "pre", "script"} for parent in node.parents):
             continue
         last = 0
         for match in INLINE_BLANK.finditer(node):
@@ -2932,6 +3003,10 @@ def _inline_blanks(html, count, answer):
                     "value": answer[i - 1] if answer and i <= len(answer) else "",
                 },
             )
+            part = node.parent.get("class", [])
+            if "paper-numerator" in part or "paper-denominator" in part:
+                label = "Tử số" if "paper-numerator" in part else "Mẫu số"
+                control["aria-label"] = f"{label}, ô {i}"
             node.insert_before(control)
             last = match.end()
         node.insert_before(NavigableString(node[last:]))

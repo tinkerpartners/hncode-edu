@@ -41,7 +41,7 @@ window.quizLatex = ctx => {
 
     const project = () => data._source;
     const names = () => Object.keys(project().files).sort((a, b) => (a === project().main ? -1 : b === project().main ? 1 : a.localeCompare(b)));
-    const stamp = () => JSON.stringify([project().main, project().engine, project().files, Object.keys(project().images || {})]);
+    const stamp = () => JSON.stringify([project().main, project().engine, project().files, project().images || {}]);
 
     const snippets = [
         ['Câu hỏi (problem)', '\\begin{problem}{01}\n{\n    Nội dung câu hỏi\n}\n\\end{problem}\n\n\\begin{proof}\n    Lời giải\n\\end{proof}\n\n\\begin{solution}{01}\n    {{{12}}}\n\\end{solution}\n'],
@@ -208,7 +208,7 @@ window.quizLatex = ctx => {
             if (errors) button.append(element('b', String(errors)));
             list.append(button);
         }
-        const pictures = Object.keys(project().images || {}).sort((a, b) => a.localeCompare(b, 'vi', {numeric: true}));
+        const pictures = project().images || {}.sort((a, b) => a.localeCompare(b, 'vi', {numeric: true}));
         if (pictures.length) {
             const box = element('details', null, 'pe-menu pe-menu-end tex-pictures');
             const choices = element('div', null, 'pe-menu-list');
@@ -269,7 +269,7 @@ window.quizLatex = ctx => {
         node.textContent = running ? 'Đang dựng…' : !built ? '' : stale ? 'Đã sửa, chưa dựng lại' : errors ? errors + ' lỗi' : 'Không lỗi';
         node.classList.toggle('is-ok', !running && Boolean(built) && !stale && !errors);
         node.classList.toggle('is-bad', !running && errors > 0);
-        byId('tex-read').hidden = !data._sourceRead || !byId('tex-read').dataset.need;
+        byId('tex-read').hidden = !data._sourceRead;
     }
 
     function markProblems() {
@@ -330,7 +330,7 @@ window.quizLatex = ctx => {
         const slot = whole ? 'all' : 'one';
         const sent = stamp();
         const source = part || project();
-        const key = JSON.stringify([source.main, source.engine, source.files, Object.keys(source.images || {})]);
+        const key = JSON.stringify([source.main, source.engine, source.files, source.images || {}]);
         const take = result => {
             const old = results[slot]?.result;
             const bad = !result.pages.length && old;
@@ -481,8 +481,9 @@ window.quizLatex = ctx => {
     }
 
     // ---- questions: three-way merge between last read source, new source and manual edits
-    const flat = paper => paper.sections.flatMap(s => s.groups.flatMap(g => g.questions.map(q => ({key: s.id + '/' + q.id, q, s, g}))));
-    const face = q => JSON.stringify([q.kind, q.points, q.body, q.options, q.key, q.explanation, q.targets].map(v => v ?? null));
+    const {flat} = window.quizLatexMerge;
+    let readBase = null;
+    let readStamp = null;
 
     async function parse(source) {
         const fd = new FormData();
@@ -492,6 +493,7 @@ window.quizLatex = ctx => {
 
     // Questions follow the source while nothing is lost; anything else waits for the teacher.
     async function autoRead() {
+        if (byId('tex-merge') && !byId('tex-merge').hidden) return;
         if (!editor || !data._sourceRead || reading) { if (reading) readTimer = setTimeout(autoRead, 1500); return; }
         reading = true;
         const sent = stamp();
@@ -510,47 +512,29 @@ window.quizLatex = ctx => {
     }
 
     async function planRead() {
+            const sent = stamp();
             const [old, fresh] = await Promise.all([
                 baseline || parse({...project(), ...data._sourceRead}),
                 parse(project()),
             ]);
             baseline = old;
-            const before = new Map(flat(old.paper).map(item => [item.key, item]));
-            const current = new Map(flat(data).map(item => [item.key, item.q]));
-            const unused = new Map(before);
-            const plan = [];
-            for (const item of flat(fresh.paper)) {
-                const same = [...unused.values()].find(b => b.key === item.key && face(b.q) === face(item.q)) ||
-                    [...unused.values()].find(b => face(b.q) === face(item.q));
-                if (same) {
-                    unused.delete(same.key);
-                    plan.push({...item, from: same.key, kind: 'same'});
-                } else plan.push({...item, kind: 'changed'});
-            }
-            for (const item of plan) {
-                if (item.kind !== 'changed') continue;
-                if (unused.has(item.key)) {
-                    const manual = current.get(item.key) && face(current.get(item.key)) !== face(unused.get(item.key).q);
-                    item.from = item.key;
-                    item.manual = manual && !onlyPictures(current.get(item.key), unused.get(item.key).q);
-                    unused.delete(item.key);
-                } else item.kind = 'added';
-            }
-            return {old, fresh, plan, current, removed: [...unused.keys()]};
+            readBase = old.paper;
+            readStamp = sent;
+            const result = window.quizLatexMerge.plan(old.paper, fresh.paper, data);
+            return {old, fresh, ...result};
     }
 
     async function readQuestions() {
+        if (reading) { message('Đang đọc nguồn, vui lòng chờ.'); return; }
+        reading = true;
         const panel = byId('tex-merge');
         panel.hidden = false;
         panel.replaceChildren(element('p', 'Đang đọc lại câu hỏi từ nguồn…'));
         try {
             const result = await planRead();
             showMerge(panel, result.plan, result.removed, result.current, result.fresh);
-        } catch (err) { panel.replaceChildren(element('p', err.message, 'paper-error'), action('Đóng', () => { panel.hidden = true; })); }
+        } catch (err) { panel.replaceChildren(element('p', err.message, 'paper-error'), action('Đóng', () => { panel.hidden = true; })); } finally { reading = false; }
     }
-
-    const noPictures = value => value.replace(/!\[Hình ([0-9a-f]{4}-\d{1,3})\]\(asset:[0-9a-f-]{36}\)/g, '[HÌNH TIKZ $1]');
-    function onlyPictures(a, b) { return noPictures(face(a)) === noPictures(face(b)); }
 
     function showMerge(panel, plan, removed, current, fresh) {
         const changed = plan.filter(p => p.kind === 'changed');
@@ -563,12 +547,13 @@ window.quizLatex = ctx => {
             row.append(action('Câu ' + item.q.id, () => openFile(item.q.source?.file || project().main, item.q.source?.line || 1), 'paper-quiet'),
                 element('span', (item.kind === 'added' ? 'mới · ' : '') + item.q.body.replace(/\s+/g, ' ').slice(0, 90)));
             if (item.manual) {
-                const keep = element('label', 'Giữ bản đã sửa tay', 'paper-check');
+                const keep = element('label', item.deleted ? 'Giữ việc đã xoá câu trong trình soạn' : 'Giữ các trường xung đột đã sửa tay', 'paper-check');
                 const box = element('input');
                 box.type = 'checkbox';
                 box.checked = true;
                 box.addEventListener('change', () => { item.keep = box.checked; });
                 item.keep = true;
+                row.append(element('small', 'Trùng thay đổi: ' + item.conflicts.join(', ')));
                 keep.prepend(box);
                 row.append(keep);
             }
@@ -583,40 +568,64 @@ window.quizLatex = ctx => {
     }
 
     function applyMerge(plan, current, fresh, quiet = false) {
+        if (readStamp !== stamp()) { message('Nguồn đã thay đổi. Bấm Xem thay đổi câu hỏi để đọc bản mới.', true); return; }
         const before = data.sections;
+        const oldTikz = data._tikz;
+        const oldReview = data._ai_review;
+        const contextSame = window.quizLatexMerge.sameDrawingContext({...project(), ...data._sourceRead}, project(), readBase._tikz, fresh.paper._tikz);
         const pictures = new Map();
-        for (const m of JSON.stringify(before).matchAll(/!\[Hình ([0-9a-f]{4}-\d{1,3})\]\((asset:[0-9a-f-]{36})\)/g)) pictures.set(m[1], m[0]);
-        const restore = value => typeof value === 'string' ? value.replace(/\[HÌNH TIKZ ([0-9a-f]{4}-\d{1,3})\]/g, (mark, id) => pictures.get(id) || mark) : value;
+        for (const m of (contextSame ? JSON.stringify(before) : '').matchAll(/!\[Hình ([0-9a-f]{4}-\d{1,3})\]\((asset:[0-9a-f-]{36})\)/g)) pictures.set(m[1], m[0]);
+
         const old = new Map(before.map(s => [s.id, s]));
         for (const item of plan) {
+            if (item.deleted && item.keep !== false) {
+                item.g.questions.splice(item.g.questions.indexOf(item.q), 1);
+                continue;
+            }
             let q = item.q;
             const now = item.from && current.get(item.from);
-            if (now && (item.kind === 'same' || item.keep)) q = {...now, id: item.q.id, source: item.q.source};
-            else {
-                q = {...q, body: restore(q.body), explanation: restore(q.explanation)};
-                for (const field of ['options', 'targets']) if (q[field]) q[field] = q[field].map(o => ({...o, text: restore(o.text)}));
-                if (now) for (const field of ['points', 'subject', 'topic', 'tags', 'fixed']) if (now[field] !== undefined && field !== 'points') q[field] ??= now[field];
-                ctx.settle(q);
-            }
+            if (now) q = window.quizLatexMerge.question(item.base, q, now, item.keep !== false).q;
+            // Invalidated pictures return to markers and are drawn in the new context.
+            const pictureText = value => typeof value === 'string' ? value.replace(/!\[Hình ([0-9a-f]{4}-\d{1,3})\]\(asset:[0-9a-f-]{36}\)/g, (image, id) => contextSame ? image : '[HÌNH TIKZ ' + id + ']').replace(/\[HÌNH TIKZ ([0-9a-f]{4}-\d{1,3})\]/g, (mark, id) => pictures.get(id) || mark) : value;
+            q = {...q, body: pictureText(q.body), explanation: pictureText(q.explanation)};
+            for (const field of ['options', 'targets']) if (q[field]) q[field] = q[field].map(o => ({...o, text: pictureText(o.text)}));
+            ctx.settle(q);
             item.g.questions[item.g.questions.indexOf(item.q)] = q;
         }
         data.sections = fresh.paper.sections.map(s => {
             const kept = old.get(s.id);
-            return kept ? {...kept, title: s.title, groups: s.groups} : s;
+            const base = readBase.sections.find(item => item.id === s.id);
+            if (!kept || !base) return s;
+            const metadata = item => Object.fromEntries(Object.entries(item).filter(([key]) => key !== 'groups'));
+            for (const group of s.groups) {
+                const bg = base.groups.find(g => g.id === group.id);
+                const cg = kept.groups.find(g => g.id === group.id);
+                if (bg && cg) {
+                    const strip = g => Object.fromEntries(Object.entries(g).filter(([key]) => key !== 'questions'));
+                    Object.assign(group, window.quizLatexMerge.question(strip(bg), strip(group), strip(cg)).q);
+                }
+            }
+            return {...window.quizLatexMerge.question(metadata(base), metadata(s), metadata(kept)).q, groups: s.groups};
         });
-        data._tikz = {...Object.fromEntries(Object.entries(data._tikz || {}).filter(([id]) => id.startsWith('ve00-'))), ...fresh.paper._tikz};
+        window.quizLatexMerge.preserveAdditions(data.sections, before, readBase);
+        data.sections = data.sections.map(s => ({...s, groups: s.groups.filter(g => g.questions.length)})).filter(s => s.groups.length);
+        delete data._ai_review;
+        const codes = {...oldTikz, ...fresh.paper._tikz};
+        for (const [id, code] of Object.entries(oldTikz || {})) if (readBase._tikz?.[id] === fresh.paper._tikz?.[id]) codes[id] = code;
+        const referenced = new Set([...JSON.stringify(data.sections).matchAll(/(?:HÌNH TIKZ |Hình )([a-z0-9]{4}-\d{1,3})/g)].map(m => m[1]));
+        data._tikz = Object.fromEntries(Object.entries(codes).filter(([id]) => referenced.has(id)));
         project().warnings = fresh.paper._source.warnings;
         const read = data._sourceRead;
         delete data._sourceRead;
         baseline = null;
         byId('tex-merge').hidden = true;
         delete byId('tex-read').dataset.need;
-        ctx.merged(before, () => { data._sourceRead = read; refreshState(); }, quiet);
+        ctx.merged(before, () => { data._sourceRead = read; data._tikz = oldTikz; data._ai_review = oldReview; refreshState(); }, quiet);
         for (const name of sessions.keys()) placeMarks(name);
         here = null;
         follow();
         refreshState();
-        if (!quiet) message('Đã cập nhật câu hỏi từ nguồn.');
+        if (!quiet) message('Đã cập nhật các trường thay đổi; giữ câu thêm tay.' + (!contextSame ? ' Hình được dựng lại khi ngữ cảnh LaTeX thay đổi.' : ''));
     }
 
     function setShown(name) {
@@ -735,6 +744,7 @@ window.quizLatex = ctx => {
         if (!location && start) goto(start);
         follow();
         if (!here) schedule(200);
+        if (data._sourceRead) readTimer = setTimeout(autoRead, 300);
         refreshState();
     }
 

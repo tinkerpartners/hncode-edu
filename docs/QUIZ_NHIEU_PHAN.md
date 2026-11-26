@@ -2,6 +2,8 @@
 
 Đề mới bắt đầu với một phần trong trình soạn. Giáo viên có thể thêm các phần, cụm ngữ liệu và quy tắc tráo. Mỗi lượt làm dùng phiên bản đã giao và một hạn chung do máy chủ xác định. Luyện tập và Lesson có thể đặt thời lượng bằng 0 để không giới hạn giờ.
 
+Hướng dẫn mới: [Nhập một đề, TikZ, ô trả lời và cập nhật nguồn](QUIZ_LATEX_UX.md).
+
 ## Soạn và giao đề
 
 1. Vào **Quiz → Kho đề → Nhập đề**. Tải tệp hoặc dán nội dung và chọn **Đọc và kiểm tra**. Đề đọc được mở bảng rà; nội dung chưa nhận diện được được giữ trong màn sửa nguồn để xử lý tiếp. Có thể để trống tên khi tải tệp để hệ thống lấy tên tệp và tạo mã. Chọn **Soạn mới** hoặc **Sao chép** nếu muốn soạn từ đầu hoặc dùng một bản nháp có quyền sửa.

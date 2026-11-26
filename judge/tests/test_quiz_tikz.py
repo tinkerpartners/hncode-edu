@@ -3,6 +3,7 @@ from io import BytesIO
 from unittest.mock import Mock, patch
 
 from django.test import SimpleTestCase, TestCase, override_settings
+from django.core.cache import cache
 from PIL import Image
 
 from judge.models import QuizPaperAsset
@@ -89,7 +90,11 @@ class DrawingScanTest(SimpleTestCase):
 @override_settings(QUIZ_JOBS_ASYNC=False)
 class DrawingViewTest(TestCase):
     setUpTestData = classmethod(paper_tests.PaperContestTest.setUpTestData.__func__)
-    setUp = paper_tests.PaperContestTest.setUp
+
+    def setUp(self):
+        cache.clear()
+        paper_tests.PaperContestTest.setUp(self)
+
     route = paper_tests.PaperContestTest.route
     post_json = paper_tests.PaperContestTest.post_json
 
@@ -100,6 +105,63 @@ class DrawingViewTest(TestCase):
             "ids": ids or list(data["_tikz"]),
             "paper": {"_source": data["_source"], "_tikz": data["_tikz"]},
         }
+
+    @override_settings(QUIZ_TIKZ_URL="http://tikz.invalid/")
+    def test_repeat_reuses_assets_but_changed_context_recompiles(self):
+        response = Mock(status_code=200)
+        response.json.return_value = {
+            "pages": [base64.b64encode(png()).decode()] * 5,
+            "errors": [],
+        }
+        with patch.object(quiz_tikz.requests, "post", return_value=response) as post:
+            first = self.post_json("save", self.body()).json()
+            count = QuizPaperAsset.objects.count()
+            second = self.post_json("save", self.body()).json()
+            self.assertEqual(second["images"], first["images"])
+            self.assertEqual(second["cached"], 5)
+            self.assertEqual(QuizPaperAsset.objects.count(), count)
+            self.assertEqual(post.call_count, 1)
+            body = self.body()
+            source = body["paper"]["_source"]
+            source["files"][source["main"]] = source["files"][source["main"]].replace(
+                "{article}", "{article}\n\\def\\scale{2}"
+            )
+            changed = self.post_json("save", body)
+            self.assertEqual(changed.status_code, 200, changed.content[:300])
+            self.assertEqual(changed.json()["cached"], 0)
+            self.assertEqual(post.call_count, 2)
+
+    @override_settings(QUIZ_TIKZ_URL="http://tikz.invalid/")
+    def test_deleted_cached_picture_is_rebuilt(self):
+        response = Mock(status_code=200)
+        response.json.return_value = {
+            "pages": [base64.b64encode(png()).decode()] * 5,
+            "errors": [],
+        }
+        with patch.object(quiz_tikz.requests, "post", return_value=response) as post:
+            first = self.post_json("save", self.body()).json()
+            token = next(iter(first["images"].values())).removeprefix("asset:")
+            QuizPaperAsset.objects.filter(token=token).delete()
+            second = self.post_json("save", self.body())
+            self.assertEqual(second.status_code, 200)
+            self.assertEqual(second.json()["cached"], 0)
+            self.assertEqual(post.call_count, 2)
+
+    @override_settings(QUIZ_TIKZ_URL="http://tikz.invalid/")
+    def test_failure_is_not_cached(self):
+        bad = Mock(status_code=503)
+        good = Mock(status_code=200)
+        good.json.return_value = {
+            "pages": [base64.b64encode(png()).decode()] * 5,
+            "errors": [],
+        }
+        with patch.object(quiz_tikz.requests, "post", side_effect=[bad, good]) as post:
+            first = self.post_json("save", self.body())
+            self.assertEqual(first.status_code, 400)
+            self.assertIn("error", first.json())
+            second = self.post_json("save", self.body())
+            self.assertEqual(len(second.json()["images"]), 5)
+            self.assertEqual(post.call_count, 2)
 
     @override_settings(QUIZ_TIKZ_URL="http://tikz.invalid/")
     def test_rendered_drawings_become_private_pictures(self):

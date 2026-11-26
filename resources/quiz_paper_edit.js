@@ -378,6 +378,8 @@
     }
 
     async function draw(ids) {
+        if (byId('paper-draw-run').disabled) return;
+        const context = JSON.stringify([data._source, data._import_sources, data._tikz]);
         const button = byId('paper-draw-run');
         button.disabled = true;
         byId('paper-draw').hidden = false;
@@ -396,6 +398,10 @@
                 const done = await api(root.dataset.save, {action: 'tikz', ids: part, paper: {_source: source, _tikz: data._tikz}});
                 Object.assign(result.images, done.images);
                 Object.assign(result.errors, done.errors);
+            }
+            if (context !== JSON.stringify([data._source, data._import_sources, data._tikz])) {
+                message('Nguồn đã thay đổi khi đang dựng. Bấm Dựng hình để lấy bản mới.', true);
+                return;
             }
             for (const id of ids) delete drawErrors[id];
             Object.assign(drawErrors, result.errors);
@@ -917,6 +923,7 @@
         if (rendered.has(value)) {
             node.innerHTML = rendered.get(value);
             if (window.renderKatex) window.renderKatex(node);
+            if (node.dataset.blankPreview) window.quizBlankPreview(node);
             if (owner) lastHtml.set(owner, {...lastHtml.get(owner), [field]: node.innerHTML});
         } else {
             const before = owner && lastHtml.get(owner)?.[field];
@@ -1017,7 +1024,12 @@
             ['Xóa câu', () => removeQuestion(section, group, q), {danger: true}],
         ]));
         head.append(tools);
-        card.append(head, spot(paint(element('div'), (q.kind === 'FB' ? String(q.body || '').replace(/\[\[(\d{1,2})\]\]/g, '……($1)……') : q.body) || 'Chưa có nội dung', q.kind === 'FB' ? null : q), q, 'body'));
+        const summary = paint(element('div', null, 'pe-compact-summary'), String(q.body || '').split(/\n\s*\n/)[0] || 'Chưa có nội dung');
+        summary.title = 'Bấm để xem đầy đủ câu ' + number;
+        head.insertBefore(summary, tools);
+        const body = element('div');
+        if (q.kind === 'FB') body.dataset.blankPreview = '1';
+        card.append(head, spot(paint(body, q.body || 'Chưa có nội dung', q.kind === 'FB' ? null : q), q, 'body'));
         if (q.options?.length && q.kind !== 'TF') {
             const list = element('ol', null, 'pe-options');
             q.options.forEach((option, index) => {
@@ -2136,6 +2148,13 @@
             if (next) openQuestion(next);
         }
     });
+    const compact = byId('paper-compact');
+    try { compact.checked = localStorage.getItem('hncode-quiz-compact') !== '0'; } catch { compact.checked = true; }
+    root.classList.toggle('is-compact', compact.checked);
+    compact.addEventListener('change', () => {
+        root.classList.toggle('is-compact', compact.checked);
+        try { localStorage.setItem('hncode-quiz-compact', compact.checked ? '1' : '0'); } catch { /* optional preference */ }
+    });
     byId('paper-only-current').addEventListener('change', event => {
         onlyCurrent = event.target.checked;
         renderPreview();
@@ -2392,8 +2411,10 @@
         settle: settleDrawings,
         merged: (before, restore, quiet) => {
             if (quiet) {
-                const at = before.flatMap(s => s.groups.flatMap(g => g.questions)).indexOf(selected);
-                selected = data.sections.flatMap(s => s.groups.flatMap(g => g.questions))[at] || null;
+                const previous = before.flatMap(s => s.groups.flatMap(g => g.questions));
+                const location = selected?.source;
+                const all = data.sections.flatMap(s => s.groups.flatMap(g => g.questions));
+                selected = all.find(q => q === selected || (location && q.source?.file === location.file && q.id === selected?.id)) || all[previous.indexOf(selected)] || null;
                 editing = null;
                 mark();
                 renderPreview();

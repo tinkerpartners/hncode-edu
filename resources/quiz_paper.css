@@ -1079,3 +1079,26 @@ body:has(.pe.is-tex) footer { display:none; }
     .paper-page #paper-publish { width:auto; flex:none; }
     .paper-page .pe-edit-head select { flex:1 1 12rem; min-width:0; max-width:none; }
 }
+
+/* Answer slots use the same structure in teacher and student views. */
+.paper-page .paper-answer-fraction { display:inline-flex; flex-direction:column; align-items:stretch; vertical-align:middle; margin:.15rem .35rem; min-width:4.5rem; text-align:center; line-height:1.3; }
+.paper-page .paper-answer-fraction > span { display:block; padding:.12rem .15rem; }
+.paper-page .paper-answer-fraction .paper-numerator { border-bottom:2px solid var(--paper-ink); }
+.paper-page .paper-answer-fraction input.paper-blank-inline { width:5rem; max-width:100%; margin:.1rem 0; text-align:center; min-height:40px; }
+.paper-page .paper-blank-preview { display:inline-block; min-width:3.5rem; padding:.2rem .5rem; margin:.1rem .2rem; border:1px dashed var(--paper-accent); border-radius:5px; color:var(--paper-accent); background:var(--paper-soft); text-align:center; font-size:.9rem; font-weight:500; line-height:1.5; }
+.paper-page .pe-compact-summary { display:none; }
+.paper-page .is-compact .pe-pane-view .pe-card:not(.is-current) { padding:.45rem .65rem; margin-bottom:.35rem; box-shadow:none; }
+.paper-page .is-compact .pe-pane-view .pe-card:not(.is-current) > header { padding:0; border:0; margin:0; flex-wrap:nowrap; }
+.paper-page .is-compact .pe-pane-view .pe-card:not(.is-current) > :not(header) { display:none; }
+.paper-page .is-compact .pe-pane-view .pe-card:not(.is-current) .pe-compact-summary { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; min-width:0; color:var(--paper-ink); font-size:1rem; }
+.paper-page .is-compact .pe-pane-view .pe-card:not(.is-current) .pe-meta { font-size:.875rem; }
+.paper-page .is-compact .pe-pane-view .pe-card:not(.is-current) .pe-tools { margin-left:auto; flex-shrink:0; }
+@media(max-width:740px) {
+    .paper-page .is-compact .pe-pane-view .pe-card:not(.is-current) > header { flex-wrap:wrap; }
+    .paper-page .is-compact .pe-pane-view .pe-card:not(.is-current) .pe-compact-summary { order:4; flex-basis:100%; }
+    .paper-page .paper-answer-fraction input.paper-blank-inline { min-height:44px; }
+}
+
+.paper-page .pe-compact-summary > :not(:first-child),.paper-page .pe-compact-summary :is(img,audio,video) { display:none; }
+.paper-page .pe-compact-summary p { display:inline; margin:0; }
+.paper-page .pe-compact-summary .katex-display { display:inline; margin:0; }

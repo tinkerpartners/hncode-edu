@@ -58,7 +58,7 @@
           {% for q in papers %}
             <tr>
               <td class="quiz-table-index" data-label="{{ _("STT") }}">{{ loop.index + page_obj.start_index() - 1 }}</td>
-              <td class="quiz-table-title" data-label="{{ _("Đề") }}"><a class="quiz-workspace-name" href="{{ url('quiz_edit', q.code) }}">{{ q.title }}</a>{% if q.subject or q.topic %}<small class="quiz-table-meta">{{ [q.subject, q.topic]|select|join(' · ') }}</small>{% endif %}</td>
+              <td class="quiz-table-title" data-label="{{ _("Đề") }}"><a class="quiz-workspace-name" title="{{ q.title }}" href="{{ url('quiz_edit', q.code) }}">{{ q.title }}</a>{% if q.subject or q.topic %}<small class="quiz-table-meta">{{ [q.subject, q.topic]|select|join(' · ') }}</small>{% endif %}</td>
               <td class="quiz-table-number" data-label="{{ _("Câu / Điểm") }}"><strong>{{ q.question_count }}</strong> câu<small class="quiz-table-meta">{{ (q.max_points ~ '')|replace('.', ',') }} điểm</small></td>
               <td data-label="{{ _("Trạng thái") }}"><span class="paper-chip">{{ _('Lưu trữ') if q.is_archived else (_('Đã giao') if q.delivery_count else (_('Sẵn sàng') if q.published_number else _('Bản nháp'))) if q.is_sectioned else (_('Công khai') if q.is_public else _('Riêng tư')) }}</span>{% if q.published_number %}<small class="quiz-table-meta">v{{ q.published_number }}{% if q.delivery_count %} · {{ q.delivery_count }} nơi giao{% endif %}</small>{% endif %}</td>
               <td class="quiz-table-date" data-label="{{ _("Ngày tạo") }}">{{ q.created_at|date('d/m/Y') }}</td>
