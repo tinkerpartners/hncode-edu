@@ -66,7 +66,7 @@
                 if (id !== sequence) return;
                 if (!response.ok) {
                     // A ZIP containing Markdown is handled by the importer instead.
-                    if (/\.zip$/i.test(file.name) && !String(result.error).includes('đường dẫn')) { projectStatus.textContent = t('ZIP sẽ được kiểm tra khi đọc đề.'); return; }
+                    if (/\.zip$/i.test(file.name) && String(result.error).startsWith('Project cần có .tex')) { projectStatus.textContent = t('ZIP sẽ được kiểm tra khi đọc đề.'); return; }
                     throw new Error(result.error || t('Chưa đọc được project.'));
                 }
                 if (!result.selected) {

@@ -102,9 +102,19 @@ def project_entries(raw):
                     )
                 if entry.is_dir():
                     continue
+                path = PurePosixPath(name)
+                # Finder ZIPs include binary AppleDouble sidecars named like
+                # the real files. They are metadata, never TeX or image input.
+                # Validate paths/symlinks/encryption above even for sidecars.
+                if (
+                    "__MACOSX" in path.parts
+                    or path.name == ".DS_Store"
+                    or path.name.startswith("._")
+                ):
+                    continue
                 if name in files:
                     raise PaperError(f"Project có đường dẫn trùng: {name}.")
-                suffix = PurePosixPath(name).suffix.lower()
+                suffix = path.suffix.lower()
                 if suffix in (
                     IMAGE_EXTENSIONS | EXTRA_EXTENSIONS | {".tex", ".md", ".txt"}
                 ):
@@ -462,10 +472,23 @@ class LatexProject:
         )
 
         def keep_math(match):
+            value = match[0]
+            inner = (
+                value[2:-2] if value.startswith(("$$", r"\[", r"\(")) else value[1:-1]
+            )
+            # Common print layouts center a picture in display-math delimiters.
+            # It is still an image, not a formula for KaTeX to interpret.
+            picture = re.fullmatch(
+                r"\s*\\includegraphics(?:\[[^\]]*\])?\s*\{([^{}]+)\}\s*", inner
+            )
+            if picture:
+                return "\n\n" + image(picture) + "\n\n"
+            if r"\includegraphics" in value:
+                issues.append(
+                    "Ảnh nằm lẫn trong công thức LaTeX. Tách ảnh khỏi công thức để hiển thị đúng."
+                )
             maths.append(match[0])
             return f"\x03{len(maths) - 1}\x04"
-
-        raw = math_pattern.sub(keep_math, raw)
 
         def image(match):
             name = posixpath.normpath(
@@ -491,6 +514,7 @@ class LatexProject:
             issues.append(f"Chưa đọc được ảnh {name}. Chèn ảnh lại trong trình soạn.")
             return f"[Cần bổ sung ảnh {name}]"
 
+        raw = math_pattern.sub(keep_math, raw)
         raw = re.sub(r"\\includegraphics(?:\[[^\]]*\])?\s*\{([^{}]+)\}", image, raw)
         raw = TABLE.sub(table_rows, raw)
         raw = re.sub(r"\\begin\{(?:center|flushleft|flushright)\}\s*", "\n", raw)
@@ -516,12 +540,44 @@ class LatexProject:
             if not content.strip():
                 opening = closing = ""
             raw = raw[: match.start()] + opening + content + closing + raw[end:]
+        # Keep the reference labels of multi-part questions, while dropping
+        # enumitem print settings such as [label=\bf (\alph*)].
+        lists = []
+
+        def list_item(match):
+            if match[1]:
+                options = match[2] or ""
+                start = re.search(r"\bstart\s*=\s*(\d{1,4})\b", options)
+                if re.search(r"\bstart\s*=", options) and not start:
+                    issues.append("Số bắt đầu của danh sách cần kiểm tra lại.")
+                lists.append([match[1], options, int(start[1]) - 1 if start else 0])
+                return "\n"
+            if match[3]:
+                if lists:
+                    lists.pop()
+                return "\n"
+            if match[4]:
+                return "\n- **" + match[4] + "** "
+            if not lists or lists[-1][0] == "itemize":
+                return "\n- "
+            current = lists[-1]
+            current[2] += 1
+            number = current[2]
+            if r"\alph" in current[1] and 1 <= number <= 26:
+                label = chr(96 + number)
+            elif r"\Alph" in current[1] and 1 <= number <= 26:
+                label = chr(64 + number)
+            else:
+                label = str(number)
+            return "\n- **(" + label + ")** "
+
         raw = re.sub(
-            r"\\(?:begin|end)\{(?:center|flushleft|flushright|itemize|enumerate)\}",
-            "",
+            r"\\begin\{(itemize|enumerate)\}(?:\s*\[([^\]]*)\])?"
+            r"|\\end\{(itemize|enumerate)\}|\\item(?:\[([^\]]*)\])?\s*",
+            list_item,
             raw,
         )
-        raw = re.sub(r"\\item(?:\[[^\]]*\])?\s*", "\n- ", raw)
+        raw = re.sub(r"\\(?:begin|end)\{(?:center|flushleft|flushright)\}", "", raw)
         raw = re.sub(r"\\(?:" + SIZES + r")(?![A-Za-z])\s?", "", raw)
         raw = re.sub(r"\\qquad|\\quad", "   ", raw)
         raw = raw.replace("``", "“").replace("''", "”")
@@ -576,6 +632,18 @@ class LatexProject:
                 pass
         body = self.convert(stem, location, issues)
         explanation = self.convert(proof[1], location, notes) if proof else ""
+        if after.strip() and not proof and not box:
+            # Do not guess keys from prose or expose it in the student's stem.
+            # Preserve the material for the teacher instead of silently losing
+            # answers written after \end{problem} without a solution wrapper.
+            tail = self.convert(after, location, notes).strip()
+            if tail:
+                explanation = (
+                    "**Nội dung sau câu hỏi trong nguồn — cần rà:**\n\n" + tail
+                )
+                issues.append(
+                    "Có nội dung sau khối problem chưa có cấu trúc đáp án; đã giữ riêng trong lời giải để đối chiếu."
+                )
         if notes:
             self.warnings.append(f"Câu {qid}: lời giải có nội dung cần xem lại.")
         answer, full = "", ""

@@ -23,6 +23,107 @@ def archive(files):
 
 
 class LatexImportTests(SimpleTestCase):
+    def test_picture_centered_in_display_math_is_an_image_not_katex(self):
+        source = r"\begin{problem}{01}Picture $$\includegraphics[height=3cm]{images/a.png}$$ and $x+1$.\end{problem}"
+        project = LatexProject(
+            {"main.tex": source},
+            None,
+            {"images/a.png": "asset:11111111-1111-1111-1111-111111111111"},
+        )
+        question = project.parse()["sections"][0]["groups"][0]["questions"][0]
+        self.assertIn("![Hình minh họa](asset:", question["body"])
+        self.assertIn("$x+1$", question["body"])
+        self.assertNotIn(r"\includegraphics", question["body"])
+        self.assertNotIn("$$", question["body"])
+        mixed = LatexProject(
+            {
+                "main.tex": source.replace(
+                    r"$$\includegraphics", r"$$x+\includegraphics"
+                )
+            },
+            None,
+        ).parse()
+        self.assertTrue(
+            any(
+                "lẫn trong công thức" in issue
+                for issue in mixed["sections"][0]["groups"][0]["questions"][0][
+                    "import_issues"
+                ]
+            )
+        )
+
+    def test_enumitem_labels_and_unstructured_answer_prose_are_retained_separately(
+        self,
+    ):
+        source = r"""\begin{problem}{01}
+First question.
+\begin{enumerate} [label=\bf (\alph*)]
+\item Part one. \begin{itemize}\item Nested fact.\end{itemize}
+\item Part two.
+\end{enumerate}
+\end{problem}
+(a) The expected answer is 10.
+(b) The expected answer is 537 minutes.
+\newpage
+\begin{problem}{02}Second question.\end{problem}
+"""
+        paper, _ = read_latex("main.tex", source.encode(), self.fail)
+        one, two = [g["questions"][0] for g in paper["sections"][0]["groups"]]
+        self.assertIn("**(a)** Part one", one["body"])
+        self.assertIn("**(b)** Part two", one["body"])
+        self.assertNotIn(r"\alph", one["body"])
+        self.assertNotIn("537", one["body"])
+        self.assertIn("537 minutes", one["explanation"])
+        self.assertIn("answer is 10", one["explanation"])
+        self.assertIsNone(one["key"])
+        self.assertTrue(one["import_issues"])
+        self.assertEqual(two["explanation"], "")
+        malformed = source.replace(r"label=\bf (\alph*)", "start=" + "9" * 5000)
+        bounded, _ = read_latex("main.tex", malformed.encode(), self.fail)
+        self.assertTrue(
+            any(
+                "Số bắt đầu" in issue
+                for issue in bounded["sections"][0]["groups"][0]["questions"][0][
+                    "import_issues"
+                ]
+            )
+        )
+
+    def test_finder_sidecars_are_not_parsed_as_tex_or_images(self):
+        files = {
+            "main.tex": LATEX_MAIN,
+            "__MACOSX/._main.tex": b"\x00\x05\xff\xfe",
+            "__MACOSX/images/._plot.png": b"not an image",
+            "images/._plot.png": b"metadata",
+            "images/.DS_Store": b"metadata",
+        }
+        for name in ("bundle.zip", "nested.zip"):
+            with self.subTest(name=name):
+                packed = (
+                    files
+                    if name == "bundle.zip"
+                    else {"project/" + k: v for k, v in files.items()}
+                )
+                readable, sources = project_files(name, archive(packed))
+                expected = "main.tex" if name == "bundle.zip" else "project/main.tex"
+                self.assertEqual(set(readable), {expected})
+                self.assertEqual(set(sources), {expected})
+                paper, _ = read_latex(name, archive(packed), self.fail)
+                self.assertEqual(normalize_paper(paper)[1], 4)
+
+    def test_sidecar_filter_does_not_bypass_zip_path_and_link_checks(self):
+        for name in ("__MACOSX/../../main.tex", "../._main.tex"):
+            with self.subTest(name=name), self.assertRaises(PaperError):
+                project_files(
+                    "bundle.zip", archive({"main.tex": LATEX_MAIN, name: b"metadata"})
+                )
+        linked = ZipInfo("__MACOSX/._main.tex")
+        linked.external_attr = (stat.S_IFLNK | 0o777) << 16
+        with self.assertRaises(PaperError):
+            project_files(
+                "bundle.zip", archive({"main.tex": LATEX_MAIN, linked: b"main.tex"})
+            )
+
     def test_sample_and_multifile_project_have_identical_scoring(self):
         results = []
         for filename, raw in (

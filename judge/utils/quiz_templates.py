@@ -241,6 +241,13 @@ phụ thuộc questions.tex, ảnh hoặc các tệp .sty/.cls riêng.
 Không đổi các lệnh này thành ảnh hoặc đặt cả đề vào PDF.
 Project nhiều file chính: chọn đúng file khi nhập. Lệnh tùy biến chưa hỗ trợ
 sẽ được báo để đối chiếu. Không tự giả định mọi project đều chuyển đổi hết.
+ZIP tạo trên macOS có thể chứa __MACOSX, .DS_Store và tệp ._ đi kèm.
+Bộ nhập bỏ qua các tệp phụ này, không cần xóa thủ công hoặc đổi mã hóa main.tex.
+Ảnh đặt riêng trong $$...$$ được chuyển thành ảnh, không coi là công thức.
+Với dạng problem, đáp án viết tự do sau end{problem} được giữ riêng trong
+lời giải để giáo viên đối chiếu, không tự suy thành đáp án chấm. Bổ sung đáp
+án trong bảng rà hoặc dùng khối solution theo mẫu; câu nhiều ý cần đặt đúng
+dạng và đáp án cho từng ô trước khi giao.
 Đối chiếu nội dung, đáp án và hình sau khi nhập; xem PDF trong trình soạn
 không có nghĩa cấu trúc câu hỏi đã đúng.
 Mẫu LaTeX minh họa chọn một, chọn nhiều, cụm đúng/sai, trả lời ngắn và tự
