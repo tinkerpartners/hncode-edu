@@ -22,8 +22,8 @@ B. 0,5
 
 {% macro label_fields(values={}, prefix='') %}
   <div class="paper-form-grid">
-    <label>Lĩnh vực<input id="{{ prefix }}subject" name="subject" maxlength="100" value="{{ values.get('subject', '') }}" placeholder="Ví dụ Toán"></label>
-    <label>Kiến thức<input id="{{ prefix }}topic" name="topic" maxlength="100" value="{{ values.get('topic', '') }}" placeholder="Ví dụ Phân số"></label>
-    <label>Thẻ <input id="{{ prefix }}tags" name="tags" maxlength="255" value="{{ values.get('tags', '') }}" placeholder="Cách nhau bằng dấu phẩy"></label>
+    <label>{{ _("Lĩnh vực") }}<input id="{{ prefix }}subject" name="subject" maxlength="100" value="{{ values.get('subject', '') }}" placeholder="Ví dụ Toán"></label>
+    <label>{{ _("Kiến thức") }}<input id="{{ prefix }}topic" name="topic" maxlength="100" value="{{ values.get('topic', '') }}" placeholder="Ví dụ Phân số"></label>
+    <label>{{ _("Thẻ") }} <input id="{{ prefix }}tags" name="tags" maxlength="255" value="{{ values.get('tags', '') }}" placeholder="Cách nhau bằng dấu phẩy"></label>
   </div>
 {% endmacro %}

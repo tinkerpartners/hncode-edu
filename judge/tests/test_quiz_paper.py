@@ -156,8 +156,7 @@ Loại: Trả lời ngắn
             apply_key(draft, SAMPLE_KEY + "A/A01 | b\n")
 
     def test_all_scoring_types_and_unanswered_false(self):
-        data = parse_markdown(
-            """@section I | Phần I
+        data = parse_markdown("""@section I | Phần I
 @question tg | TG | 1
 Mệnh đề đúng/sai
 @option a | Mệnh đề a
@@ -195,8 +194,7 @@ Ghép cặp
 @answer a=x,b=y
 @question es | ES | 1
 Nêu lý do.
-"""
-        )
+""")
         paper = normalize_paper(data)[0]
         items = {qid.split("/")[1]: q for qid, _, q in questions(paper)}
         tg = items["tg"]
@@ -383,7 +381,14 @@ class PaperContestTest(TestCase):
         item = self.author.profile.paper_bank.get(title="Đoạn đọc QA")
         detail = reverse("paper_saved_group", args=[item.pk])
         self.assertRedirects(
-            self.client.post(detail, {"title": "Đoạn đọc lớp 9", "subject": "Anh"}),
+            self.client.post(
+                detail,
+                {
+                    "title": "Đoạn đọc lớp 9",
+                    "subject": "Anh",
+                    "revision": item.updated_at.isoformat(),
+                },
+            ),
             detail,
         )
         self.assertContains(
@@ -460,14 +465,14 @@ class PaperContestTest(TestCase):
 
     def test_dedicated_upload_table_fixes_question_and_protects_draft_revision(self):
         url = reverse("paper_upload")
-        self.assertContains(self.client.get(url), "Đọc đề")
+        self.assertContains(self.client.get(url), "Đọc và kiểm tra")
         source = (
             "Câu 1. Một nửa?\nA. 0,5\nB. 2\nCâu 2. Giải thích.\nLoại: Tự luận\nĐiểm: 0"
         )
         response = self.client.post(url, {"title": "Bảng rà QA", "markdown": source})
         quiz = Quiz.objects.get(title="Bảng rà QA")
         review = reverse("paper_import_review", args=[quiz.code])
-        self.assertRedirects(response, reverse("paper_edit", args=[quiz.code]))
+        self.assertRedirects(response, review)
         response = self.client.get(review)
         self.assertContains(response, 'class="quiz-import-table"')
         self.assertContains(response, "1 / 2 mục hợp lệ")
@@ -719,10 +724,21 @@ class PaperContestTest(TestCase):
         )
         self.client.force_login(self.author)
         url = self.route("manual", session.pk)
-        self.assertEqual(self.client.post(url, {"I/a": "0"}).status_code, 302)
+        session.refresh_from_db()
+        self.assertEqual(
+            self.client.post(
+                url, {"I/a": "0", "revision": session.revision}
+            ).status_code,
+            302,
+        )
         session.refresh_from_db()
         self.assertTrue(session.pending)
-        self.assertEqual(self.client.post(url, {"I/b": "4"}).status_code, 302)
+        self.assertEqual(
+            self.client.post(
+                url, {"I/b": "4", "revision": session.revision}
+            ).status_code,
+            302,
+        )
         session.refresh_from_db()
         self.assertFalse(session.pending)
         self.assertEqual(session.results["questions"], {"I/a": "0.00", "I/b": "4.00"})

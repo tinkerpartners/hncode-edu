@@ -225,7 +225,7 @@ class LatexWorkflowTests(TestCase):
         self.assertIn("_source", draft.data)
         self.assertFalse(quiz.paper_versions.exists())
         response = self.client.get(reverse("paper_edit", args=[quiz.code]))
-        self.assertContains(response, "data-scope=\"l\"")
+        self.assertContains(response, 'data-scope="l"')
         self.assertContains(response, "paper-preview-dialog")
         body = {
             "title": quiz.title,
@@ -324,10 +324,12 @@ class LatexWorkflowTests(TestCase):
         )
         self.assertEqual(response.status_code, 200, response.content[:200])
         self.client.force_login(self.author)
+        session.refresh_from_db()
         response = self.client.post(
             self.route("manual", session.pk),
             {
                 "I/1": "1",
+                "revision": session.revision,
                 "comment_I/1": "Giải thích rõ ràng.",
             },
         )

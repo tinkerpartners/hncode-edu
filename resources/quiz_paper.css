@@ -1,4 +1,22 @@
 /* The exam workspace follows the site's light and dark modes. */
+.quiz-entry-policy { display:grid; gap:.75rem; margin:.4rem 0; }
+.quiz-entry-policy > div { display:grid; grid-template-columns:9rem minmax(0,1fr); gap:.75rem; }
+.quiz-entry-policy dt { font-weight:650; }
+.quiz-entry-policy dd { margin:0; line-height:1.55; }
+.paper-page .pe-scope > .pe-menu { border:0; background:transparent; }
+.paper-page .pe-scope .pe-menu-list { min-width:12rem; }
+.paper-page .pe-scope > .pe-menu > summary { font:inherit; font-size:.9rem; font-weight:600; gap:.4rem; padding:.3rem .65rem; min-height:34px; border:1px solid var(--paper-line); background:var(--paper-surface); color:var(--paper-ink); }
+.paper-page .pe-scope > .pe-menu > summary::after { content:'⌄'; }
+@media(max-width:740px) {
+    .paper-page { font-size:16px; }
+    .paper-page :is(button,.paper-button,select,input:not([type=hidden]),summary) { min-height:44px; }
+    .paper-page textarea { font-size:16px; }
+    .quiz-entry-policy > div { grid-template-columns:1fr; gap:.15rem; }
+    .paper-page .pe-bar-title { flex-basis:100%; }
+    .paper-page .pe-tabs { flex:1 1 100%; justify-content:space-between; }
+    .paper-page .pe-tabs button { flex:1; }
+    .paper-page #paper-publish { white-space:nowrap; padding-inline:.65rem; }
+}
 body:has(#paper-take) #contest-info { display:none !important; }
 .paper-page { --paper-card:#fff; --paper-surface:#f5f7fb; --paper-line:#d9e2ee; --paper-ink:#23334a; --paper-muted:#4f5f75; --paper-accent:#2358a8; --paper-accent-text:#fff; --paper-soft:#edf2f9; --paper-ok:#11684d; --paper-ok-bg:#dff7eb; --paper-danger:#ac263b; color:var(--paper-ink); max-width:1180px; margin:0 auto; padding:1rem 0 3rem; }
 .paper-page.paper-dark { --paper-card:#132641; --paper-surface:#0e1e33; --paper-line:#38516c; --paper-ink:#e7effc; --paper-muted:#b6c5d8; --paper-accent:#71a6ff; --paper-accent-text:#0b234a; --paper-soft:#253e64; --paper-ok:#9ce1b9; --paper-ok-bg:#163d39; --paper-danger:#ffadbc; color-scheme:dark; }

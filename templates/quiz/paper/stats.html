@@ -1,25 +1,27 @@
 {% extends "quiz/paper/base.html" %}
 {% macro comma(value) %}{{ (value ~ '')|replace('.', ',') }}{% endmacro %}
 {% block paper_content %}
-  <header class="paper-heading"><div><a class="paper-back" href="{{ back }}">← {{ quiz.title }}</a><h1>Thống kê câu</h1></div></header>
+  <header class="paper-heading"><div><a class="paper-back" href="{{ back }}">← {{ quiz.title }}</a><h1>{{ _("Thống kê câu") }}</h1></div></header>
   <form method="get" class="paper-card paper-inline qs-filter">
-    <label>Nơi giao<select name="delivery"><option value="">Tất cả</option>{% for pk, name in places %}<option value="{{ pk }}"{{ ' selected' if pk|string == wanted }}>{{ name }}</option>{% endfor %}</select></label>
-    <label>Thứ tự<select name="sort"><option value="">Theo đề</option><option value="hard"{{ ' selected' if sort == 'hard' }}>Khó trước</option></select></label>
-    <button type="submit">Xem</button>
+    <label>{{ _("Nơi giao") }}<select name="delivery"><option value="">{{ _("Tất cả") }}</option>{% for pk, name in places %}<option value="{{ pk }}"{{ ' selected' if pk|string == wanted }}>{{ name }}</option>{% endfor %}</select></label>
+    <label>{{ _("Phiên bản") }}<select name="version">{% for version in versions %}<option value="{{ version.pk }}"{{ ' selected' if version.pk == selected_version }}>v{{ version.number }} · {{ comma(version.total) }} điểm</option>{% endfor %}</select></label>
+    <label>{{ _("Thứ tự") }}<select name="sort"><option value="">{{ _("Theo đề") }}</option><option value="hard"{{ ' selected' if sort == 'hard' }}>{{ _("Khó trước") }}</option></select></label>
+    <button type="submit">{{ _("Xem") }}</button>
   </form>
   {% if not report or not report.total %}<p class="paper-card">Chưa có bài nộp trong phạm vi bạn quản lý.</p>
   {% else %}
     <section class="paper-card qs-sum">
-      <div><strong>{{ report.total }}</strong><span>bài nộp</span></div>
+      <div><strong>{{ report.total }}</strong><span>lượt nộp · {{ report.people }} học sinh</span></div>
       <div><strong>{{ comma(report.mean) if report.mean is not none else '—' }}</strong><span>điểm trung bình / {{ comma(report.maximum) }}</span></div>
       <div><strong>{{ comma(report.best) if report.best is not none else '—' }}</strong><span>cao nhất</span></div>
       <div><strong>{{ comma(report.worst) if report.worst is not none else '—' }}</strong><span>thấp nhất</span></div>
     </section>
+    <p class="pe-meta">Chỉ tính các lượt của phiên bản đã chọn. Tỷ lệ theo lượt nộp; một học sinh có thể có nhiều lượt.</p>
     {% set suspects = report.rows|selectattr('suspect')|list %}
     {% if suspects %}<p class="paper-card qs-warn">Nên xem lại đáp án: {% for row in suspects %}<a href="#cau-{{ row.number }}">câu {{ row.number }}</a>{{ ', ' if not loop.last }}{% endfor %}. Đa số học sinh cùng chọn một đáp án khác.</p>{% endif %}
     {% for row in report.rows %}
       <article class="paper-card qs-row{{ ' is-suspect' if row.suspect }}" id="cau-{{ row.number }}">
-        <header><strong class="pe-badge">Câu {{ row.number }}</strong><span class="qs-rate">{{ row.rate|round|int ~ '% đúng hết' if row.rate is not none else 'Chưa chấm' }}</span><span class="pe-meta">điểm {{ row.mean if row.mean is not none else '—' }}% · bỏ trống {{ row.blank }}</span></header>
+        <header><strong class="pe-badge">{{ _("Câu") }} {{ row.number }}</strong><span class="qs-rate">{{ row.rate|round|int ~ '% đúng hết' if row.rate is not none else 'Chưa chấm' }}</span><span class="pe-meta">điểm {{ row.mean if row.mean is not none else '—' }}% · bỏ trống {{ row.blank }}</span></header>
         <div class="qs-body"><div class="qs-text">{{ row.html|safe }}{% if row.key %}<p class="pe-meta">Đáp án: {{ row.key }}</p>{% endif %}</div>
           {% if row.bars %}<ul class="qs-bars">{% for bar in row.bars %}<li class="{{ 'is-right' if bar.right }}"><b>{{ bar.label }}</b><span class="qs-bar"><i style="width:{{ bar.share }}%"></i></span><em>{{ bar.share }}%{{ ' đúng' if row.kind == 'TG' }}</em></li>{% endfor %}</ul>{% endif %}
         </div>

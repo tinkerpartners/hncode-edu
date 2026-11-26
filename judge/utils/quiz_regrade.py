@@ -30,27 +30,46 @@ MODES = {
 }
 
 
-def _ids(question, name):
-    return [item.get("id") for item in question.get(name) or []]
+def _items(question, name):
+    return [(item.get("id"), item.get("text")) for item in question.get(name) or []]
 
 
 def _shape(question):
     return (
         question.get("kind"),
-        _ids(question, "options"),
-        _ids(question, "targets"),
+        question.get("body"),
+        _items(question, "options"),
+        _items(question, "targets"),
+        question.get("_context"),
         # Filling blanks needs the same number of blanks.
         len(question["key"]) if question.get("kind") == "FB" else 0,
     )
+
+
+def _contexts(data):
+    """The material a student saw is part of a question's identity."""
+    return {
+        f"{section['id']}/{q['id']}": (
+            section.get("instructions", ""),
+            group.get("title", ""),
+            group.get("prompt", ""),
+            group.get("audio"),
+        )
+        for section in data["sections"]
+        for group in section["groups"]
+        for q in group["questions"]
+    }
 
 
 def current_keys(draft):
     """Questions of the draft that are complete enough to compare."""
     found = {}
     try:
+        contexts = _contexts(draft)
         for qid, _, question in questions(draft):
             try:
                 found[qid] = normalize_question(question)
+                found[qid]["_context"] = contexts[qid]
             except (PaperError, TypeError, AttributeError, KeyError):
                 continue
     except (TypeError, AttributeError, KeyError) as error:
@@ -61,12 +80,15 @@ def current_keys(draft):
 def differences(version, fresh):
     """Questions whose answer in the draft is not the one being graded."""
     rows, number = [], 0
+    contexts = _contexts(version.data)
     for qid, _, question in questions(version.data):
         number += 1
         if question["kind"] == "ES":
             continue
         new = fresh.get(qid)
-        same = new is not None and _shape(new) == _shape(question)
+        same = new is not None and _shape(new) == _shape(
+            {**question, "_context": contexts[qid]}
+        )
         changed = same and any(new.get(f) != question.get(f) for f in FIELDS)
         rows.append(
             {
@@ -77,7 +99,7 @@ def differences(version, fresh):
                 "old": key_label(question),
                 "new": key_label(new) if same else "",
                 "changed": changed,
-                "moved": same and new["body"] != question["body"],
+                "moved": new is not None and not same,
                 "free": bool(question.get("free")),
                 # An earlier correction can be taken back with the key alone.
                 "special": bool(question.get("free") or question.get("alt_keys")),
@@ -90,6 +112,7 @@ def corrected(data, choices, fresh):
     """A copy of the version with the chosen corrections, and what they were."""
     data = deepcopy(data)
     log = []
+    contexts = _contexts(data)
     for qid, _, question in questions(data):
         mode = choices.get(qid)
         if mode is None:
@@ -99,9 +122,12 @@ def corrected(data, choices, fresh):
         if mode == "free":
             question["free"] = True
         else:
-            if new is None or _shape(new) != _shape(question):
+            if new is None or _shape(new) != _shape(
+                {**question, "_context": contexts[qid]}
+            ):
                 raise PaperError(
-                    f"Câu {qid} trong bản nháp đã đổi dạng hoặc phương án."
+                    f"Câu {qid} đã đổi nội dung, phương án hoặc ngữ liệu. "
+                    "Không thể áp đáp án mới vào bản đã phát."
                 )
             old_key = question.get("key")
             for field in FIELDS:
@@ -213,10 +239,11 @@ def apply(quiz, version_ids, choices, fresh, profile, reason):
                 "grading_log": entries[-100:],
             }
             session.pending = pending
+            session.revision += 1
             attempt = session.attempt
             attempt.score = None if pending else _sum(results)
             attempt.save(update_fields=["score"])
-            session.save(update_fields=["results", "pending", "updated_at"])
+            session.save(update_fields=["results", "pending", "revision", "updated_at"])
             if attempt.contest_participation_id:
                 participations.add(attempt.contest_participation_id)
             elif attempt.lesson_quiz_id:

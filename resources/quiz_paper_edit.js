@@ -29,7 +29,7 @@
         khxh: ['Lịch sử, GDKT và PL, Công nghệ, Tin học', 50, [24, '0.25'], [4, '1']],
         anh: ['Ngoại ngữ', 50, [40, '0.25']],
     };
-    const frameTitles = ['Trắc nghiệm nhiều lựa chọn', 'Trắc nghiệm đúng sai', 'Trả lời ngắn'];
+    const frameTitles = ['Trắc nghiệm nhiều lựa chọn', 'Trắc nghiệm đúng sai', gettext('Trả lời ngắn')];
     let autosave = 0;
     let saveBlocked = false;
     let undo = null;
@@ -107,6 +107,8 @@
         byId('paper-open-issue').textContent = onlyIssues ? 'Hiện tất cả câu' : 'Cần rà: ' + issues.length + ' câu';
         byId('paper-open-issue').setAttribute('aria-pressed', onlyIssues);
         refreshOutline();
+        const note = byId('paper-scoring-note');
+        if (note && editing && !editing.questions) note.textContent = scoringNote(editing);
     }
 
     function questionIssue(q) {
@@ -546,7 +548,7 @@
             const field = lastField?.isConnected ? lastField : byId('paper-pane').querySelector('textarea');
             if (field) window.quizMath.insertInto(field, tex);
         }), row);
-        tool('Công cụ Toán', 'Ký hiệu, công thức, hình vẽ', event => {
+        tool(gettext('Công cụ Toán'), 'Ký hiệu, công thức, hình vẽ', event => {
             mathOpen = !mathOpen;
             tools.hidden = !mathOpen;
             event.currentTarget.setAttribute('aria-expanded', String(mathOpen));
@@ -658,7 +660,7 @@
 
     function audioInput(group) {
         const box = element('fieldset', null, 'pe-fieldset');
-        box.append(element('legend', 'Bài nghe'));
+        box.append(element('legend', gettext('Bài nghe')));
         const upload = picker('.mp3,.m4a,audio/mpeg,audio/mp4', async file => {
             message('Đang tải bài nghe…');
             try {
@@ -680,7 +682,7 @@
             sound.preload = 'none';
             sound.src = root.dataset.save.replace(/save\/$/, 'asset/' + group.audio.asset.slice(6) + '/');
             box.append(sound);
-            box.append(answerSelect('Số lượt nghe', String(group.audio.plays), [['0', 'Không giới hạn'], ['1', '1 lượt'], ['2', '2 lượt'], ['3', '3 lượt']],
+            box.append(answerSelect('Số lượt nghe', String(group.audio.plays), [['0', gettext('Không giới hạn')], ['1', '1 lượt'], ['2', '2 lượt'], ['3', '3 lượt']],
                 value => { group.audio.plays = Number(value || 0); }));
         }
         box.append(bar, element('small', 'Tối đa 7 MB. Khi có giới hạn, học sinh không tua được và tải lại trang không thêm lượt.', 'pe-meta'));
@@ -905,7 +907,7 @@
         node.classList.add('md-typeset', 'pe-rich');
         if (rendered.has(value)) {
             node.innerHTML = rendered.get(value);
-            if (window.katex && window.renderKatex) window.renderKatex(node);
+            if (window.renderKatex) window.renderKatex(node);
             if (owner) lastHtml.set(owner, {...lastHtml.get(owner), [field]: node.innerHTML});
         } else {
             const before = owner && lastHtml.get(owner)?.[field];
@@ -995,7 +997,7 @@
         head.append(element('strong', 'Câu ' + number, 'pe-badge'), meta);
         if (issue) head.append(element('span', issue, 'pe-issue'));
         const tools = element('div', null, 'pe-tools');
-        const edit = action('Sửa', () => openQuestion(q));
+        const edit = action(gettext('Sửa'), () => openQuestion(q));
         edit.setAttribute('aria-label', 'Sửa câu ' + number);
         tools.append(edit, menu('Thao tác khác với câu ' + number, [
             ['Đưa lên', () => move(items, item, -1), {disabled: at <= 0}],
@@ -1031,13 +1033,29 @@
             const solution = element('details', null, 'paper-solution');
             solution.open = openSolutions.has(q);
             solution.addEventListener('toggle', () => { if (solution.open) openSolutions.add(q); else openSolutions.delete(q); });
-            solution.append(element('summary', 'Lời giải'), spot(paint(element('div'), q.explanation, q, 'explanation'), q, 'explanation'));
+            solution.append(element('summary', gettext('Lời giải')), spot(paint(element('div'), q.explanation, q, 'explanation'), q, 'explanation'));
             card.append(solution);
         }
         card.addEventListener('click', event => {
             if (!event.target.closest('button,summary,a,details,audio') && !String(window.getSelection())) openQuestion(q, false);
         });
         return card;
+    }
+
+    function scoringNote(q) {
+        if (q.kind === 'TG') return q.ladder !== false
+            ? 'Đúng 0/1/2/3/4 ý nhận 0/10/25/50/100% điểm câu.' : 'Điểm được chia đều cho từng ý đúng.';
+        if (q.kind === 'MT') return 'Điểm được chia đều cho từng cặp ghép đúng.';
+        if (q.kind === 'FB') return q.partial !== false
+            ? 'Mỗi ô đúng nhận phần điểm tương ứng.' : 'Cần điền đúng tất cả ô để nhận điểm.';
+        if (q.kind === 'SA') return q.case_sensitive
+            ? 'Phân biệt chữ hoa/thường và cách viết số; khoảng trắng được chuẩn hóa.'
+            : 'Không phân biệt hoa/thường; số 2,5 và 2.50 được coi là tương đương.';
+        if (q.kind === 'NU') return 'Đáp số được kiểm tra theo sai số và số chữ số thập phân đã thiết lập.';
+        if (q.kind === 'ES') return 'Giáo viên chấm và nhận xét sau khi học sinh nộp.';
+        if (q.kind === 'MA') return 'Chọn đủ đáp án đúng và không chọn đáp án sai mới nhận điểm.';
+        if (q.kind === 'OR') return 'Sắp xếp đúng toàn bộ thứ tự mới nhận điểm.';
+        return 'Chọn đúng đáp án để nhận toàn bộ điểm câu.';
     }
 
     function questionFields(group, q, number) {
@@ -1078,11 +1096,11 @@
             renderAgain();
         });
         kind.append(select);
-        const points = input('Điểm', q.points, v => { q.points = v; });
+        const points = input(gettext('Điểm'), q.points, v => { q.points = v; });
         points.classList.add('pe-points');
         points.querySelector('input').inputMode = 'decimal';
         heading.append(kind, points, stepper(q));
-        const body = mediaInput('Nội dung', q, 'body', 2);
+        const body = mediaInput(gettext('Nội dung'), q, 'body', 2);
         body.querySelector('textarea').addEventListener('paste', event => {
             const text = event.clipboardData?.getData('text') || '';
             if (String(q.body || '').trim() || !/(^|\n|\s{2,}|\t)\s*[*#]?A[.)]\s*\S[\s\S]*\bB[.)]\s*\S/.test(text)) return;
@@ -1090,6 +1108,9 @@
             pasteQuestion(q, text);
         });
         card.append(heading, formatBar(picker2), picker2, body);
+        const scoring = element('p', scoringNote(q), 'pe-meta');
+        scoring.id = 'paper-scoring-note';
+        card.append(scoring);
         card.append(mathErrors(card, q));
         const assist = mendBar('AI sửa câu này', async () => questionText(q), async text => acceptQuestion(q, text));
         if (assist) card.append(assist);
@@ -1104,12 +1125,12 @@
         }
         if (q.kind === 'MT') card.append(editOptions(q, 'targets'));
         if (['MC', 'MA', 'TG', 'MT', 'OR'].includes(q.kind)) card.append(editOptions(q, 'options'));
-        if (q.kind === 'TF') card.append(answerSelect('Đáp án', q.key?.[0], [['true', 'Đúng'], ['false', 'Sai']], v => { q.key = v ? [v] : []; }));
-        if (['SA', 'NU'].includes(q.kind)) card.append(input(q.kind === 'NU' ? 'Đáp số' : 'Đáp án (nhiều cách viết cách nhau bằng " / ")', keyText(q), v => { q.key = parseKey(q, v); }, {placeholder: hints[q.kind]}));
+        if (q.kind === 'TF') card.append(answerSelect(gettext('Đáp án'), q.key?.[0], [['true', 'Đúng'], ['false', 'Sai']], v => { q.key = v ? [v] : []; }));
+        if (['SA', 'NU'].includes(q.kind)) card.append(input(q.kind === 'NU' ? gettext('Đáp số') : 'Đáp án (nhiều cách viết cách nhau bằng " / ")', keyText(q), v => { q.key = parseKey(q, v); }, {placeholder: hints[q.kind]}));
         if (q.kind === 'FB') card.append(editBlanks(q, body));
-        card.append(mediaInput('Lời giải', q, 'explanation', 1));
+        card.append(mediaInput(gettext('Lời giải'), q, 'explanation', 1));
         const more = element('details', null, 'pe-more');
-        more.append(element('summary', 'Tùy chọn khác'));
+        more.append(element('summary', gettext('Tùy chọn khác')));
         const extra = element('div', null, 'paper-form paper-expand');
         if (q.kind === 'NU') {
             const policy = element('div', null, 'paper-form-grid');
@@ -1120,10 +1141,28 @@
         if (q.kind === 'TG') extra.append(input('Chấm theo thang đúng/sai THPT (10% · 25% · 50% · 100%)', q.ladder !== false, v => { q.ladder = v; }, {type: 'checkbox'}));
         if (q.kind === 'FB') extra.append(input('Tính điểm từng ô đúng', q.partial !== false, v => { q.partial = v; }, {type: 'checkbox'}));
         if (q.kind === 'FB' || q.kind === 'SA') extra.append(input('Phân biệt chữ hoa và chữ thường', q.case_sensitive, v => { q.case_sensitive = v; }, {type: 'checkbox'}));
+        if (q.kind === 'SA' || q.kind === 'NU') {
+            const trial = element('div', null, 'paper-form');
+            const answer = element('input');
+            answer.setAttribute('aria-label', 'Thử đáp án học sinh');
+            answer.placeholder = 'Nhập một cách trả lời để kiểm tra';
+            const result = element('p', '', 'pe-meta');
+            result.setAttribute('role', 'status');
+            const button = action('Thử cách chấm', async () => {
+                button.disabled = true;
+                try {
+                    const checked = await api(root.dataset.save, {action:'try_answer', question:q, answer:answer.value});
+                    result.textContent = checked.earned + ' / ' + checked.maximum + ' điểm';
+                } catch (error) { result.textContent = error.message; }
+                finally { button.disabled = false; }
+            });
+            trial.append(answer, button, result);
+            extra.append(trial);
+        }
         if (['MC', 'MA', 'MT'].includes(q.kind)) extra.append(input('Giữ thứ tự phương án khi tráo', q.fixed, v => { q.fixed = v; }, {type: 'checkbox'}));
         const metadata = element('div', null, 'paper-form-grid');
         metadata.append(input('Mã câu', q.id, v => { q.id = v.trim(); }));
-        for (const [key, label, max] of [['subject', 'Lĩnh vực', 100], ['topic', 'Kiến thức', 100], ['tags', 'Thẻ', 255]]) {
+        for (const [key, label, max] of [['subject', gettext('Lĩnh vực'), 100], ['topic', gettext('Kiến thức'), 100], ['tags', gettext('Thẻ'), 255]]) {
             metadata.append(input(label, q[key], v => { q[key] = v; }, {maxLength: max}));
         }
         extra.append(metadata);
@@ -1260,10 +1299,10 @@
     function passageBlock(section, group) {
         const box = element('div', null, 'pe-passage');
         const head = element('header');
-        head.append(element('strong', group.title || (group.audio ? 'Bài nghe' : 'Ngữ liệu chung')), element('span', group.questions.length + ' câu', 'pe-meta'));
+        head.append(element('strong', group.title || (group.audio ? gettext('Bài nghe') : 'Ngữ liệu chung')), element('span', group.questions.length + ' câu', 'pe-meta'));
         const tools = element('div', null, 'pe-tools');
         const at = section.groups.indexOf(group);
-        tools.append(action('Sửa', () => openGroup(group)));
+        tools.append(action(gettext('Sửa'), () => openGroup(group)));
         tools.append(menu('Thao tác khác với ngữ liệu', [
             ['Thêm câu vào ngữ liệu', () => { const q = newQuestion(section); group.questions.push(q); mark(); openQuestion(q); }],
             ['Đưa lên', () => move(section.groups, group, -1), {disabled: at <= 0}],
@@ -1344,7 +1383,7 @@
         for (const section of data.sections) {
             const row = element('div', null, 'pe-numbers');
             if (data.sections.length > 1) {
-                const name = element('strong', section.title || 'Phần');
+                const name = element('strong', section.title || gettext('Phần'));
                 name.title = section.title || '';
                 row.append(name);
             }
@@ -1432,7 +1471,7 @@
                 loadText(data.sections.find(s => s.id === pick.value));
             });
             head.append(pick);
-        } else head.append(element('strong', scope === 'a' ? 'Cả đề' : 'Phần này'));
+        } else head.append(element('strong', scope === 'a' ? gettext('Cả đề') : 'Phần này'));
         const help = element('details', null, 'pe-help');
         help.append(element('summary', 'Cách viết'));
         help.append(element('pre', 'Câu 1 (0,5 điểm). Nội dung\n*A. Phương án đúng\nB. Phương án khác\n\nCâu 2. Xét các mệnh đề\n*a) Ý đúng\nb) Ý sai\n\nCâu 3. Tính\nĐáp án: 2,5\n\nCâu 4. Thủ đô là [[Hà Nội / Hanoi]].\n\nLời giải\nNội dung lời giải\n\nNgữ liệu: đoạn văn chung\nHết ngữ liệu'));
@@ -1886,7 +1925,7 @@
             const row = element('li');
             const left = element('div');
             left.append(element('strong', paper.title), element('small', paper.subject));
-            row.append(left, action('Xem câu', () => { takePaper = paper.code; fetchBank(); }));
+            row.append(left, action(gettext('Xem câu'), () => { takePaper = paper.code; fetchBank(); }));
             list.append(row);
         }
     }
@@ -1923,7 +1962,7 @@
                     finishTake(1);
                 } catch (err) { byId('paper-bank-status').textContent = err.message; }
             }));
-            if (item.source === 'paper') right.append(action('Xóa', async () => {
+            if (item.source === 'paper') right.append(action(gettext('Xóa'), async () => {
                 if (!window.confirm('Xóa mục này khỏi ngân hàng?')) return;
                 try { await api(root.dataset.bank, {action: 'remove', id: item.id}); await fetchBank(); }
                 catch (err) { byId('paper-bank-status').textContent = err.message; }
@@ -2006,7 +2045,10 @@
     document.addEventListener('click', event => {
         for (const box of root.querySelectorAll('.pe-menu[open]')) if (!box.contains(event.target)) box.open = false;
     });
-    for (const button of root.querySelectorAll('[data-scope]')) button.addEventListener('click', () => setScope(button.dataset.scope));
+    for (const button of root.querySelectorAll('[data-scope]')) button.addEventListener('click', () => {
+        setScope(button.dataset.scope);
+        button.closest('details')?.removeAttribute('open');
+    });
     for (const button of root.querySelectorAll('[data-pane]')) button.addEventListener('click', () => showPane(button.dataset.pane, true));
     byId('paper-hide-keys').addEventListener('change', event => {
         hideKeys = event.target.checked;
@@ -2322,7 +2364,7 @@
                 n += 1;
                 if ([i, j, k].join('.') === at) return 'Câu ' + n;
             }
-            return 'Đề';
+            return gettext('Đề');
         },
     });
     byId('paper-start-latex').addEventListener('click', event => {

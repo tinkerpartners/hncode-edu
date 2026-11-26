@@ -46,6 +46,7 @@ from django.utils import timezone
 from django.utils.cache import add_never_cache_headers
 from django.utils.html import strip_tags
 from django.utils.text import slugify
+from django.utils.translation import gettext
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 from PIL import Image, UnidentifiedImageError
 
@@ -82,6 +83,7 @@ from judge.utils.grades_export import grades_workbook
 from judge.utils.quiz_paper import (
     ASSET,
     KINDS,
+    kind_labels,
     MAX_QUESTIONS,
     PaperError,
     as_answer,
@@ -92,6 +94,7 @@ from judge.utils.quiz_paper import (
     points,
     questions,
     quiz_labels,
+    score,
     text,
 )
 from judge.utils.quiz_paper_import import (
@@ -579,7 +582,7 @@ def library(request):
     return page(
         request,
         "library",
-        "Kho đề Quiz",
+        gettext("Kho đề Quiz"),
         papers=page_obj,
         totals=totals,
         sort=sort,
@@ -619,8 +622,17 @@ def paper_upload(request):
         else:
             for warning in warnings:
                 messages.warning(request, warning)
-            return redirect("paper_edit", quiz.code)
-    return page(request, "batch-import", "Nhập đề", mode="paper", show_upload=True)
+            return redirect(
+                (
+                    "paper_edit"
+                    if quiz.paper_draft.data.get("_intake")
+                    else "paper_import_review"
+                ),
+                quiz.code,
+            )
+    return page(
+        request, "batch-import", gettext("Nhập đề"), mode="paper", show_upload=True
+    )
 
 
 @login_required
@@ -669,7 +681,7 @@ def paper_import_review(request, code):
         structure=structure,
         revision=draft.revision,
         totals=review_totals(rows),
-        kinds=KINDS,
+        kinds=kind_labels(),
     )
 
 
@@ -902,6 +914,24 @@ def edit(request, code):
             delivery.open = delivery.lesson.is_visible
         else:
             delivery.open = bool(delivery.contest_id) or quiz.is_public
+        now = timezone.now()
+        delivery.lifecycle = (
+            "Ngừng giao"
+            if not delivery.open
+            else (
+                "Theo ca thi"
+                if delivery.contest_id
+                else (
+                    "Chưa mở"
+                    if delivery.open_at and delivery.open_at > now
+                    else (
+                        "Đã đóng"
+                        if delivery.close_at and delivery.close_at <= now
+                        else "Đang mở"
+                    )
+                )
+            )
+        )
         delivery_configs.append(
             {
                 "id": delivery.pk,
@@ -934,7 +964,7 @@ def edit(request, code):
         quiz=quiz,
         draft=draft,
         version=version,
-        kinds=KINDS,
+        kinds=kind_labels(),
         contests=contest_editors(request, quiz),
         upcoming=upcoming,
         lessons=lessons.order_by("course__name", "order", "pk")[:100],
@@ -1452,6 +1482,9 @@ JOBS = {
     "ai": lambda request, quiz, data: _ai(request, quiz, data),
     "print": lambda request, quiz, data: _print_paper(request, quiz, data),
     "tikz": lambda request, quiz, data: _render_drawings(request, quiz, data),
+    "regrade": lambda request, quiz, data: quiz_paper_manage.run_regrade_job(
+        request, quiz, data
+    ),
 }
 
 
@@ -1569,6 +1602,17 @@ def save(request, code):
             return private(JsonResponse(_intake(data)))
         if data.get("action") in {"to_text", "from_text"}:
             return private(JsonResponse(_text_view(data)))
+        if action == "try_answer":
+            question = normalize_question(data.get("question", {}))
+            earned = score(question, as_answer(question, data.get("answer")))
+            return private(
+                JsonResponse(
+                    {
+                        "earned": str(earned) if earned is not None else None,
+                        "maximum": question["points"],
+                    }
+                )
+            )
         if data.get("action") == "render":
             # Editor cards, sanitized by the same renderer as the student page.
             values = data.get("texts")
@@ -1974,7 +2018,7 @@ def bank_import(request):
         "batch-import",
         "Nhập vào Ngân hàng",
         staged=staged,
-        kinds=KINDS,
+        kinds=kind_labels(),
         mode="bank",
         show_upload=not staged,
         rows=rows,
@@ -1990,23 +2034,104 @@ def saved_group(request, pk):
         raise Http404
     item = get_object_or_404(_bank(request), pk=pk)
     if request.method == "POST":
-        if request.POST.get("action") == "delete":
-            item.delete()
-            messages.success(
-                request,
-                "Đã xóa cụm khỏi ngân hàng. Các đề đã dùng cụm vẫn giữ nội dung đã sao chép.",
-            )
-            return redirect(reverse("question_bank_list") + "?kind=groups")
         try:
-            item.title = text(request.POST.get("title"), 255, True)
-            for name, value in quiz_labels(request.POST).items():
-                setattr(item, name, value)
-            item.save(update_fields=["title", "subject", "topic", "tags", "updated_at"])
-            messages.success(request, "Đã lưu thông tin cụm.")
-            return redirect("paper_saved_group", pk)
+            with transaction.atomic():
+                item = get_object_or_404(_bank(request).select_for_update(), pk=pk)
+                if request.POST.get("revision") != item.updated_at.isoformat():
+                    raise PaperError(
+                        "Mục ngân hàng vừa thay đổi. Tải lại và kiểm tra trước khi lưu."
+                    )
+                action = request.POST.get("action", "metadata")
+                if action == "delete":
+                    item.delete()
+                    messages.success(
+                        request,
+                        "Đã xóa mục. Các đề đã sao chép vẫn giữ nội dung riêng.",
+                    )
+                    return redirect(reverse("question_bank_list") + "?kind=groups")
+                if action == "update":
+                    _update_review_question(request, item.data)
+                    paper, _, _ = _normalize(item.data)
+                    allowed = set(item.assets.values_list("token", flat=True))
+                    if not _asset_ids(paper).issubset(allowed):
+                        raise PaperError(
+                            "Nội dung chỉ được dùng ảnh và âm thanh đã lưu trong mục này."
+                        )
+                    item.data = paper
+                    group = paper["sections"][0]["groups"][0]
+                    item.kind = (
+                        group["questions"][0]["kind"]
+                        if len(group["questions"]) == 1 and not group["prompt"]
+                        else ""
+                    )
+                    item.save(update_fields=["data", "kind", "updated_at"])
+                elif action == "metadata":
+                    item.title = text(request.POST.get("title", ""), 255, True)
+                    for name, value in quiz_labels(request.POST).items():
+                        setattr(item, name, value)
+                    item.save(
+                        update_fields=[
+                            "title",
+                            "subject",
+                            "topic",
+                            "tags",
+                            "updated_at",
+                        ]
+                    )
+                else:
+                    raise PaperError("Thao tác ngân hàng không hợp lệ.")
+            messages.success(
+                request, "Đã lưu mục ngân hàng. Những đề đã sao chép không thay đổi."
+            )
         except PaperError as err:
             messages.error(request, str(err))
-    return page(request, "saved-group", item.title, item=item)
+        return redirect("paper_saved_group", pk)
+    rows = review_rows(item.data, {})
+    return page(
+        request,
+        "batch-import",
+        item.title,
+        bank_item=item,
+        mode="saved",
+        rows=rows,
+        totals=review_totals(rows),
+        kinds=kind_labels(),
+        revision=item.updated_at.isoformat(),
+    )
+
+
+@login_required
+@require_GET
+def label_suggestions(request):
+    if getattr(request, "in_contest", False):
+        raise PermissionDenied
+    found = {name: {} for name in ("subject", "topic", "tags")}
+    sources = (
+        editable_quizzes(request.user),
+        _bank(request),
+        reusable_questions(request.user),
+    )
+    for source in sources:
+        for subject, topic, tags in source.values_list(
+            "subject", "topic", "tags"
+        ).distinct()[:300]:
+            for name, values in (
+                ("subject", [subject]),
+                ("topic", [topic]),
+                ("tags", tags.split(",")),
+            ):
+                for value in values:
+                    value = " ".join(value.split())
+                    if value:
+                        found[name].setdefault(value.casefold(), value)
+    return private(
+        JsonResponse(
+            {
+                name: sorted(values.values(), key=str.casefold)[:100]
+                for name, values in found.items()
+            }
+        )
+    )
 
 
 def _ordinary_bank(request):
@@ -2620,6 +2745,9 @@ def intro(request, code, delivery_id=None):
             "closed": bool(close and now >= close),
             "spent": bool(maximum and used >= maximum),
         }
+    from judge.utils.quiz_rules import review_summary
+
+    policy = review_summary(version, delivery, participation) if version else None
     return page(
         request,
         "intro",
@@ -2629,6 +2757,7 @@ def intro(request, code, delivery_id=None):
         participation=participation,
         delivery=delivery,
         limits=limits,
+        review_policy=policy,
         can_begin=bool(participation or delivery)
         and not any(limits.get(x) for x in ("early", "closed", "spent")),
         start_url=(
@@ -2825,7 +2954,7 @@ def display(
                     ordinal=ordinal,
                     key=qid,
                     kind=q["kind"],
-                    type_label=KINDS[q["kind"]],
+                    type_label=gettext(KINDS[q["kind"]]),
                     points=q["points"],
                     body_html=rendered,
                     answer=previous,
@@ -3512,6 +3641,11 @@ def manual(request, code, pk):
                 grades[qid] = value
             with transaction.atomic():
                 current = QuizPaperSession.objects.select_for_update().get(pk=pk)
+                if request.POST.get("revision") != str(current.revision):
+                    raise PaperError(
+                        "Bài đã được chấm hoặc chấm lại ở một cửa sổ khác. "
+                        "Điểm mới nhất được hiển thị bên dưới; kiểm tra trước khi lưu lại."
+                    )
                 previous = dict(current.results.get("questions", {}))
                 grade_session(current, grades)
                 comments = current.results.setdefault("comments", {})
@@ -3529,13 +3663,35 @@ def manual(request, code, pk):
                     }
                 )
                 current.results["grading_log"] = log[-100:]
+                current.revision += 1
                 current.attempt.save(update_fields=["score"])
-                current.save(update_fields=["pending", "results"])
+                current.save(
+                    update_fields=["pending", "results", "revision", "updated_at"]
+                )
                 sync_attempt_score(current.attempt)
             messages.success(request, "Đã lưu điểm chấm.")
+            if request.POST.get("next") == "1":
+                candidates = (
+                    QuizPaperSession.objects.filter(
+                        attempt__quiz=quiz,
+                        delivery_id=session.delivery_id,
+                        finished_at__isnull=False,
+                        pending=True,
+                    )
+                    .exclude(pk=pk)
+                    .select_related(
+                        "attempt__contest_participation__contest",
+                        "attempt__lesson_quiz__lesson__course",
+                    )
+                    .order_by("pk")[:50]
+                )
+                for candidate in candidates:
+                    if can_grade_paper(request.user, candidate.attempt):
+                        return redirect("paper_manual", code, candidate.pk)
             return redirect(back_url)
         except PaperError as err:
             messages.error(request, str(err))
+            session.refresh_from_db()
     return page(
         request,
         "manual",
@@ -3629,6 +3785,7 @@ urlpatterns = [
     path("papers/project/", project_manifest, name="paper_project_manifest"),
     path("questions/import/", bank_import, name="paper_bank_import"),
     path("questions/groups/<int:pk>/", saved_group, name="paper_saved_group"),
+    path("papers/labels/", label_suggestions, name="paper_label_suggestions"),
     path("papers/", library, name="paper_library"),
     path("papers/import/", paper_upload, name="paper_upload"),
     path("my-attempts/", history, name="quiz_my_attempts"),

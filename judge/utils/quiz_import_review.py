@@ -2,6 +2,7 @@ from decimal import Decimal
 
 from judge.utils.quiz_paper import (
     KINDS,
+    kind_labels,
     PaperError,
     normalize_paper,
     normalize_question,
@@ -12,6 +13,7 @@ from judge.utils.quiz_paper_import import format_key, set_answer_key
 
 def review_rows(paper, defaults):
     rows = []
+    types = kind_labels()
     for si, section in enumerate(paper["sections"]):
         for gi, group in enumerate(section["groups"]):
             questions = group["questions"]
@@ -30,7 +32,7 @@ def review_rows(paper, defaults):
                 ),
                 "part": part,
                 "kind": kind,
-                "type": KINDS.get(kind, f"Cụm {len(questions)} câu"),
+                "type": types.get(kind, f"Cụm {len(questions)} câu"),
                 "items": [],
                 "error": "",
                 "points": None,

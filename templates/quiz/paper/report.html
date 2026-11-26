@@ -8,15 +8,15 @@
     {% endif %}
   </div>
   <div class="paper-card quiz-table-wrap" role="region" aria-label="Kết quả Quiz trong Contest" tabindex="0">
-    <table class="quiz-management-table"><thead><tr><th scope="col">STT</th><th scope="col">Học sinh</th><th scope="col">Trạng thái</th>{% for title in section_names.values() %}<th scope="col">{{ title }}</th>{% endfor %}<th scope="col">Tổng điểm</th><th scope="col">Thao tác</th></tr></thead>
-      <tbody>{% for session in sessions %}<tr><td class="quiz-table-index" data-label="STT">{{ (page_number - 1) * 60 + loop.index }}</td>
-        <td class="quiz-table-title" data-label="Học sinh">{{ session.attempt.user.user.get_full_name() or session.attempt.user.user.username }}<small class="quiz-table-meta">{% if session.attempt.user.user.get_full_name() %}{{ session.attempt.user.user.username }} · {% endif %}v{{ session.version.number }}</small></td>
-        <td data-label="Trạng thái">{{ 'Chờ chấm' if session.pending else ('Đã nộp' if session.finished_at else 'Đang làm') }}</td>
+    <table class="quiz-management-table"><thead><tr><th scope="col">{{ _("STT") }}</th><th scope="col">{{ _("Học sinh") }}</th><th scope="col">{{ _("Trạng thái") }}</th>{% for title in section_names.values() %}<th scope="col">{{ title }}</th>{% endfor %}<th scope="col">Tổng điểm</th><th scope="col">{{ _("Thao tác") }}</th></tr></thead>
+      <tbody>{% for session in sessions %}<tr><td class="quiz-table-index" data-label="{{ _("STT") }}">{{ (page_number - 1) * 60 + loop.index }}</td>
+        <td class="quiz-table-title" data-label="{{ _("Học sinh") }}">{{ session.attempt.user.user.get_full_name() or session.attempt.user.user.username }}<small class="quiz-table-meta">{% if session.attempt.user.user.get_full_name() %}{{ session.attempt.user.user.username }} · {% endif %}v{{ session.version.number }}</small></td>
+        <td data-label="{{ _("Trạng thái") }}">{{ _('Chờ chấm') if session.pending else ('Đã nộp' if session.finished_at else 'Đang làm') }}</td>
         {% for sid in section_names %}<td class="quiz-table-number" data-label="{{ section_names[sid] }}">{{ session.results.get('sections', {}).get(sid, '—')|replace('.', ',') }}</td>{% endfor %}
         <td class="quiz-table-number" data-label="Tổng điểm">{% if session.partial is not none %}{{ (session.partial ~ '')|replace('.', ',') }} <small>tạm</small>{% else %}{{ (session.attempt.score ~ '')|replace('.', ',') if session.attempt.score is not none else '—' }}{% endif %}</td>
-        <td class="quiz-table-actions" data-label="Thao tác">{% if session.finished_at %}<a class="paper-button" href="{{ url('paper_manual', quiz.code, session.id) }}">{{ 'Chấm' if session.pending else 'Xem bài' }}</a>{% endif %}</td>
+        <td class="quiz-table-actions" data-label="{{ _("Thao tác") }}">{% if session.finished_at %}<a class="paper-button" href="{{ url('paper_manual', quiz.code, session.id) }}">{{ 'Chấm' if session.pending else _('Xem bài') }}</a>{% endif %}</td>
       </tr>{% endfor %}
-        {% for entry in not_started %}<tr><td class="quiz-table-index" data-label="STT">{{ (page_number - 1) * 60 + sessions|length + loop.index }}</td><td class="quiz-table-title" data-label="Học sinh">{{ entry.user.user.get_full_name() or entry.user.user.username }}</td><td data-label="Trạng thái">Chưa bắt đầu</td>{% for sid in section_names %}<td>—</td>{% endfor %}<td>—</td><td></td></tr>{% endfor %}
+        {% for entry in not_started %}<tr><td class="quiz-table-index" data-label="{{ _("STT") }}">{{ (page_number - 1) * 60 + sessions|length + loop.index }}</td><td class="quiz-table-title" data-label="{{ _("Học sinh") }}">{{ entry.user.user.get_full_name() or entry.user.user.username }}</td><td data-label="{{ _("Trạng thái") }}">Chưa bắt đầu</td>{% for sid in section_names %}<td>—</td>{% endfor %}<td>—</td><td></td></tr>{% endfor %}
         {% if not available and not not_started_count %}<tr><td colspan="{{ section_names|length + 5 }}">Chưa có học sinh tham gia ca thi.</td></tr>{% endif %}
       </tbody></table>
   </div>

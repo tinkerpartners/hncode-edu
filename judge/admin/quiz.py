@@ -369,9 +369,13 @@ class QuizAdmin(CompareVersionAdmin):
     @admin.display(description="Trình soạn và bảng rà")
     def paper_links(self, obj):
         return format_html(
-            '<a href="{}">Mở trình soạn</a> · <a href="{}">Rà danh sách câu</a>',
+            '<a href="{}">Mở trình soạn</a> · <a href="{}">Rà danh sách câu</a> · <a href="{}">Các lần giao</a> · <a href="{}">Chấm bài</a> · <a href="{}">Thống kê</a> · <a href="{}">Lịch sử chấm lại</a>',
             reverse("paper_edit", args=[obj.code]),
             reverse("paper_import_review", args=[obj.code]),
+            reverse("paper_edit", args=[obj.code]) + "#paper-assignments",
+            reverse("grading_dashboard") + "?quiz=" + obj.code,
+            reverse("paper_stats", args=[obj.code]),
+            reverse("paper_regrade", args=[obj.code]),
         )
 
     def show_authors(self, obj):
@@ -474,6 +478,7 @@ class CourseLessonQuizAdmin(CompareVersionAdmin):
 
 class QuizPaperRecordsAdmin(admin.ModelAdmin):
     change_list_template = "admin/judge/quiz/change_list.html"
+
     def has_add_permission(self, request):
         return False
 
@@ -557,7 +562,7 @@ class QuizPaperDeliveryAdmin(QuizPaperRecordsAdmin):
         "lesson__lesson__title",
         "contest__contest__name",
     )
-    fields = ("version_label", "delivery_context", "time_limit")
+    fields = ("version_label", "delivery_context", "time_limit", "management_links")
     readonly_fields = fields
 
     def get_queryset(self, request):
@@ -584,6 +589,15 @@ class QuizPaperDeliveryAdmin(QuizPaperRecordsAdmin):
         if obj.contest_id:
             return "Contest · " + obj.contest.contest.name
         return "Luyện tập"
+
+    @admin.display(description="Thao tác nghiệp vụ")
+    def management_links(self, obj):
+        return format_html(
+            '<a href="{}">Quy tắc và gia hạn</a> · <a href="{}">Thống kê lần giao</a>',
+            reverse("paper_delivery_rules", args=[obj.version.quiz.code, obj.pk]),
+            reverse("paper_stats", args=[obj.version.quiz.code])
+            + f"?delivery={obj.pk}",
+        )
 
 
 # =============================================================================

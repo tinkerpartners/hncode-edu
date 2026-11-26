@@ -506,7 +506,14 @@ class QuestionBankList(
         context["questions"] = self._load_rows(context["questions"])
         if not self.in_contest:
             context["question_types"] = [("group", "Cụm ngữ liệu"), *KINDS.items()]
-        context["paper_kinds"] = KINDS
+        from judge.utils.quiz_paper import kind_labels
+
+        context["paper_kinds"] = kind_labels()
+        if not self.in_contest:
+            context["question_types"] = [
+                ("group", _("Cụm ngữ liệu")),
+                *kind_labels().items(),
+            ]
         if self.in_contest:
             context["current_contest"] = self.request.profile.current_contest.contest
 

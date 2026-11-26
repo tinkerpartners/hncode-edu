@@ -20,6 +20,36 @@ REVIEW_WHEN = {
 }
 
 
+def review_summary(version, delivery=None, participation=None):
+    """Explain policy without revealing keys or answers before a student starts."""
+    what = delivery.review_what if delivery else ""
+    if not what:
+        review = version.data.get("review", {})
+        what = (
+            "answers"
+            if review.get("answers")
+            else "marks" if review.get("correctness") else "score"
+        )
+    level = REVIEW_WHAT[what]
+    if participation:
+        timing = "Sau khi ca thi của bạn kết thúc và kết quả được công bố"
+    elif delivery and delivery.lesson_id and delivery.lesson.is_result_hidden:
+        timing = "Kết quả đang ẩn; chờ giáo viên công bố"
+    elif what == "score":
+        timing = "Sau khi bài được chấm xong"
+    elif delivery and delivery.review_what and delivery.review_when == "date":
+        timing = (
+            f"Từ {timezone.localtime(delivery.review_at):%H:%M %d/%m/%Y}"
+            if delivery.review_at
+            else "Theo thời điểm giáo viên công bố"
+        )
+    elif delivery and delivery.review_what and delivery.review_when == "last":
+        timing = "Khi hết lượt làm hoặc đề đã đóng, kể cả gia hạn của lớp"
+    else:
+        timing = "Sau khi nộp; tự luận cần chờ giáo viên chấm"
+    return {"level": level, "timing": timing}
+
+
 def whole(value, low, high, label):
     try:
         number = int(str(value).strip())
@@ -109,7 +139,7 @@ def check_open(delivery, extension, now):
         raise PaperError("Đề đã đóng.")
 
 
-def refresh_open_sessions(delivery, old_minutes):
+def refresh_open_sessions(delivery, old_minutes, preserve_deadlines=False):
     """Move the end of attempts in progress. A shorter limit never cuts them."""
     if delivery.contest_id:
         return 0
@@ -135,6 +165,8 @@ def refresh_open_sessions(delivery, old_minutes):
             session.attempt.start_time,
             minutes,
         )
+        if preserve_deadlines and session.deadline and end and end < session.deadline:
+            end = session.deadline
         if end != session.deadline:
             session.deadline = end
             session.save(update_fields=["deadline", "updated_at"])

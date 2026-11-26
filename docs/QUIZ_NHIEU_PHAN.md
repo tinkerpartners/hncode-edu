@@ -4,7 +4,7 @@
 
 ## Soạn và giao đề
 
-1. Vào **Quiz → Kho đề → Nhập đề**. Tải tệp hoặc dán nội dung và chọn **Đọc và rà danh sách**. Có thể để trống tên khi tải tệp để hệ thống lấy tên tệp và tạo mã. Chọn **Soạn đề mới hoặc sao chép** nếu muốn soạn từ đầu hoặc dùng một bản nháp có quyền sửa.
+1. Vào **Quiz → Kho đề → Nhập đề**. Tải tệp hoặc dán nội dung và chọn **Đọc và kiểm tra**. Đề đọc được mở bảng rà; nội dung chưa nhận diện được được giữ trong màn sửa nguồn để xử lý tiếp. Có thể để trống tên khi tải tệp để hệ thống lấy tên tệp và tạo mã. Chọn **Soạn mới** hoặc **Sao chép** nếu muốn soạn từ đầu hoặc dùng một bản nháp có quyền sửa.
 2. Có thể nhập `.docx`, `.md`, `.txt`, `.tex`, ZIP project hoặc dán Markdown và gửi đáp án rời. Trong bảng rà, lọc theo phần hoặc câu cần sửa, sửa nhanh điểm/đáp án hoặc mở đúng câu trong trình soạn. Khi đang sửa một bản nháp, dùng **Nhập thêm** để bổ sung nội dung.
 3. Dùng **Thêm câu độc lập** khi câu có thể di chuyển riêng. Dùng **Thêm cụm ngữ liệu** cho đoạn đọc, bảng, hình hoặc lời dẫn dùng chung với nhiều câu.
 4. Chọn cách tráo ở từng phần. Tráo câu trong phần sẽ di chuyển các cụm nguyên vẹn. Có thể khóa vị trí cụm hoặc giữ thứ tự phương án trong một câu.
@@ -12,7 +12,7 @@
 6. Bấm **Giao bài**, chọn nơi giao rồi **Lưu và giao bài**. Hệ thống kiểm tra, lưu và chốt phiên bản trong thao tác này. Chọn Luyện tập, một Lesson có quyền quản lý hoặc một Contest sắp tới. Luyện tập hiển thị đề công khai. Lesson có số lượt, thời lượng, điểm quy đổi và tùy chọn ẩn kết quả. Contest dùng giờ của ca và trọng số đã chọn. Lần giao giữ phiên bản đã chọn khi giáo viên phát hành bản kế tiếp.
 7. Từ màn hình **Theo dõi và điểm**, xem ai chưa bắt đầu, đang làm, đã nộp hoặc chờ chấm. Sau ca thi có thể công bố điểm và tải Excel. Tùy chọn hiện đáp án và lời giải được lưu khi phát hành phiên bản đề.
 
-Trong **Kho đề**, dùng **Soạn đề**, **Giao bài** hoặc **Lượt nộp** ở dòng của đề. **Lượt nộp** mở danh sách chấm đã lọc theo đề. Trong **Ngân hàng câu hỏi → Cụm ngữ liệu**, giáo viên tìm lại cụm riêng tư đã lưu, sửa tên, môn hoặc chủ đề. Để thay nội dung cụm, mở cụm trong trình soạn và cập nhật vào ngân hàng.
+Trong **Kho đề**, dùng **Sửa**, **Giao bài** hoặc **Chấm / Xem bài** ở dòng của đề. **Chấm / Xem bài** mở danh sách chấm đã lọc theo đề. Trong **Ngân hàng câu hỏi**, giáo viên mở mục đã lưu để sửa nội dung, phương án, đáp án, điểm và lời giải ngay trên bảng rà. Tên, môn và thẻ ở mục **Tên mục và phân loại**. Thay đổi sâu cấu trúc cụm thực hiện trong trình soạn đầy đủ rồi cập nhật vào ngân hàng; các đề đã sao chép giữ nội dung riêng.
 
 **Ngân hàng câu hỏi.** Giáo viên có thể lưu cả một câu độc lập hoặc một cụm kèm ngữ liệu, ghi môn và chủ đề, tìm lại, đưa vào đề khác và cập nhật mục đã lưu. Các câu trong ngân hàng Quiz cũ có thể tìm theo tên và sao chép theo quyền hiện có. Khi lưu hoặc sửa mục ngân hàng, các đề đã phát hành vẫn dùng phiên bản đã chốt.
 
@@ -166,18 +166,22 @@ Học sinh thấy lại đề, câu trả lời của mình, bảng số câu đ
 
 ## Sau khi giao
 
-Bảng **Đang giao** ở nút **Giao bài** có, cho mỗi nơi giao:
+Bảng **Các lần giao** ở thẻ cùng tên hoặc nút **Giao bài** có, cho mỗi nơi giao:
 
 - **Sửa**: thời lượng, số lượt, điểm Bài học, giờ mở và đóng, mức xem lại, ẩn kết quả. Đổi được cả khi đã có người làm. Tăng thời lượng áp dụng cho bài đang làm; rút ngắn chỉ áp dụng lượt mới. Đến giờ đóng, bài đang làm được chốt. Chưa có lượt làm thì chuyển được sang bản đề mới nhất.
-- **Gia hạn riêng**: thêm phút, thêm lượt, giờ đóng riêng cho từng học sinh. Bài đang làm nhận hạn mới ở lần lưu kế tiếp.
+- **Gia hạn riêng**: mặc định cấp thêm phút/lượt/lượt nghe vào mức hiện có; số 0 giữ nguyên mức đã cấp. **Điều chỉnh** điền mức hiện tại để sửa tổng, **Bỏ gia hạn** có xác nhận. Form cũ bị chặn nếu mức gia hạn vừa thay đổi. Bài đang làm không bị cắt hạn đã cấp khi giảm mức gia hạn; giờ đóng chung vẫn có quy tắc riêng.
 - **Ngừng giao / Mở lại** (Luyện tập, Bài học): ngừng thì chốt bài đang làm với đáp án đã lưu. Contest quản lý ở trang Contest.
-- **Thống kê**: tỉ lệ đúng từng câu, phương án được chọn, câu bỏ trống, câu nghi sai đáp án (đa số chọn cùng một phương án khác đáp án).
+- **Thống kê**: chọn lần giao và phiên bản; không trộn nội dung/thang điểm của các phiên bản. Có số lượt nộp, số học sinh, tỉ lệ đúng từng câu, phương án được chọn, câu bỏ trống và câu nghi sai đáp án (đa số chọn cùng một phương án khác đáp án).
 
 **Sửa đáp án và chấm lại**: sửa đáp án trong trình soạn, rồi chọn câu và cách chấm: chỉ đáp án mới, nhận cả hai, hoặc cho điểm mọi bài. Xem trước số bài tăng, giảm điểm, ghi lý do rồi chấm lại. Nội dung câu đã làm giữ nguyên; chỉ đáp án, cách so và lời giải của phiên bản được đổi. Nhật ký lưu người sửa, lý do, đáp án trước và sau, điểm từng bài trước và sau. Điểm Bài học và Contest được cập nhật. Phiên bản đang dùng ở nơi giáo viên không quản lý được bỏ qua.
+
+Chỉ áp đáp án mới khi nội dung câu, phương án, mục ghép và ngữ liệu còn tương thích; không đưa đáp án của phương án đã sửa chữ vào bản cũ. Trên `QUIZ_REGRADE_SYNC_LIMIT` lượt nộp (mặc định 500), áp dụng chấm lại chuyển sang Celery và trang báo trạng thái xử lý. Bước xem trước hiện còn đồng bộ. Form chấm tự luận có kiểm tra revision để không ghi đè kết quả người khác/chấm lại vừa lưu.
 
 ## Kho đề
 
 Menu ⋯ ở từng đề: **Lưu trữ** (ẩn khỏi danh sách, xem lại bằng lọc **Lưu trữ**), **Khôi phục**, **Xóa** (chỉ đề chưa giao và chưa có lượt làm). Số câu, điểm hiện theo bản đang soạn.
+
+Lưu trữ không ngừng các lần giao đang mở. Bản v2, dữ liệu demo, kết quả kiểm thử và hướng dẫn quay về bản cũ: [Bàn giao Quiz v2 ngày 26/11/2026](QUIZ_V2_BAN_GIAO_20261126.md).
 
 ## Làm bài: mạng, giờ và đăng nhập
 

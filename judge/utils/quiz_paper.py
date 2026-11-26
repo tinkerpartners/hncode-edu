@@ -5,6 +5,8 @@ import unicodedata
 from decimal import Decimal, InvalidOperation
 from itertools import chain
 
+from django.utils.translation import gettext
+
 KINDS = {
     "MC": "Chọn một đáp án",
     "MA": "Chọn nhiều đáp án",
@@ -17,6 +19,12 @@ KINDS = {
     "OR": "Sắp xếp",
     "ES": "Tự luận",
 }
+
+
+def kind_labels():
+    return {key: gettext(label) for key, label in KINDS.items()}
+
+
 IDENT = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
 NUMBER = re.compile(r"[+-]?(?:[0-9]{1,24}(?:[.,][0-9]{1,16})?|[.,][0-9]{1,16})\Z")
 ASSET = re.compile(r"asset:([a-f0-9-]{36})")
@@ -57,7 +65,9 @@ def text(value, limit=12000, required=False):
 def quiz_labels(values):
     """Normalize optional subject, topic and comma-separated tags."""
     labels = {
-        name: unicodedata.normalize("NFC", text(values.get(name, ""), 100))
+        name: " ".join(
+            unicodedata.normalize("NFC", text(values.get(name, ""), 100)).split()
+        )
         for name in ("subject", "topic")
     }
     tags = []

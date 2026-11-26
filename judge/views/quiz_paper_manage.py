@@ -5,10 +5,13 @@ Imported by judge.views.quiz_paper, which owns the shared helpers.
 
 from decimal import Decimal
 
+from django.conf import settings
 from django.contrib import messages
+from django.core import signing
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
+from django.db.models import Avg, Count, Max, Min
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import path, reverse
@@ -79,8 +82,10 @@ def _used(delivery):
 def rules(request, code, delivery_id):
     """One page for a place: clock, attempts, review and personal extensions."""
     quiz = get_paper(code)
-    editor(request, quiz)
     delivery = _delivery(request, quiz, delivery_id)
+    can_edit = quiz.is_editable_by(request.user)
+    if request.POST.get("latest") == "1" and not can_edit:
+        raise PermissionDenied
     if request.method == "POST":
         try:
             action = request.POST.get("action")
@@ -107,7 +112,7 @@ def rules(request, code, delivery_id):
                 ),
             )
         return redirect("paper_delivery_rules", code, delivery.pk)
-    latest = quiz.paper_versions.defer("data").first()
+    latest = quiz.paper_versions.defer("data").first() if can_edit else None
     return page(
         request,
         "rules",
@@ -116,10 +121,40 @@ def rules(request, code, delivery_id):
         delivery=delivery,
         place=place_name(delivery),
         used=_used(delivery),
+        back_url=(
+            reverse("paper_edit", args=[code]) + "#paper-assignments"
+            if can_edit
+            else (
+                reverse(
+                    "course_lesson_detail",
+                    args=[
+                        delivery.lesson.lesson.course.slug,
+                        delivery.lesson.lesson_id,
+                    ],
+                )
+                if delivery.lesson_id
+                else (
+                    reverse("contest_view", args=[delivery.contest.contest.key])
+                    if delivery.contest_id
+                    else reverse("paper_delivery", args=[code, delivery.pk])
+                )
+            )
+        ),
         latest=latest,
         whats=REVIEW_WHAT,
         whens=REVIEW_WHEN,
         extensions=delivery.extensions.select_related("user__user"),
+        extension_snapshot=signing.dumps(
+            {
+                "delivery": delivery.pk,
+                "users": {
+                    str(e.user_id): _extension_values(e)
+                    for e in delivery.extensions.all()
+                },
+            },
+            salt="quiz-extension",
+            compress=True,
+        ),
         local=lambda value: (
             timezone.localtime(value).strftime("%Y-%m-%dT%H:%M") if value else ""
         ),
@@ -160,6 +195,15 @@ def _save_rules(request, quiz, delivery):
     )
 
 
+def _extension_values(extension):
+    return [
+        extension.minutes,
+        extension.attempts,
+        extension.plays,
+        extension.close_at.isoformat() if extension.close_at else None,
+    ]
+
+
 def _extend(request, delivery):
     name = request.POST.get("username", "").strip()
     profile = Profile.objects.filter(user__username=name).first()
@@ -176,11 +220,44 @@ def _extend(request, delivery):
         values.update(minutes=0, attempts=0, close_at=None)
     if not any(values.values()):
         raise PaperError("Nhập số phút, lượt làm, lượt nghe hoặc giờ đóng riêng.")
+    mode = request.POST.get("mode", "set")
+    if mode not in {"add", "set"}:
+        raise PaperError("Chọn cách cấp thêm hoặc điều chỉnh gia hạn.")
+    current = delivery.extensions.filter(user=profile).first()
+    if mode == "add" or request.POST.get("snapshot"):
+        try:
+            snapshot = signing.loads(
+                request.POST.get("snapshot", ""), salt="quiz-extension", max_age=28800
+            )
+        except signing.BadSignature:
+            raise PaperError(
+                "Form gia hạn đã hết hạn. Tải lại trang trước khi cấp thêm."
+            )
+        before = _extension_values(current) if current else None
+        if (
+            snapshot.get("delivery") != delivery.pk
+            or snapshot.get("users", {}).get(str(profile.pk)) != before
+        ):
+            raise PaperError(
+                "Gia hạn của học sinh vừa thay đổi. Tải lại để tránh cấp trùng hoặc ghi đè."
+            )
+    if current and mode == "add":
+        for field, maximum in (("minutes", 1440), ("attempts", 100), ("plays", 20)):
+            values[field] = whole(
+                getattr(current, field) + values[field], 0, maximum, "Tổng mức gia hạn"
+            )
+        values["close_at"] = max(
+            filter(None, (values["close_at"], current.close_at)), default=None
+        )
     QuizPaperExtension.objects.update_or_create(
         delivery=delivery, user=profile, defaults=values
     )
-    moved = refresh_open_sessions(delivery, delivery.time_limit)
-    return f"Đã gia hạn cho {name}." + (" Bài đang làm đã có hạn mới." if moved else "")
+    moved = refresh_open_sessions(
+        delivery, delivery.time_limit, preserve_deadlines=True
+    )
+    return f"Đã {'cấp thêm' if mode == 'add' else 'điều chỉnh gia hạn'} cho {name}." + (
+        " Bài đang làm đã có hạn mới." if moved else ""
+    )
 
 
 def _regrade_scope(request, quiz):
@@ -206,8 +283,11 @@ def _regrade_scope(request, quiz):
 
 @login_required
 @require_http_methods(["GET", "POST"])
+@transaction.atomic
 def regrade(request, code):
     quiz = get_paper(code)
+    if request.method == "POST":
+        quiz = Quiz.objects.select_for_update().get(pk=quiz.pk)
     editor(request, quiz)
     versions, foreign = _regrade_scope(request, quiz)
     draft = QuizPaperDraft.objects.get(quiz=quiz)
@@ -233,8 +313,9 @@ def regrade(request, code):
                 mode = request.POST.get("mode_" + qid, "new")
                 if qid not in known or mode not in quiz_regrade.MODES:
                     raise PaperError("Chọn câu và cách chấm hợp lệ.")
-                if mode != "free" and not (
-                    known[qid]["changed"] or known[qid]["special"]
+                if mode != "free" and (
+                    known[qid]["moved"]
+                    or not (known[qid]["changed"] or known[qid]["special"])
                 ):
                     raise PaperError(
                         f"Câu {known[qid]['number']} chưa đổi đáp án trong trình soạn."
@@ -252,6 +333,25 @@ def regrade(request, code):
                     raise PaperError("Ghi lý do chấm lại.")
                 if request.POST.get("revision") != str(draft.revision):
                     raise PaperError("Bản nháp vừa thay đổi. Xem trước lại.")
+                count = QuizPaperSession.objects.filter(
+                    version__in=affected, finished_at__isnull=False
+                ).count()
+                if count > getattr(settings, "QUIZ_REGRADE_SYNC_LIMIT", 500):
+                    from judge.views.quiz_paper import _queue
+
+                    job = _queue(
+                        request,
+                        quiz,
+                        {
+                            "action": "regrade",
+                            "revision": draft.revision,
+                            "choices": choices,
+                            "reason": reason,
+                        },
+                    )
+                    return redirect(
+                        reverse("paper_regrade", args=[code]) + "?job=" + job["job"]
+                    )
                 entry = quiz_regrade.apply(
                     quiz,
                     [v.pk for v in affected],
@@ -282,8 +382,38 @@ def regrade(request, code):
         revision=draft.revision,
         foreign=foreign,
         has_versions=bool(versions),
+        job=request.GET.get("job", ""),
         history=quiz.paper_regrades.select_related("user__user")[:20],
     )
+
+
+@transaction.atomic
+def run_regrade_job(request, quiz, data):
+    """Recheck scope and draft under the same lock used by the editor."""
+    quiz = Quiz.objects.select_for_update().get(pk=quiz.pk)
+    editor(request, quiz)
+    draft = QuizPaperDraft.objects.get(quiz=quiz)
+    if data.get("revision") != draft.revision:
+        raise PaperError("Bản nháp đã thay đổi. Xem trước và xác nhận chấm lại từ đầu.")
+    choices = data.get("choices")
+    reason = text(data.get("reason", ""), 500, True)
+    if not isinstance(choices, dict) or not choices or len(choices) > 200:
+        raise PaperError("Chọn câu và cách chấm hợp lệ.")
+    versions, _ = _regrade_scope(request, quiz)
+    fresh = quiz_regrade.current_keys(draft.data)
+    known = {
+        row["qid"]: row for v in versions for row in quiz_regrade.differences(v, fresh)
+    }
+    for qid, mode in choices.items():
+        if qid not in known or mode not in quiz_regrade.MODES:
+            raise PaperError("Chọn câu và cách chấm hợp lệ.")
+    affected = [v for v in versions if _touches(v, choices, fresh)]
+    entry = quiz_regrade.apply(
+        quiz, [v.pk for v in affected], choices, fresh, request.profile, reason
+    )
+    return {
+        "message": f"Đã chấm lại {entry.attempts} bài, {entry.changed} bài đổi điểm."
+    }
 
 
 def _touches(version, choices, fresh):
@@ -299,10 +429,11 @@ def _touches(version, choices, fresh):
 @require_GET
 def stats(request, code):
     quiz = get_paper(code)
-    editor(request, quiz)
     places = [
         d for d in _deliveries(quiz).defer("version__data") if manages(request, d)
     ]
+    if not places and not quiz.is_editable_by(request.user):
+        raise PermissionDenied
     wanted = request.GET.get("delivery", "")
     chosen = [d for d in places if str(d.pk) == wanted] if wanted else places
     if wanted and not chosen:
@@ -310,31 +441,50 @@ def stats(request, code):
     sessions = QuizPaperSession.objects.filter(
         delivery__in=chosen, finished_at__isnull=False
     )
-    latest = (
-        QuizPaperVersion.objects.filter(
-            pk__in=sessions.order_by().values("version_id")
-        ).first()
-        or quiz.paper_versions.first()
-    )
+    available = QuizPaperVersion.objects.filter(
+        pk__in=sessions.order_by().values("version_id")
+    ).only("id", "number", "total")
+    wanted_version = request.GET.get("version", "")
+    if wanted_version:
+        latest = (
+            get_object_or_404(available, pk=wanted_version)
+            if wanted_version.isdecimal()
+            else None
+        )
+        if latest is None:
+            raise Http404
+    else:
+        latest = (
+            QuizPaperVersion.objects.filter(
+                pk__in=sessions.order_by().values("version_id")
+            ).first()
+            or quiz.paper_versions.first()
+        )
     report = None
     if latest:
+        sessions = sessions.filter(version=latest)
         report = question_stats(
-            latest.data,
-            sessions.only("answers", "results").order_by("pk").iterator(chunk_size=200),
+            latest,
+            sessions.only("version_id", "answers", "results")
+            .order_by("pk")
+            .iterator(chunk_size=200),
         )
         for row in report["rows"]:
             row["html"] = _html(quiz, row["body"])
-        scored = [
-            Decimal(s)
-            for s in sessions.filter(
-                attempt__score__isnull=False, version=latest
-            ).values_list("attempt__score", flat=True)
-        ]
-        report["mean"] = (
-            (sum(scored) / len(scored)).quantize(Decimal("0.01")) if scored else None
+        scored = sessions.aggregate(
+            mean=Avg("attempt__score"),
+            best=Max("attempt__score"),
+            worst=Min("attempt__score"),
+            people=Count("attempt__user", distinct=True),
         )
-        report["best"] = max(scored, default=None)
-        report["worst"] = min(scored, default=None)
+        report["mean"] = (
+            scored["mean"].quantize(Decimal("0.01"))
+            if scored["mean"] is not None
+            else None
+        )
+        report["best"] = scored["best"]
+        report["worst"] = scored["worst"]
+        report["people"] = scored["people"]
         report["maximum"] = latest.total
         if request.GET.get("sort") == "hard":
             report["rows"].sort(
@@ -348,8 +498,14 @@ def stats(request, code):
         report=report,
         places=[(d.pk, place_name(d)) for d in places],
         wanted=wanted,
+        versions=list(available),
+        selected_version=latest.pk if latest else None,
         sort=request.GET.get("sort", ""),
-        back=reverse("paper_edit", args=[code]) + "#paper-assignments",
+        back=(
+            reverse("paper_edit", args=[code]) + "#paper-assignments"
+            if quiz.is_editable_by(request.user)
+            else reverse("grading_dashboard") + "?quiz=" + code
+        ),
     )
 
 

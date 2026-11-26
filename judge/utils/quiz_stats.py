@@ -3,14 +3,14 @@
 from collections import Counter
 from decimal import Decimal
 
-from judge.utils.quiz_paper import questions
+from judge.utils.quiz_paper import PaperError, questions
 from judge.utils.quiz_paper_import import key_label
 
 
-def question_stats(version_data, sessions):
-    """Rows in paper order. Sessions may come from several similar versions."""
+def question_stats(version, sessions):
+    """Never combine scores or choices from different published contents."""
     rows, index, number = [], {}, 0
-    for qid, sid, question in questions(version_data):
+    for qid, sid, question in questions(version.data):
         number += 1
         row = {
             "qid": qid,
@@ -32,6 +32,8 @@ def question_stats(version_data, sessions):
         index[qid] = row
     total = 0
     for session in sessions:
+        if session.version_id != version.pk:
+            raise PaperError("Chọn một phiên bản để thống kê các lượt làm tương ứng.")
         total += 1
         results = session.results.get("questions", {})
         for qid, row in index.items():

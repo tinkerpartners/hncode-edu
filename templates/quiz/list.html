@@ -1,45 +1,45 @@
 {% extends "quiz/workspace.html" %}
-{% block workspace_title %}{{ 'Quiz trong Contest' if in_contest else 'Luyện tập Quiz' }}{% endblock %}
+{% block workspace_title %}{{ _('Quiz trong Contest') if in_contest else _('Luyện tập Quiz') }}{% endblock %}
 {% block workspace_content %}
-<section class="paper-card quiz-workspace-panel">
-  <form class="quiz-workspace-filters" id="filter-form" method="get">
-    <label>Tìm đề<input type="search" name="search" value="{{ search }}" placeholder="Tên hoặc mã đề"></label>
-    <div class="quiz-filter-actions"><button type="submit">Tìm đề</button>{% if search %}<a class="paper-button" href="{{ url('quiz_list') }}">Xóa lọc</a>{% endif %}</div>
-  </form>
-  <ul class="quiz-workspace-list">
-  {% for quiz in quizzes %}
-    {% set entry = contest_papers.get(quiz.id) if contest_papers is defined else none %}
-    {% set limit = practice_times.get(quiz.id, quiz.time_limit) %}
-    <li>
-      <div>
-        {% if entry and entry.action is not defined %}<strong class="quiz-workspace-name">{{ quiz.title }}</strong>
-        {% else %}<a class="quiz-workspace-name" href="{{ url('quiz_detail', quiz.code) }}">{{ quiz.title }}</a>{% endif %}
-        <small class="quiz-workspace-meta">{{ question_counts.get(quiz.id, 0) }} câu · {{ 'Theo giờ Contest' if in_contest else (limit ~ ' phút' if limit else 'Không giới hạn giờ') }}{% if in_contest and quiz_points.get(quiz.id) %} · {{ quiz_points[quiz.id] }} điểm{% endif %}</small>
-      </div>
-      <div class="quiz-row-status">
-        {% if not quiz.is_public and not in_contest %}<span class="paper-chip">Riêng tư</span>{% endif %}
-        {% if attempt_counts.get(quiz.id, 0) %}<span class="paper-chip">{{ attempt_counts[quiz.id] }} lượt</span>{% endif %}
-        {% if best_scores.get(quiz.id) is not none %}<span class="paper-chip">Cao nhất {{ (best_scores[quiz.id]|round(2) ~ '')|replace('.', ',') }}</span>{% endif %}
-      </div>
-      <div class="quiz-row-actions">
-        {% if entry %}
-          {% if entry.action is defined %}
-            {% from "contest/sectioned-quiz-action.html" import action_url %}
-            <a class="paper-button" href="{{ action_url(entry) }}">{{ {'intro': 'Vào đề', 'take': 'Tiếp tục làm', 'result': 'Xem kết quả'}[entry.action] }}</a>
-          {% else %}<span class="quiz-workspace-meta">{{ entry.status }}</span>{% endif %}
-        {% elif quiz.id in practice_times or not request.user.is_authenticated %}
-          <a class="paper-button" href="{{ url('quiz_detail', quiz.code) }}">Vào đề</a>
-        {% else %}
-          <form method="post" action="{{ url('quiz_start', quiz.code) }}">
-            {% csrf_token %}<button type="submit">Làm bài</button>
-          </form>
-        {% endif %}
-      </div>
-    </li>
-  {% else %}
-    <li class="quiz-empty">{{ 'Không tìm thấy đề phù hợp.' if search else 'Chưa có đề để luyện tập.' }}</li>
-  {% endfor %}
-  </ul>
-  {% include "quiz/workspace-pagination.html" %}
-</section>
+  <section class="paper-card quiz-workspace-panel">
+    <form class="quiz-workspace-filters" id="filter-form" method="get">
+      <label>{{ _("Tìm đề") }}<input type="search" name="search" value="{{ search }}" placeholder="Tên hoặc mã đề"></label>
+      <div class="quiz-filter-actions"><button type="submit">{{ _("Tìm đề") }}</button>{% if search %}<a class="paper-button" href="{{ url('quiz_list') }}">{{ _("Xóa lọc") }}</a>{% endif %}</div>
+    </form>
+    <ul class="quiz-workspace-list">
+      {% for quiz in quizzes %}
+        {% set entry = contest_papers.get(quiz.id) if contest_papers is defined else none %}
+        {% set limit = practice_times.get(quiz.id, quiz.time_limit) %}
+        <li>
+          <div>
+            {% if entry and entry.action is not defined %}<strong class="quiz-workspace-name">{{ quiz.title }}</strong>
+            {% else %}<a class="quiz-workspace-name" href="{{ url('quiz_detail', quiz.code) }}">{{ quiz.title }}</a>{% endif %}
+            <small class="quiz-workspace-meta">{{ question_counts.get(quiz.id, 0) }} câu · {{ 'Theo giờ Contest' if in_contest else (limit ~ ' phút' if limit else 'Không giới hạn giờ') }}{% if in_contest and quiz_points.get(quiz.id) %} · {{ quiz_points[quiz.id] }} điểm{% endif %}</small>
+          </div>
+          <div class="quiz-row-status">
+            {% if not quiz.is_public and not in_contest %}<span class="paper-chip">{{ _("Riêng tư") }}</span>{% endif %}
+            {% if attempt_counts.get(quiz.id, 0) %}<span class="paper-chip">{{ attempt_counts[quiz.id] }} lượt</span>{% endif %}
+            {% if best_scores.get(quiz.id) is not none %}<span class="paper-chip">Cao nhất {{ (best_scores[quiz.id]|round(2) ~ '')|replace('.', ',') }}</span>{% endif %}
+          </div>
+          <div class="quiz-row-actions">
+            {% if entry %}
+              {% if entry.action is defined %}
+                {% from "contest/sectioned-quiz-action.html" import action_url %}
+                <a class="paper-button" href="{{ action_url(entry) }}">{{ {'intro': 'Vào đề', 'take': _('Tiếp tục làm'), 'result': _('Xem kết quả')}[entry.action] }}</a>
+              {% else %}<span class="quiz-workspace-meta">{{ entry.status }}</span>{% endif %}
+            {% elif quiz.id in practice_times or not request.user.is_authenticated %}
+              <a class="paper-button" href="{{ url('quiz_detail', quiz.code) }}">Vào đề</a>
+            {% else %}
+              <form method="post" action="{{ url('quiz_start', quiz.code) }}">
+                {% csrf_token %}<button type="submit">Làm bài</button>
+              </form>
+            {% endif %}
+          </div>
+        </li>
+      {% else %}
+        <li class="quiz-empty">{{ 'Không tìm thấy đề phù hợp.' if search else 'Chưa có đề để luyện tập.' }}</li>
+      {% endfor %}
+    </ul>
+    {% include "quiz/workspace-pagination.html" %}
+  </section>
 {% endblock %}

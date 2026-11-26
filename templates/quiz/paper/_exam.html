@@ -3,13 +3,13 @@
 <div id="paper-take"{% if preview %} data-preview="1" data-seconds=""{% else %} data-endpoint="{{ url('paper_work', quiz.code, session.id) }}" data-seconds="{{ seconds if seconds is not none else '' }}" data-revision="{{ session.revision }}" data-session="{{ session.id }}" data-user="{{ request.user.id }}"{% endif %}>
   <form id="paper-csrf" hidden>{% csrf_token %}</form>
   <script id="paper-saved-answers" type="application/json">{% if preview %}{}{% else %}{{ session.answers|tojson }}{% endif %}</script>
-  <header class="paper-exam-bar"><button type="button" id="paper-narrow" class="paper-quiet" aria-pressed="false" aria-label="Thu gọn cột câu hỏi" title="Thu gọn cột câu hỏi"><i class="fa fa-angle-double-left" aria-hidden="true"></i></button><div><h1 title="{{ title }}">{{ title }}</h1><div><span id="paper-place"></span> <span id="paper-sync" role="status" aria-live="polite">{{ 'Xem trước' if preview else 'Đáp án đã đồng bộ' }}</span></div></div><div class="paper-inline">{% if not preview %}{% if seconds is not none %}<span class="paper-timer" id="paper-timer">--:--</span>{% endif %}<button type="button" class="paper-primary" id="paper-submit">Nộp bài</button>{% endif %}</div></header>
+  <header class="paper-exam-bar"><button type="button" id="paper-narrow" class="paper-quiet" aria-pressed="false" aria-label="Thu gọn cột câu hỏi" title="Thu gọn cột câu hỏi"><i class="fa fa-angle-double-left" aria-hidden="true"></i></button><div><h1 title="{{ title }}">{{ title }}</h1><div><span id="paper-place"></span> <span id="paper-sync" role="status" aria-live="polite">{{ _('Xem trước') if preview else 'Đáp án đã đồng bộ' }}</span></div></div><div class="paper-inline">{% if not preview %}{% if seconds is not none %}<span class="paper-timer" id="paper-timer">--:--</span>{% endif %}<button type="button" class="paper-primary" id="paper-submit">Nộp bài</button>{% endif %}</div></header>
   <div class="paper-exam-main">
-  <section id="paper-conflict" class="paper-card paper-conflict" hidden>
-    <strong>Đáp án cần đồng bộ</strong>
-    <p id="paper-conflict-text" role="alert"></p>
-    <div class="paper-inline"><button id="paper-use-server" type="button">Dùng đáp án trên máy chủ</button><button id="paper-keep-mine" type="button" class="paper-primary">Giữ đáp án đang nhập</button></div>
-  </section>
+    <section id="paper-conflict" class="paper-card paper-conflict" hidden>
+      <strong>Đáp án cần đồng bộ</strong>
+      <p id="paper-conflict-text" role="alert"></p>
+      <div class="paper-inline"><button id="paper-use-server" type="button">Dùng đáp án trên máy chủ</button><button id="paper-keep-mine" type="button" class="paper-primary">Giữ đáp án đang nhập</button></div>
+    </section>
     {% for section in sections %}
       <section class="paper-stage" data-stage="{{ loop.index }}" data-count="{{ section.count }}"{% if not loop.first %} hidden{% endif %}><h2>{{ section.title }}</h2>{{ blocks(section) }}</section>
     {% endfor %}
@@ -33,6 +33,6 @@
   </nav>
   <dialog id="paper-submit-dialog" class="paper-dialog">
     <h2>Nộp toàn bộ bài?</h2><p id="paper-submit-summary"></p>
-    <div class="paper-inline"><button type="button" id="paper-return">Tiếp tục làm</button><button type="button" id="paper-confirm" class="paper-primary">Xác nhận nộp</button></div>
+    <div class="paper-inline"><button type="button" id="paper-return">{{ _("Tiếp tục làm") }}</button><button type="button" id="paper-confirm" class="paper-primary">Xác nhận nộp</button></div>
   </dialog>
 </div>

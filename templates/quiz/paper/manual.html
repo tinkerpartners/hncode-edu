@@ -1,16 +1,16 @@
 {% extends "quiz/paper/base.html" %}
 {% from "quiz/paper/_questions.html" import blocks %}
 {% block paper_content %}
-  <header class="paper-heading"><div><a class="paper-back" href="{{ back_url }}">← Chấm và theo dõi</a><h1>{{ session.attempt.user.user.get_full_name() or session.attempt.user.user.username }}</h1></div>{% if partial is not none %}<span class="paper-chip quiz-pending">Phần đã chấm {{ (partial ~ ' / ' ~ session.attempt.max_score)|replace('.', ',') }}</span>{% endif %}</header>
+  <header class="paper-heading"><div><a class="paper-back" href="{{ back_url }}">← Chấm và theo dõi</a><h1>{{ session.attempt.user.user.get_full_name() or session.attempt.user.user.username }}</h1><p>{{ quiz.title }} · v{{ session.version.number }} · {% if session.attempt.contest_participation_id %}{{ session.attempt.contest_participation.contest.name }}{% elif session.attempt.lesson_quiz_id %}{{ session.attempt.lesson_quiz.lesson.course.name }} / {{ session.attempt.lesson_quiz.lesson.title }}{% else %}{{ _("Luyện tập") }}{% endif %}</p><p class="pe-meta">@{{ session.attempt.user.user.username }} · Nộp {{ session.finished_at|date('H:i d/m/Y') }}</p></div>{% if partial is not none %}<span class="paper-chip quiz-pending">Phần đã chấm {{ (partial ~ ' / ' ~ session.attempt.max_score)|replace('.', ',') }}</span>{% else %}<span class="paper-chip">{{ (session.attempt.score ~ ' / ' ~ session.attempt.max_score)|replace('.', ',') }} điểm</span>{% endif %}</header>
   {% if corrections %}<details class="paper-card"><summary>Đã chấm lại {{ corrections|length }} lần</summary><ul class="paper-list">{% for entry in corrections %}<li>{{ entry.at[:16]|replace('T', ' ') }} · {{ entry.reason }}</li>{% endfor %}</ul></details>{% endif %}
   {% if essays %}
-    <form method="post" class="paper-form">{% csrf_token %}
-      {% for qid, q, body in essays %}<div class="paper-card paper-form"><strong>{{ qid }}</strong>{{ body|safe }}
+    <form method="post" class="paper-form">{% csrf_token %}<input type="hidden" name="revision" value="{{ session.revision }}">
+      {% for qid, q, body in essays %}<div class="paper-card paper-form"><div class="paper-heading"><h2>{{ _("Tự luận") }} {{ loop.index }}</h2><small class="pe-meta">{{ qid }}</small></div>{{ body|safe }}
     <pre class="paper-essay">{{ session.answers.get(qid, '') }}</pre>
         <label>Điểm / {{ q.points }}<input name="{{ qid }}" type="number" step="0.01" min="0" max="{{ q.points }}" value="{{ session.results.questions[qid] or '' }}"></label>
-        <label>Nhận xét<textarea name="comment_{{ qid }}" rows="3" maxlength="6000">{{ session.results.get('comments', {}).get(qid, '') }}</textarea></label>
+        <label>{{ _("Nhận xét") }}<textarea name="comment_{{ qid }}" rows="3" maxlength="6000">{{ session.results.get('comments', {}).get(qid, '') }}</textarea></label>
       </div>{% endfor %}
-      <button type="submit" class="paper-primary">Lưu điểm chấm</button>
+      <div class="paper-inline"><button type="submit" class="paper-primary" name="next" value="1">{{ _("Lưu và bài tiếp theo") }}</button><button type="submit">{{ _("Lưu điểm chấm") }}</button></div>
     </form>{% endif %}
-  {% for section in sections %}<section><h2>{{ section.title }}</h2>{{ blocks(section, False) }}</section>{% endfor %}
+  <details class="paper-card"{{ ' open' if not essays }}><summary>{{ _("Xem toàn bộ bài làm") }}</summary><div class="paper-expand">{% for section in sections %}<section><h2>{{ section.title }}</h2>{{ blocks(section, False) }}</section>{% endfor %}</div></details>
 {% endblock %}
