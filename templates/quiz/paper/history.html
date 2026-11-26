@@ -1,15 +1,18 @@
 {% extends "quiz/workspace.html" %}
+{% from 'quiz/catalog-filters.html' import fields %}
 {% set workspace_tab = 'history' %}
 {% block workspace_content %}
   <section class="paper-card quiz-workspace-panel">
     {% if not current_contest %}
       <form class="quiz-workspace-filters" method="get">
+        <label>{{ _('Tìm đề') }}<input name="search" type="search" value="{{ search }}" placeholder="Tên đề, kiến thức hoặc thẻ"></label>
+        {{ fields(catalog) }}
         <label>{{ _("Nguồn bài") }}<select name="scope">
           {% for key, name in [('', _('Tất cả')), ('practice', _('Luyện tập')), ('lesson', _('Bài học')), ('contest', 'Contest')] %}
             <option value="{{ key }}"{% if scope == key %} selected{% endif %}>{{ name }}</option>
           {% endfor %}
         </select></label>
-        <div class="quiz-filter-actions"><button type="submit">{{ _("Lọc bài") }}</button>{% if scope %}<a class="paper-button" href="{{ url('quiz_my_attempts') }}">{{ _("Xóa lọc") }}</a>{% endif %}</div>
+        <div class="quiz-filter-actions"><button type="submit" class="paper-primary">{{ _("Lọc bài") }}</button>{% if scope or catalog.active %}<a class="paper-button" href="{{ url('quiz_my_attempts') }}">{{ _("Xóa lọc") }}</a>{% endif %}</div>
       </form>
     {% endif %}
     <div class="quiz-table-wrap" role="region" aria-label="Lịch sử làm Quiz" tabindex="0">
@@ -25,7 +28,7 @@
         </tr>{% else %}<tr><td colspan="6" class="quiz-empty">Chưa có lượt làm phù hợp. <a href="{{ url('quiz_list') }}">Mở Luyện tập</a></td></tr>{% endfor %}</tbody>
       </table>
     </div>
-    {% set page_prefix = '?scope=' ~ (scope|urlencode) ~ '&page=' %}
+    {% set page_prefix = catalog_page_prefix %}
     {% include "quiz/workspace-pagination.html" %}
   </section>
 {% endblock %}

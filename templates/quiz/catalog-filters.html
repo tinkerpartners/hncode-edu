@@ -1,0 +1,6 @@
+{% macro fields(catalog, subjects=True) %}
+  {% if subjects %}<label>{{ _('Lĩnh vực') }}<select name="subject"><option value="">{{ _('Tất cả lĩnh vực') }}</option>{% for item in catalog.subjects %}<option value="{{ item }}"{{ ' selected' if item == catalog.subject }}>{{ item }}</option>{% endfor %}</select></label>{% endif %}
+  <label>{{ _('Kiến thức') }}<input name="topic" value="{{ catalog.topic }}" list="quiz-filter-topics" placeholder="{{ _('Tất cả kiến thức') }}" maxlength="100"><datalist id="quiz-filter-topics">{% for item in catalog.topics %}<option value="{{ item }}">{% endfor %}</datalist></label>
+  <label>{{ _('Kỳ thi') }}<select name="contest"><option value="">{{ _('Tất cả kỳ thi') }}</option>{% for pk, name in catalog.contests %}<option value="{{ pk }}"{{ ' selected' if pk|string == catalog.contest }}>{{ name }}</option>{% endfor %}</select></label>
+  <label>{{ _('Bảng thi') }}<select name="division"><option value="">{{ _('Tất cả bảng thi') if catalog.divisions else _('Chưa có bảng thi được gắn') }}</option>{% for pk, name in catalog.divisions %}<option value="{{ pk }}"{{ ' selected' if pk|string == catalog.division }}>{{ name }}</option>{% endfor %}</select></label>
+{% endmacro %}

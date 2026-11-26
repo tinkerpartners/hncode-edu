@@ -1,4 +1,5 @@
 {% extends "quiz/workspace.html" %}
+{% from 'quiz/catalog-filters.html' import fields %}
 {% block workspace_title %}{{ _("Chấm bài") }}{% endblock %}
 {% block js_media %}
   <script>
@@ -15,12 +16,13 @@
 {% block workspace_content %}
   <section class="paper-card quiz-workspace-panel">
     <form class="quiz-workspace-filters quiz-compact-filters" id="filter-form" method="get">
+      <label>{{ _('Tìm đề') }}<input name="search" type="search" value="{{ search }}" placeholder="Tên đề, kiến thức hoặc thẻ"></label>
+      {{ fields(catalog) }}
       <label>{{ _("Đề Quiz") }}<select name="quiz" id="search-quiz">
         <option value="">{{ _("Tất cả đề") }}</option>
         {% for quiz in quizzes %}<option value="{{ quiz.code }}"{% if selected_quiz == quiz.code %} selected{% endif %}>{{ quiz.title }}</option>{% endfor %}
       </select></label>
       {% if selected_scope == 'lesson' and selected_lesson %}<input type="hidden" name="lesson" value="{{ selected_lesson }}">{% endif %}
-      {% if selected_scope == 'contest' and selected_contest %}<input type="hidden" name="contest" value="{{ selected_contest }}">{% endif %}
       <label>{{ _("Trạng thái") }}<select name="status" id="search-status">
         <option value="">{{ _("Tất cả") }}</option>
         <option value="needs_grading"{% if selected_status == 'needs_grading' %} selected{% endif %}>Chờ chấm</option>
@@ -35,7 +37,7 @@
           {% for value, label in [('', 'Tất cả nguồn'), ('practice', _('Luyện tập')), ('lesson', _('Bài học')), ('contest', 'Contest')] %}<option value="{{ value }}"{{ ' selected' if selected_scope == value }}>{{ label }}</option>{% endfor %}
         </select></label>
       </div></details>
-      <div class="quiz-filter-actions"><button type="submit">{{ _("Lọc bài") }}</button>{% if selected_quiz or selected_user_id or selected_status or selected_scope %}<a class="paper-button" href="{{ url('grading_dashboard') }}">{{ _("Xóa lọc") }}</a>{% endif %}</div>
+      <div class="quiz-filter-actions"><button type="submit" class="paper-primary">{{ _("Lọc bài") }}</button>{% if catalog.active or selected_quiz or selected_user_id or selected_status or selected_scope %}<a class="paper-button" href="{{ url('grading_dashboard') }}">{{ _("Xóa lọc") }}</a>{% endif %}</div>
     </form>
     <div class="quiz-table-wrap" role="region" aria-label="Danh sách bài cần chấm" tabindex="0">
       <table class="quiz-management-table" id="grading-list">

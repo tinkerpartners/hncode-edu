@@ -42,6 +42,7 @@ from judge.tasks.llm import (
 from judge.utils.permissions import can_use_ai_features
 from judge.utils.contest_quizzes import quiz_listing
 from judge.utils.quiz_submission import finish_regular_attempt
+from judge.utils.quiz_filters import QuizFilters
 from judge.utils.quiz_workspace import (
     can_grade_paper,
     grading_scope,
@@ -883,23 +884,15 @@ class QuizList(
                     | Q(testers=profile)
                 ).distinct()
 
-        # Filter by search term
-        search = self.request.GET.get("search", "").strip()
-        if search:
-            queryset = queryset.filter(
-                Q(code__icontains=search)
-                | Q(title__icontains=search)
-                | Q(subject__icontains=search)
-                | Q(topic__icontains=search)
-                | Q(tags__icontains=search)
-            )
-
-        return queryset.order_by("-created_at")
+        self.catalog = QuizFilters(self.request, queryset)
+        return self.catalog.apply(queryset).order_by("-created_at", "-pk")
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context["search"] = self.request.GET.get("search", "")
         context["in_contest"] = self.in_contest
+
+        context["catalog"] = self.catalog.context()
 
         quiz_ids = [quiz.pk for quiz in context["quizzes"]]
         context["question_counts"] = dict(
@@ -3011,6 +3004,12 @@ class GradingDashboard(
                 contest_participation__contest=self.request.participation.contest
             )
 
+        self.catalog = QuizFilters(
+            self.request,
+            Quiz.objects.filter(pk__in=queryset.order_by().values("quiz_id")),
+        )
+        queryset = self.catalog.apply_attempts(queryset)
+
         scope = self.request.GET.get("scope", "")
         if scope == "practice":
             queryset = queryset.filter(
@@ -3053,6 +3052,8 @@ class GradingDashboard(
         context = super().get_context_data(**kwargs)
         context["in_contest"] = self.in_contest
         context["selected_scope"] = self.request.GET.get("scope", "")
+        context["catalog"] = self.catalog.context()
+        context["search"] = self.request.GET.get("search", "")[:100]
         for field in ("lesson", "contest"):
             value = self.request.GET.get(field, "")
             context["selected_" + field] = (

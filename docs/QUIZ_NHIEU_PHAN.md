@@ -232,3 +232,7 @@ hoặc thay toàn bộ bản nháp. [Bàn giao và hồ sơ kiểm thử](QUIZ_N
 
 Rà font chữ, bảng, điều khiển và màn hình làm bài:
 [Báo cáo giao diện ngày 26/11/2026](QUIZ_RA_SOAT_GIAO_DIEN_20261126.md).
+
+[Bảng danh sách, bộ lọc và menu thao tác](QUIZ_BANG_VA_BO_LOC_20261126.md):
+tìm theo lĩnh vực, kiến thức, kỳ thi và bảng thi có sẵn; menu nổi không làm
+giãn hàng, bảng quản lý và luyện tập dùng cùng thiết kế.

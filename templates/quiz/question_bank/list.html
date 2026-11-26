@@ -10,6 +10,7 @@
   <section class="paper-card quiz-workspace-panel">
     <form class="quiz-workspace-filters quiz-compact-filters" id="filter-form" method="get">
       <label>{{ _("Tìm câu hoặc cụm") }}<input type="search" id="search-question" name="search" value="{{ search or '' }}" placeholder="Tên, kiến thức hoặc thẻ"></label>
+      <label>{{ _("Lĩnh vực") }}<input name="subject" value="{{ selected_subject }}" maxlength="100" placeholder="Ví dụ Toán"></label>
       {% if show_groups %}<input type="hidden" name="kind" value="groups">{% endif %}
       <label>{{ _("Dạng câu hỏi") }}<select name="type" id="question-type">
         <option value="">{{ _("Tất cả dạng") }}</option>
@@ -18,8 +19,7 @@
       {% if not show_groups %}
         {% if selected_author %}<input type="hidden" name="author" value="{{ selected_author }}">{% endif %}
       {% endif %}
-      <details class="quiz-filter-more"{% if selected_subject or request.GET.get('public') %} open{% endif %}><summary>{{ _("Lọc thêm") }}</summary><div class="paper-form-grid paper-expand">
-        <label>{{ _("Lĩnh vực") }}<input name="subject" value="{{ selected_subject }}" maxlength="100" placeholder="Ví dụ Toán"></label>
+      <details class="quiz-filter-more"{% if request.GET.get('public') %} open{% endif %}><summary>{{ _("Lọc thêm") }}</summary><div class="paper-form-grid paper-expand">
         {% if not show_groups %}
           <label>{{ _("Hiển thị") }}<select name="public" id="question-public">
             <option value="">{{ _("Tất cả") }}</option>
@@ -28,7 +28,7 @@
           </select></label>
         {% endif %}
       </div></details>
-      <div class="quiz-filter-actions"><button type="submit">{{ _("Lọc") }}</button>{% if search or selected_type or selected_subject or selected_author or request.GET.get('public') %}<a class="paper-button" href="{{ url('question_bank_list') }}{{ '?kind=groups' if show_groups }}">{{ _("Xóa lọc") }}</a>{% endif %}</div>
+      <div class="quiz-filter-actions"><button type="submit" class="paper-primary">{{ _("Lọc") }}</button>{% if search or selected_type or selected_subject or selected_author or request.GET.get('public') %}<a class="paper-button" href="{{ url('question_bank_list') }}{{ '?kind=groups' if show_groups }}">{{ _("Xóa lọc") }}</a>{% endif %}</div>
     </form>
     <div class="quiz-table-wrap" role="region" aria-label="{{ _("Ngân hàng câu hỏi") }}" tabindex="0">
       <table class="quiz-management-table">

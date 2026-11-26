@@ -6930,3 +6930,33 @@ msgstr "Save details"
 
 msgid "Luyện tập Quiz"
 msgstr "Practice quizzes"
+
+msgid "Tất cả lĩnh vực"
+msgstr "All subjects"
+
+msgid "Tất cả kiến thức"
+msgstr "All topics"
+
+msgid "Kỳ thi"
+msgstr "Contest"
+
+msgid "Tất cả kỳ thi"
+msgstr "All contests"
+
+msgid "Bảng thi"
+msgstr "Division"
+
+msgid "Tất cả bảng thi"
+msgstr "All divisions"
+
+msgid "Chưa có bảng thi được gắn"
+msgstr "No division assigned yet"
+
+msgid "Số câu"
+msgstr "Questions"
+
+msgid "Thời gian"
+msgstr "Time"
+
+msgid "Kết quả của tôi"
+msgstr "My results"

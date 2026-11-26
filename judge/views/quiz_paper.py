@@ -79,6 +79,7 @@ from judge.utils.permissions import can_use_ai_features
 from judge.utils.contest_strict import strict_quiz_gate, strict_session_ok
 from judge.utils.course_prerequisites import get_lesson_lock_status
 from judge.utils.quiz_delivery import configure_delivery
+from judge.utils.quiz_filters import QuizFilters, page_prefix
 from judge.utils.grades_export import grades_workbook
 from judge.utils.quiz_paper import (
     ASSET,
@@ -474,6 +475,7 @@ def library(request):
                 ),
             )
     own = editable_quizzes(request.user)
+    catalog = QuizFilters(request, own, search_key="q", search=False)
     source_papers = (
         own.filter(is_sectioned=True).order_by("-id").only("code", "title")[:100]
     )
@@ -490,8 +492,7 @@ def library(request):
             | Q(tags__icontains=search)
         )
     subject = request.GET.get("subject", "").strip()[:100]
-    if subject:
-        own = own.filter(subject__iexact=subject)
+    own = catalog.apply(own)
     subjects = (
         editable_quizzes(request.user)
         .exclude(subject="")
@@ -597,6 +598,8 @@ def library(request):
         can_create=can_create,
         subject=subject,
         subjects=subjects,
+        catalog=catalog.context(),
+        catalog_page_prefix=page_prefix(request),
     )
 
 
@@ -732,6 +735,10 @@ def history(request):
         attempt_query = attempt_query.filter(
             contest_participation__isnull=True, lesson_quiz__isnull=True
         )
+    catalog = QuizFilters(
+        request, Quiz.objects.filter(pk__in=attempt_query.order_by().values("quiz_id"))
+    )
+    attempt_query = catalog.apply_attempts(attempt_query)
     page_obj = Paginator(
         with_grading_state(attempt_query).order_by("-start_time", "-pk"), 25
     ).get_page(request.GET.get("page"))
@@ -838,6 +845,9 @@ def history(request):
         scope=scope,
         page_obj=page_obj,
         current_contest=current.contest if in_contest else None,
+        catalog=catalog.context(),
+        search=catalog.search,
+        catalog_page_prefix=page_prefix(request),
     )
 
 
