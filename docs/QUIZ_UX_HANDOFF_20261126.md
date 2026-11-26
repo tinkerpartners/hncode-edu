@@ -35,6 +35,7 @@ Bản preview tiếp tục dùng DB local chung đã có. Không chạy migratio
 - 376 test Quiz chạy trên source study: **qua** (gồm 4 hồi quy mới cho catalog, các luồng lifecycle, nhập, soạn, điểm, nền, quyền, gia hạn/chấm lại và câu hỏi).
 - Log: `D:/AI-Code/Build_HNCode/.local/qa/quiz-ux-20261126-regression.log`.
 - Hook định dạng Python/template và lint: qua.
+- Trình duyệt: học sinh làm đủ 10 dạng câu trên 8003, nhảy câu bằng bảng số mới; giáo viên chấm tự luận và nhận xét; kết quả hoàn tất 10/10. Dữ liệu giữ lại ở đề `qa_v02_types10`. JSON kết quả: `.local/qa/quiz-v02/ux26-all-types-results.json`.
 - Ma trận 36 lượt trang: 6 trang × light/dark/pink × Chromium desktop/WebKit 390px đều qua; không tràn ngang, không lỗi JavaScript. Kiểm tra menu dòng hiển thị được trên cả hai kích thước.
 - Script và ảnh browser: `.local/qa/quiz-ux26-browser.cjs`, `.local/qa/ux26-*.png`.
 - Báo cáo trước phát hành ngày 25/11 mô tả các vấn đề trước các commit 7667963, 89f46a2, ac95eae; phải đọc cùng lịch sử code. Không khẳng định mọi lỗi cũ còn tồn tại hoặc đã hết chỉ dựa trên văn bản đó.
