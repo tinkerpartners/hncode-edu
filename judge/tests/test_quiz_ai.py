@@ -222,7 +222,7 @@ class QuizAITest(TestCase):
             }
             draft.save()
             response = self.client.get(self.route("import_review"))
-            self.assertContains(response, "Rà soát và nhận gợi ý")
+            self.assertContains(response, "AI tự chỉnh và rà toàn đề")
             self.assertEqual(response.context_data["autocheck"]["missing"], 1)
 
     def test_multiple_parts_cannot_be_squeezed_into_one_short_answer(self):

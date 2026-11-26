@@ -12,6 +12,7 @@
     let dirty = false;
     let generation = 0;
     let busy = false;
+    let autoBusy = false;
     let editing = null;
     let editingSection = null;
     let onlyIssues = false;
@@ -197,6 +198,7 @@
     }
 
     function mark() {
+        delete data._ai_review;
         dirty = true;
         generation += 1;
         updateTotals();
@@ -1779,6 +1781,7 @@
     }
 
     async function save(mode, quiet = false) {
+        if (autoBusy) return false;
         clearTimeout(autosave);
         if (textPending && mode !== 'save') {
             clearTimeout(textTimer);
@@ -2292,7 +2295,7 @@
     });
     byId('paper-bank-search').addEventListener('submit', event => { event.preventDefault(); fetchBank(); });
     window.addEventListener('beforeunload', event => {
-        if (dirty) {
+        if (dirty || autoBusy) {
             event.preventDefault();
             event.returnValue = '';
         }
@@ -2409,10 +2412,50 @@
     review = window.quizReview({
         root, data, element, action, api, mark, message, paint, paintAll, place, ordinal, answerLine, offerUndo,
         issueOf: questionIssue,
+        autoStart: async () => {
+            if (textPending) throw new Error('Nhận hoặc bỏ văn bản đang sửa trước khi chạy AI.');
+            if ((dirty || busy) && !await save('save')) throw new Error('Chưa lưu được bản nháp.');
+            clearTimeout(autosave);
+            autoBusy = true;
+            root.classList.add('is-ai-running');
+            return crypto.randomUUID();
+        },
+        autoQuestion: async (q, run, force = false) => {
+            const spot = place(q);
+            if (!spot) throw new Error('Câu đã thay đổi vị trí. Tải lại đề.');
+            const result = await api(root.dataset.save, {action: 'ai', task: 'auto', ref: spot.section.id + '/' + q.id, revision, run, force});
+            for (const field of Object.keys(q)) delete q[field];
+            Object.assign(q, result.question);
+            revision = result.revision;
+            if (!result.skipped) delete data._ai_review;
+            generation++;
+            updateTotals(); refreshOutline(); renderPreview();
+            message('AI đã lưu bản nháp, bản sửa ' + revision + '.');
+            if (result.result?.error) throw new Error(result.result.reasoning);
+            return result;
+        },
+        autoFinish: () => { autoBusy = false; root.classList.remove('is-ai-running'); },
+        confirmWhole: async () => {
+            if ((dirty || busy) && !await save('save')) throw new Error('Chưa lưu được bản nháp.');
+            const result = await api(root.dataset.save, {action: 'ai_finalize', revision});
+            Object.assign(data, result.paper);
+            revision = result.revision;
+            selected = data.sections.flatMap(s => s.groups.flatMap(g => g.questions))[0] || null;
+            updateTotals(); render();
+            message('Đã xác nhận xem lại toàn đề. Bản nháp chưa được giao.');
+        },
+        viewWhole: () => { setScope('q'); hideKeys = false; showPane('view', true); renderPreview(); },
         open: q => { openSolutions.add(q); openQuestion(q); },
         edit: q => { selected = q; setScope('q'); openQuestion(q); },
         show: () => { if (scope === 'r') { review.render(byId('paper-pane'), selected); refreshOutline(); } },
     });
+    root.addEventListener('click', event => {
+        if (!autoBusy || event.target.closest('.pr-batch-stop')) return;
+        event.preventDefault(); event.stopImmediatePropagation();
+    }, true);
+    root.addEventListener('keydown', event => {
+        if (autoBusy && !event.target.closest('.pr-batch-stop')) { event.preventDefault(); event.stopImmediatePropagation(); }
+    }, true);
     intake = window.quizIntake({
         root, data, element, action, api, mark, byId, paint, paintAll,
         take: result => {

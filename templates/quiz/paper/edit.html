@@ -1,7 +1,7 @@
 {% extends "quiz/paper/base.html" %}
 {% from "quiz/paper/review-rules.html" import review_rules, review_script %}
 {% from "quiz/paper/import-guide.html" import import_guide, label_fields, source_fields, template_picker with context %}
-{% block js_media %}{{ review_script() }}<script defer src="{{ static('quiz_paper_math.js') }}?v=20261126import"></script><script defer src="{{ static('quiz_paper_latex.js') }}?v=20261126import"></script><script defer src="{{ static('quiz_paper_print.js') }}?v=20261126import"></script><script defer src="{{ static('quiz_paper_review.js') }}?v=20261126ai2"></script><script defer src="{{ static('quiz_paper_intake.js') }}?v=20261126ai2"></script><script defer src="{{ static('quiz_paper_edit.js') }}?v=20261126ai2"></script>{% endblock %}
+{% block js_media %}{{ review_script() }}<script defer src="{{ static('quiz_paper_math.js') }}?v=20261126import"></script><script defer src="{{ static('quiz_paper_latex.js') }}?v=20261126import"></script><script defer src="{{ static('quiz_paper_print.js') }}?v=20261126import"></script><script defer src="{{ static('quiz_paper_review.js') }}?v=20261126whole1"></script><script defer src="{{ static('quiz_paper_intake.js') }}?v=20261126whole1"></script><script defer src="{{ static('quiz_paper_edit.js') }}?v=20261126whole1"></script>{% endblock %}
 {% block paper_content %}
   <div id="paper-builder" class="pe" data-save="{{ url('paper_save', quiz.code) }}" data-import="{{ url('paper_import', quiz.code) }}" data-bank="{{ url('paper_bank', quiz.code) }}" data-revision="{{ draft.revision }}"{% if can_draw %} data-draw="1"{% endif %}{% if ai_state %} data-ai="{{ ai_state }}"{% endif %}>
     <form id="paper-csrf" hidden>{% csrf_token %}</form>
@@ -38,7 +38,7 @@
               <button type="button" data-scope="p" aria-pressed="false">{{ _("Sửa theo phần") }}</button>
               <button type="button" data-scope="a" aria-pressed="false">{{ _("Sửa cả đề") }}</button>
               <button type="button" data-scope="l" aria-pressed="false" hidden>{{ _("Nguồn LaTeX") }}</button>
-              <button type="button" data-scope="r" aria-pressed="false">{{ _("Duyệt từng câu") }}</button>
+              <button type="button" data-scope="r" aria-pressed="false">{{ _("AI và rà toàn đề") }}</button>
             </div></details>
           </div>
           <div class="pe-switch" role="group" aria-label="Bố cục">

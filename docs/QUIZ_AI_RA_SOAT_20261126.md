@@ -1,5 +1,9 @@
 # Quiz: kiểm tra đầu ra AI và hỗ trợ rà soát đề
 
+**Cập nhật quy trình:** [AI tự chỉnh bản nháp và giáo viên xác nhận toàn đề](QUIZ_AI_TOAN_DE_20261126.md)
+thay thế bước nhận/duyệt từng câu mô tả bên dưới. Phần dưới giữ làm hồ sơ kỹ
+thuật và kết quả kiểm thử của phiên bản trước.
+
 Ngày: 26/11/2026. Phạm vi: bản local `localhost:8003`, nhánh
 `codex/mrtee-hncode-quiz-v2-20261126`. Không có migration trong thay đổi này.
 

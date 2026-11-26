@@ -74,7 +74,7 @@ from judge.models import (
 )
 from judge.models.quiz import get_fill_blanks
 from judge.models.course import EDITABLE_ROLES
-from judge.utils import quiz_ai, quiz_intake
+from judge.utils import quiz_ai, quiz_ai_auto, quiz_intake
 from judge.utils.permissions import can_use_ai_features
 from judge.utils.contest_strict import strict_quiz_gate, strict_session_ok
 from judge.utils.course_prerequisites import get_lesson_lock_status
@@ -1206,9 +1206,9 @@ def _ai(request, quiz, data):
     if not quiz_ai.enabled():
         raise PaperError("Máy chủ chưa bật AI.")
     task, question = data.get("task"), data.get("question")
-    if task not in {"review", "mend"}:
+    if task not in {"review", "mend", "auto"}:
         raise PaperError("Thao tác không hợp lệ.")
-    if task != "mend" and (
+    if task not in {"mend", "auto"} and (
         not isinstance(question, dict) or len(json.dumps(question)) > 120000
     ):
         raise PaperError("Câu hỏi không hợp lệ.")
@@ -1224,6 +1224,9 @@ def _ai(request, quiz, data):
     if lock is None:
         raise PaperError("AI đang xử lý các câu trước. Chờ một chút.")
     try:
+        if task == "auto":
+            with _heavy("ai", 280):
+                return quiz_ai_auto.process(request, quiz, data)
         if task == "mend":
             with _heavy("ai", 220):
                 return quiz_ai.mend(
@@ -1626,6 +1629,19 @@ def save(request, code):
         action = data.get("action")
         if action == "job":
             return _job_state(request, data.get("id"))
+        if action == "ai_history":
+            before = data.get("before")
+            if before is not None and (type(before) is not int or before < 1):
+                raise PaperError("Mốc nhật ký không hợp lệ.")
+            return private(
+                JsonResponse(
+                    {"entries": quiz_ai_auto.history(quiz, limit=20, before=before)}
+                )
+            )
+        if action == "ai_finalize":
+            return private(
+                JsonResponse(quiz_ai_auto.finalize(request, quiz, data.get("revision")))
+            )
         if action in JOBS:
             if action == "ai" and not can_use_ai_features(request.user):
                 raise PermissionDenied
@@ -1705,6 +1721,26 @@ def save(request, code):
                 "answers": settings.get("answers") is True,
                 "correctness": settings.get("correctness") is True,
             }
+            # Whole-paper approval belongs to the saved content, never to a
+            # client-supplied flag. Any later edit invalidates it.
+            reviewed = draft.data.get("_ai_review")
+            raw.pop("_ai_review", None)
+            if reviewed and reviewed.get("fingerprint") == quiz_ai_auto.content_digest(
+                raw
+            ):
+                raw["_ai_review"] = reviewed
+            if (
+                action in {"publish", "prepare"}
+                and any(
+                    q.get("ai_auto")
+                    for source in (draft.data, raw)
+                    for _, _, _, q in quiz_ai_auto.entries(source)
+                )
+                and "_ai_review" not in raw
+            ):
+                raise PaperError(
+                    "Xác nhận đã xem lại toàn đề sau khi AI tự chỉnh trước khi giao bài."
+                )
             if action in {"publish", "prepare"}:
                 quiz.title = title
                 quiz.description = description

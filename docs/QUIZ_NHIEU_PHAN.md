@@ -240,3 +240,6 @@ giãn hàng, bảng quản lý và luyện tập dùng cùng thiết kế.
 [AI và rà soát đề ngày 26/11/2026](QUIZ_AI_RA_SOAT_20261126.md): kiểm đầu ra
 theo cấu trúc thật, giữ đề gốc, tự phát hiện lỗi, lọc câu cần xử lý, gợi ý đáp
 án còn thiếu và hồ sơ thử Word/Markdown/LaTeX trên local.
+
+Quy trình hiện tại: [AI tự chỉnh toàn đề, ghi nhật ký, giáo viên xác nhận một lần](QUIZ_AI_TOAN_DE_20261126.md).
+Không còn yêu cầu nhận gợi ý và duyệt từng câu.
