@@ -3867,7 +3867,7 @@ def project_manifest(request):
     try:
         if PurePath(upload.name).suffix.lower() not in {".tex", ".zip"}:
             raise PaperError("Chọn tệp .tex hoặc ZIP project.")
-        _, files = project_files(upload.name, upload.read())
+        _, files = project_files(upload.name, upload.read(), inventory=True)
         candidates = main_candidates(files)
         return private(
             JsonResponse(

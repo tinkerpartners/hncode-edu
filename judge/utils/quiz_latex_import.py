@@ -126,7 +126,7 @@ def project_entries(raw):
     return files
 
 
-def project_files(filename, raw):
+def project_files(filename, raw, main=None, *, inventory=False):
     if len(raw) > MAX_UPLOAD:
         raise PaperError("Tệp phải nhỏ hơn 30 MB.")
     if filename.lower().endswith(".tex"):
@@ -138,6 +138,35 @@ def project_files(filename, raw):
             if PurePosixPath(name).suffix.lower()
             in IMAGE_EXTENSIONS | EXTRA_EXTENSIONS | {".tex"}
         }
+    if main:
+        if main not in files or not main.lower().endswith(".tex"):
+            raise PaperError("File chính đã chọn không có trong project.")
+        pending, selected = [main], set()
+        while pending:
+            name = pending.pop()
+            if name in selected:
+                continue
+            selected.add(name)
+            try:
+                value = files[name].decode("utf-8-sig")
+            except UnicodeDecodeError as error:
+                raise PaperError(f"{name} cần dùng mã hóa UTF-8.") from error
+            for target in re.findall(
+                r"\\(?:input|include)\s*\{([^{}]+)\}", strip_comments(value)
+            ):
+                path = posixpath.normpath(
+                    posixpath.join(posixpath.dirname(name), target.strip())
+                )
+                if not path.endswith(".tex"):
+                    path += ".tex"
+                if path not in files:
+                    raise PaperError(f"{name}: không tìm thấy file {path}.")
+                pending.append(path)
+        files = {
+            name: value
+            for name, value in files.items()
+            if not name.lower().endswith(".tex") or name in selected
+        }
     sources = {}
     for name, content in files.items():
         if name.lower().endswith(".tex"):
@@ -145,7 +174,9 @@ def project_files(filename, raw):
                 sources[name] = content.decode("utf-8-sig")
             except UnicodeDecodeError as error:
                 raise PaperError(f"{name} cần dùng mã hóa UTF-8.") from error
-    if not sources or sum(len(s) for s in sources.values()) > MAX_SOURCE:
+    if not sources or sum(len(s) for s in sources.values()) > (
+        MAX_EXPANDED if inventory else MAX_SOURCE
+    ):
         raise PaperError("Project cần có .tex, tổng nguồn tối đa 400.000 ký tự.")
     return files, sources
 
@@ -850,6 +881,10 @@ class LatexProject:
         else:
             start, end = 0, len(source)
         body = source[start:end]
+        if re.search(r"\\begin\{tmquestion\}", body):
+            from judge.utils.quiz_thinkmath_import import parse_thinkmath
+
+            return parse_thinkmath(self, source, body, start)
         # Keep offsets into the expanded source for source navigation.
         marker = re.compile(
             r"\\section\*?\s*\{([^{}]+)\}|\\question(?:\[([^\]]+)\])?\s*|\\begin\{ex\}(?:\[([^\]]*)\])?|\\(quizpassage|quizendpassage)\b|\\begin\{(problem)\}(?:\[[^\]]*\])?\s*(?:\{[^{}]*\})?|\\subsection\*?\s*\{([^{}]+)\}"
@@ -990,7 +1025,7 @@ def tidy_preamble(source):
 
 
 def read_latex(filename, raw, save_image, main=None):
-    files, sources = project_files(filename, raw)
+    files, sources = project_files(filename, raw, main)
     extra, budget = {}, MAX_SOURCE - sum(len(s) for s in sources.values())
     for name, content in files.items():
         if PurePosixPath(name).suffix.lower() in EXTRA_EXTENSIONS:

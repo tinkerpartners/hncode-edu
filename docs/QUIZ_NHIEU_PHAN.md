@@ -243,3 +243,7 @@ theo cấu trúc thật, giữ đề gốc, tự phát hiện lỗi, lọc câu 
 
 Quy trình hiện tại: [AI tự chỉnh toàn đề, ghi nhật ký, giáo viên xác nhận một lần](QUIZ_AI_TOAN_DE_20261126.md).
 Không còn yêu cầu nhận gợi ý và duyệt từng câu.
+
+[Nhập bộ đề ThinkMath và kiểm tra ZIP ngày 26/11/2026](QUIZ_THINKMATH_IMPORT_20261126.md):
+form tên/phân loại luôn hiển thị, hướng dẫn ở cột trái; đọc mẫu ThinkMath và
+chọn từng đề từ ZIP nhiều nguồn, cùng các link demo và giới hạn ảnh/đáp án.

@@ -283,9 +283,10 @@ def normalize_paper(raw, *, allow_zero_total=False):
             "[CÔNG THỨC WORD CẦN SỬA]",
             "[ẢNH WORD CẦN SỬA]",
             "[HÌNH TIKZ ",
+            "[Cần bổ sung ảnh ",
         )
     ):
-        raise PaperError("Còn ảnh hoặc công thức Word cần sửa trước khi phát hành.")
+        raise PaperError("Còn ảnh hoặc công thức cần sửa trước khi phát hành.")
     return normalized, len(all_ids), total
 
 

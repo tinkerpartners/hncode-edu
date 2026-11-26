@@ -294,7 +294,7 @@ class Content:
             swap,
             str(value or ""),
         )
-        if re.search(r"!\[[^\]]*\]\((?!asset:)[^)]+\)|\[HÌNH ", result):
+        if re.search(r"!\[[^\]]*\]\((?!asset:)[^)]+\)|\[HÌNH |\[Cần bổ sung ảnh ", result):
             self.missing = True
         return result
 

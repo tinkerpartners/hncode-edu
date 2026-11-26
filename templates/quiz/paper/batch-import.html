@@ -1,7 +1,7 @@
 {% extends "quiz/workspace.html" %}
 {% from "quiz/paper/import-guide.html" import import_guide, label_fields, template_picker, source_fields with context %}
 {% set workspace_tab = 'questions' if mode in ('bank', 'saved') else 'papers' %}
-{% block media %}{{ super() }}<link rel="stylesheet" href="{{ static('quiz_import_table.css') }}?v=20261126optin1">{% endblock %}
+{% block media %}{{ super() }}<link rel="stylesheet" href="{{ static('quiz_import_table.css') }}?v=20261126thinkmath1">{% endblock %}
 {% block js_media %}<script defer src="{{ static('quiz_import_table.js') }}?v=20261126import"></script>{% endblock %}
 {% block workspace_actions %}
   {% if mode in ('bank', 'saved') %}<a class="paper-button" href="{{ url('question_bank_list') }}">{{ _("Về Ngân hàng") }}</a>
@@ -21,14 +21,13 @@
         <form method="post" enctype="multipart/form-data" class="paper-form paper-expand" data-quiz-source>
           {% csrf_token %}
           {{ source_fields('quiz-source') }}
-          <details><summary>{{ _('Tên đề và phân loại') }}</summary><div class="paper-form paper-expand">
+          <div class="paper-form quiz-import-metadata">
             {% if mode == 'paper' %}<label>{{ _("Tên đề") }}<input name="title" maxlength="255" value="{{ request.POST.get('title', '') }}" placeholder="Lấy từ tên tệp nếu để trống"></label>{% endif %}
             {{ label_fields(request.POST) }}
-          </div></details>
-          <details><summary>Cách viết và tệp mẫu</summary><div class="paper-expand">{{ import_guide() }}</div></details>
+          </div>
           <div class="paper-inline"><button class="paper-primary" type="submit">{{ _('Đọc và kiểm tra') }}</button><span class="pe-meta">Rà nội dung và đáp án trước khi giao. Nội dung chưa nhận diện được sẽ được giữ lại để sửa.</span></div>
         </form>
-        {{ template_picker() }}
+        <div class="quiz-import-help"><details class="quiz-import-guide"><summary>{{ _('Cách viết và tệp mẫu') }}</summary><div class="paper-expand">{{ import_guide() }}</div></details>{{ template_picker() }}</div>
       </div>
     </details>
   {% endif %}
