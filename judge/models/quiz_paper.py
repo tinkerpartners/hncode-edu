@@ -91,12 +91,8 @@ class QuizPaperDelivery(models.Model):
     open_at = models.DateTimeField(null=True, blank=True)
     close_at = models.DateTimeField(null=True, blank=True)
     # Empty follows the version, as deliveries made before this field did.
-    review_what = models.CharField(
-        max_length=10, blank=True, default="", db_default=""
-    )
-    review_when = models.CharField(
-        max_length=10, default="submit", db_default="submit"
-    )
+    review_what = models.CharField(max_length=10, blank=True, default="", db_default="")
+    review_when = models.CharField(max_length=10, default="submit", db_default="submit")
     review_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:

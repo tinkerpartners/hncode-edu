@@ -3059,11 +3059,7 @@ def _answer_label(q, value, variants):
 def _may_try_again(request, session):
     """Link for another attempt, when the place still allows one."""
     delivery = session.delivery
-    if (
-        not delivery
-        or delivery.contest_id
-        or not _may_use_delivery(request, delivery)
-    ):
+    if not delivery or delivery.contest_id or not _may_use_delivery(request, delivery):
         return ""
     extension = extension_for(delivery, request.profile)
     now, close = timezone.now(), closing(delivery, extension)
@@ -3153,8 +3149,7 @@ def asset(request, code, token):
         marks, answers = review_rights(session)
         shown = (marks or answers) and str(token) in data.get("assets", [])
         explained = answers and any(
-            str(token) in ASSET.findall(q["explanation"])
-            for _, _, q in questions(data)
+            str(token) in ASSET.findall(q["explanation"]) for _, _, q in questions(data)
         )
         if not (
             session.finished_at

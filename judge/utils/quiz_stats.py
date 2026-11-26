@@ -4,7 +4,7 @@ from collections import Counter
 from decimal import Decimal
 
 from judge.utils.quiz_paper import questions
-from judge.utils.quiz_paper_import import format_key
+from judge.utils.quiz_paper_import import key_label
 
 
 def question_stats(version_data, sessions):
@@ -19,7 +19,7 @@ def question_stats(version_data, sessions):
             "kind": question["kind"],
             "body": question["body"],
             "points": Decimal(question["points"]),
-            "key": format_key(question),
+            "key": key_label(question),
             "answered": 0,
             "graded": 0,
             "full": 0,

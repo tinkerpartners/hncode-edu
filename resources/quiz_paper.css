@@ -977,3 +977,5 @@ body:has(.pe.is-tex) footer { display:none; }
     .paper-page .qr-row,.paper-page .qs-body { grid-template-columns:minmax(0,1fr); }
     .paper-page .qr-map { position:static; max-height:none; }
 }
+.paper-page :is(.paper-form,.paper-card) input:not([type=checkbox]):not([type=radio])::placeholder { text-align:left; }
+.paper-page :is(.paper-form,.paper-card) input:not([type=checkbox]):not([type=radio]):not([type=number]) { text-align:left; }

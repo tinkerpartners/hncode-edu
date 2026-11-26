@@ -45,6 +45,7 @@ def configure_delivery(
             raise PaperError(" ".join(error.messages)) from error
         slot.save(update_fields=updated_fields)
     delivery, _ = QuizPaperDelivery.objects.update_or_create(
-        **lookup, defaults={"version": version, "time_limit": time_limit, **(rules or {})}
+        **lookup,
+        defaults={"version": version, "time_limit": time_limit, **(rules or {})}
     )
     return delivery

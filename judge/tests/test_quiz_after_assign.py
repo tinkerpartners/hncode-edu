@@ -106,9 +106,7 @@ class AfterAssignTest(TestCase):
             session.deadline, session.attempt.start_time + timedelta(minutes=20)
         )
         self.finish(session)
-        QuizPaperDelivery.objects.update(
-            close_at=timezone.now() - timedelta(minutes=1)
-        )
+        QuizPaperDelivery.objects.update(close_at=timezone.now() - timedelta(minutes=1))
         with self.assertRaisesMessage(PaperError, "Đề đã đóng"):
             self.start(delivery)
         for bad in (
@@ -289,7 +287,7 @@ class AfterAssignTest(TestCase):
         entry = QuizPaperRegrade.objects.get()
         self.assertEqual((entry.attempts, entry.changed), (1, 1))
         change = entry.changes[0]["questions"][0]
-        self.assertEqual((change["before"], change["after"]), ("a", "b"))
+        self.assertEqual((change["before"], change["after"]), ("A", "B"))
         self.assertContains(
             self.client.get(self.route("manual", session.pk)), "Đã chấm lại 1 lần"
         )

@@ -90,7 +90,9 @@ def rules(request, code, delivery_id):
                 if action == "extend":
                     note = _extend(request, delivery)
                 elif action == "unextend":
-                    delivery.extensions.filter(pk=request.POST.get("extension")).delete()
+                    delivery.extensions.filter(
+                        pk=request.POST.get("extension")
+                    ).delete()
                     note = "Đã bỏ gia hạn. Bài đang làm giữ hạn cũ."
                 else:
                     note = _save_rules(request, quiz, delivery)
@@ -98,7 +100,11 @@ def rules(request, code, delivery_id):
         except (PaperError, ValidationError) as err:
             messages.error(
                 request,
-                " ".join(err.messages) if isinstance(err, ValidationError) else str(err),
+                (
+                    " ".join(err.messages)
+                    if isinstance(err, ValidationError)
+                    else str(err)
+                ),
             )
         return redirect("paper_delivery_rules", code, delivery.pk)
     latest = quiz.paper_versions.defer("data").first()
@@ -282,8 +288,7 @@ def _touches(version, choices, fresh):
     """A version takes part when it holds a chosen question in the same shape."""
     rows = {r["qid"]: r for r in quiz_regrade.differences(version, fresh)}
     return any(
-        qid in rows
-        and (mode == "free" or rows[qid]["changed"] or rows[qid]["special"])
+        qid in rows and (mode == "free" or rows[qid]["changed"] or rows[qid]["special"])
         for qid, mode in choices.items()
     )
 
@@ -293,7 +298,9 @@ def _touches(version, choices, fresh):
 def stats(request, code):
     quiz = get_paper(code)
     editor(request, quiz)
-    places = [d for d in _deliveries(quiz).defer("version__data") if manages(request, d)]
+    places = [
+        d for d in _deliveries(quiz).defer("version__data") if manages(request, d)
+    ]
     wanted = request.GET.get("delivery", "")
     chosen = [d for d in places if str(d.pk) == wanted] if wanted else places
     if wanted and not chosen:

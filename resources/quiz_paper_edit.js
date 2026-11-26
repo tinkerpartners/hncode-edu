@@ -2175,7 +2175,8 @@
             const values = config || assignmentDefaults.get(form);
             for (const name of fields) {
                 const field = form.elements.namedItem(name);
-                if (!field || values[name] === null || values[name] === undefined) continue;
+                // An empty review level follows the version and has no choice here.
+                if (!field || values[name] === null || values[name] === undefined || (name === 'review_what' && !values[name])) continue;
                 if (field.type === 'checkbox') field.checked = Boolean(values[name]);
                 else field.value = values[name];
             }

@@ -272,6 +272,17 @@ def set_answer_key(question, value, normalize_letters=False):
     question["key"] = key
 
 
+def key_label(question, key=None):
+    """The key as a teacher reads it: choices by their letter on paper."""
+    key = question.get("key") if key is None else key
+    if question.get("kind") in {"MC", "MA", "OR"} and isinstance(key, list):
+        ids = [option.get("id") for option in question.get("options") or []]
+        return ", ".join(
+            chr(65 + ids.index(item)) if item in ids else str(item) for item in key
+        )
+    return format_key({**question, "key": key})
+
+
 def format_key(question):
     value = question.get("key")
     if value is None:

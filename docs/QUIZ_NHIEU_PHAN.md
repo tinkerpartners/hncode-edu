@@ -129,7 +129,7 @@ Bấm câu ở khung xem để tới đúng chỗ sửa. Dán hoặc kéo ảnh 
 - ZIP gồm một tệp `.md` và ảnh; ZIP LaTeX tối đa 30 MB, ảnh lớn tự thu nhỏ.
 - LaTeX: thêm mẫu `problem` / `proof` / `solution` với đáp án `{{{...}}}`. TikZ được dựng ở dịch vụ riêng (mục dưới). Một câu lỗi không dừng cả tệp.
 
-Trả lời ngắn coi `2,5` và `2.5` là cùng một số.
+Trả lời ngắn có đáp án là số được so theo giá trị: `2,5`, `2.50`, `+2,5` như nhau; `007` vẫn so như chữ. Bật phân biệt hoa thường thì so đúng cách viết.
 
 ## Bài nghe
 
@@ -152,7 +152,7 @@ sh run-local.sh
 docker network connect hncode-tikz <container web>
 ```
 
-Đặt biến môi trường `QUIZ_TIKZ_URL=http://hncode-quiz-tikz:8080/` cho web. Không đặt thì nút dựng hình ẩn và giáo viên dán ảnh thay thế. Yêu cầu dựng có thể mất tới khoảng 110 giây, cần đối chiếu thời hạn của uWSGI/nginx trước khi đưa lên máy chủ.
+Đặt biến môi trường `QUIZ_TIKZ_URL=http://hncode-quiz-tikz:8080/` cho web. Không đặt thì nút dựng hình ẩn và giáo viên dán ảnh thay thế. Xem mục **AI và biên dịch TeX trên máy chủ** trước khi bật trên VPS.
 
 ## Quản lý theo đề
 
@@ -160,7 +160,38 @@ docker network connect hncode-tikz <container web>
 
 ## Xem lại bài
 
-Khi đề cho xem điểm từng câu hoặc đáp án và kết quả đã công bố, học sinh thấy lại đề, câu trả lời của mình và lọc câu chưa đúng. Đáp án và lời giải chỉ hiện khi bật **Đáp án và lời giải**. Trên màn hình rộng, ngữ liệu dài nằm cạnh câu hỏi khi làm bài và xem lại.
+Mức xem lại đặt theo **lần giao**: chỉ điểm tổng, điểm từng câu, hoặc đáp án và lời giải. Thời điểm: ngay sau khi nộp, khi học sinh hết lượt hoặc đề đã đóng (chờ cả bạn được gia hạn), hoặc từ một giờ đặt trước. Contest chỉ cho xem sau ca thi và khi kết quả đã công bố. Đổi được sau khi giao, áp dụng ngay cho bài đã nộp. Lần giao tạo trước khi có mục này dùng cài đặt trong phiên bản đề.
+
+Học sinh thấy lại đề, câu trả lời của mình, bảng số câu để nhảy nhanh và lọc câu chưa đúng. Còn lượt thì có nút **Làm lại**. Khi còn câu tự luận chờ chấm, trang kết quả và báo cáo Contest hiện điểm phần đã chấm.
+
+## Sau khi giao
+
+Bảng **Đang giao** ở nút **Giao bài** có, cho mỗi nơi giao:
+
+- **Sửa**: thời lượng, số lượt, điểm Bài học, giờ mở và đóng, mức xem lại, ẩn kết quả. Đổi được cả khi đã có người làm. Tăng thời lượng áp dụng cho bài đang làm; rút ngắn chỉ áp dụng lượt mới. Đến giờ đóng, bài đang làm được chốt. Chưa có lượt làm thì chuyển được sang bản đề mới nhất.
+- **Gia hạn riêng**: thêm phút, thêm lượt, giờ đóng riêng cho từng học sinh. Bài đang làm nhận hạn mới ở lần lưu kế tiếp.
+- **Ngừng giao / Mở lại** (Luyện tập, Bài học): ngừng thì chốt bài đang làm với đáp án đã lưu. Contest quản lý ở trang Contest.
+- **Thống kê**: tỉ lệ đúng từng câu, phương án được chọn, câu bỏ trống, câu nghi sai đáp án (đa số chọn cùng một phương án khác đáp án).
+
+**Sửa đáp án và chấm lại**: sửa đáp án trong trình soạn, rồi chọn câu và cách chấm: chỉ đáp án mới, nhận cả hai, hoặc cho điểm mọi bài. Xem trước số bài tăng, giảm điểm, ghi lý do rồi chấm lại. Nội dung câu đã làm giữ nguyên; chỉ đáp án, cách so và lời giải của phiên bản được đổi. Nhật ký lưu người sửa, lý do, đáp án trước và sau, điểm từng bài trước và sau. Điểm Bài học và Contest được cập nhật. Phiên bản đang dùng ở nơi giáo viên không quản lý được bỏ qua.
+
+## Kho đề
+
+Menu ⋯ ở từng đề: **Lưu trữ** (ẩn khỏi danh sách, xem lại bằng lọc **Lưu trữ**), **Khôi phục**, **Xóa** (chỉ đề chưa giao và chưa có lượt làm). Số câu, điểm hiện theo bản đang soạn.
+
+## Làm bài: mạng, giờ và đăng nhập
+
+- Mất mạng: đáp án chờ gửi được giữ trong trình duyệt, tải lại trang vẫn còn và tự gửi.
+- Hết giờ: trang tự gửi trước 3 giây. Máy chủ nhận thêm 10 giây cho đáp án đang trên đường, không ghi đè đáp án mâu thuẫn với bản đã lưu, không nhận của lượt bị loại hay bị khóa.
+- Hết phiên đăng nhập: trang báo và có liên kết đăng nhập ở thẻ mới, sau đó tự gửi tiếp.
+
+## AI và biên dịch TeX trên máy chủ
+
+Hai việc này chạy trong tiến trình web. Mặc định tắt: `QUIZ_AI_ENABLED = False`, không đặt `QUIZ_TIKZ_URL`. Khi bật, cả web chỉ chạy `QUIZ_HEAVY_SLOTS` (mặc định 2) việc nặng một lúc. Trước khi bật trên VPS (uWSGI 4 tiến trình, `harakiri = 60`), cần chuyển sang tác vụ nền.
+
+## Migration
+
+`0296_quiz_delivery_lifecycle`: ràng buộc lần giao "tối đa một nơi" (cho phép xóa Bài học, Khóa học, Contest đã có đề), cột số câu, điểm, lưu trữ của bản nháp. `0297_quiz_delivery_rules`: giờ mở/đóng, mức và thời điểm xem lại của lần giao; bảng gia hạn riêng và nhật ký chấm lại. `0298_merge_quiz_main`: nối nhánh Quiz với main. Các cột mới có giá trị mặc định ở cơ sở dữ liệu nên mã cũ vẫn ghi được trong lúc chuyển.
 
 ## Chế độ LaTeX
 

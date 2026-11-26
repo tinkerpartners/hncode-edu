@@ -19,7 +19,7 @@ from judge.models import (
     QuizPaperVersion,
 )
 from judge.utils.quiz_paper import PaperError, normalize_question, questions
-from judge.utils.quiz_paper_import import format_key
+from judge.utils.quiz_paper_import import key_label
 from judge.utils.quiz_paper_sessions import grade_answers
 
 FIELDS = ("key", "tolerance", "decimals", "case_sensitive", "partial", "ladder")
@@ -74,8 +74,8 @@ def differences(version, fresh):
                 "number": number,
                 "version": version.pk,
                 "body": question["body"],
-                "old": format_key(question),
-                "new": format_key(new) if same else "",
+                "old": key_label(question),
+                "new": key_label(new) if same else "",
                 "changed": changed,
                 "moved": same and new["body"] != question["body"],
                 "free": bool(question.get("free")),
@@ -95,7 +95,7 @@ def corrected(data, choices, fresh):
         if mode is None:
             continue
         new = fresh.get(qid)
-        before = format_key(question)
+        before = key_label(question)
         if mode == "free":
             question["free"] = True
         else:
@@ -118,7 +118,7 @@ def corrected(data, choices, fresh):
             if new.get("explanation"):
                 question["explanation"] = new["explanation"]
         log.append(
-            {"qid": qid, "mode": mode, "before": before, "after": format_key(question)}
+            {"qid": qid, "mode": mode, "before": before, "after": key_label(question)}
         )
     return data, log
 
