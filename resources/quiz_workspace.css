@@ -65,3 +65,24 @@
 
 .quiz-workspace .quiz-filter-more { grid-column:1 / -1; order:9; }
 .quiz-workspace .quiz-filter-more summary { cursor:pointer; color:var(--paper-accent); font-size:.92rem; }
+
+/* Lifecycle navigation uses existing permission-scoped Quiz data. */
+.quiz-workspace .quiz-workspace-intro { margin:0 0 1rem; color:var(--paper-muted); font-size:1rem; }
+.quiz-status-tabs { position:static; z-index:auto; display:flex; flex-wrap:wrap; gap:.45rem; margin-bottom:1rem; }
+.quiz-status-tabs a { display:inline-flex; align-items:center; gap:.5rem; padding:.6rem .8rem; border:1px solid var(--paper-line); background:var(--paper-card); color:var(--paper-ink); border-radius:9px; text-decoration:none; min-height:44px; font-weight:600; }
+.quiz-status-tabs a:hover { background:var(--paper-soft); text-decoration:none; }
+.quiz-status-tabs a[aria-current] { background:var(--paper-accent); color:var(--paper-accent-text); border-color:var(--paper-accent); }
+.quiz-status-tabs span { font-variant-numeric:tabular-nums; padding:.05rem .4rem; border-radius:5px; background:rgb(128 128 128 / .15); }
+.quiz-workspace .quiz-table-summary { display:flex; flex-wrap:wrap; justify-content:space-between; gap:.4rem; padding:.7rem 1rem; border-bottom:1px solid var(--paper-line); color:var(--paper-muted); }
+.quiz-library-panel .quiz-management-table .pe-menu-list { position:static; min-width:10rem; margin-top:.4rem; box-shadow:none; }
+.quiz-library-panel .quiz-management-table .quiz-row-actions { align-items:flex-start; }
+.quiz-workspace .quiz-import-steps { display:flex; gap:.7rem; flex-wrap:wrap; list-style:none; padding:0; margin:0 0 1rem; }
+.quiz-import-steps li { padding:.6rem .8rem; background:var(--paper-surface); border:1px solid var(--paper-line); border-radius:8px; color:var(--paper-muted); }
+.quiz-import-steps li[aria-current] { color:var(--paper-ink); border-color:var(--paper-accent); font-weight:650; }
+@media(max-width:740px) {
+    .quiz-status-tabs { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .quiz-status-tabs a { justify-content:space-between; }
+    .quiz-table-summary span { flex-basis:100%; }
+    .quiz-import-steps { gap:.4rem; }
+    .quiz-import-steps li { flex:1 1 100%; }
+}

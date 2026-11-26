@@ -206,3 +206,48 @@ class QuizLifecycleTest(TestCase):
             self.assertEqual(mark(key, answer), expected, (key, answer))
         self.assertEqual(mark("2,5", "2,50", True), 0)
         self.assertEqual(mark("2,5", "2.5", True), 1)
+
+
+class QuizCatalogUXTest(TestCase):
+    setUpTestData = classmethod(paper_tests.PaperContestTest.setUpTestData.__func__)
+    route = paper_tests.PaperContestTest.route
+    post_json = paper_tests.PaperContestTest.post_json
+    publish = paper_tests.PaperContestTest.publish
+    setUp = QuizLifecycleTest.setUp
+    practice = QuizLifecycleTest.practice
+    library = QuizLifecycleTest.library
+
+    def test_lifecycle_counts_follow_permission_and_search_scope(self):
+        self.practice()
+        url = reverse("paper_library")
+        response = self.client.get(url)
+        self.assertContains(response, 'aria-label="Trạng thái đề"')
+        self.assertContains(response, self.quiz.code)
+        self.assertContains(self.client.get(url, {"q": "no-such-paper"}), "0 đề")
+        self.client.force_login(self.student)
+        self.assertNotContains(self.client.get(url), self.quiz.title + "</a>")
+
+    def test_archived_row_has_archived_label(self):
+        self.library("archive")
+        response = self.client.get(reverse("paper_library"), {"status": "archived"})
+        self.assertContains(
+            response, '<span class="paper-chip">Lưu trữ</span>', html=True
+        )
+
+    def test_sort_and_pagination_keep_filter(self):
+        response = self.client.get(
+            reverse("paper_library"), {"sort": "title", "status": "ready"}
+        )
+        self.assertContains(response, "&amp;sort=title")
+        self.assertEqual(
+            self.client.get(
+                reverse("paper_library"), {"sort": "invalid-field"}
+            ).status_code,
+            200,
+        )
+
+    def test_in_progress_attempt_hides_delete_option(self):
+        # An orphan/legacy attempt must also prevent a destructive action.
+        QuizAttempt.objects.create(quiz=self.quiz, user=self.student.profile)
+        response = self.client.get(reverse("paper_library"))
+        self.assertNotContains(response, 'value="delete"')

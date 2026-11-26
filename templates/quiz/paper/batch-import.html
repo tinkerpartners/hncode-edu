@@ -2,12 +2,13 @@
 {% from "quiz/paper/import-guide.html" import import_guide, label_fields with context %}
 {% set workspace_tab = 'questions' if mode == 'bank' else 'papers' %}
 {% block media %}{{ super() }}<link rel="stylesheet" href="{{ static('quiz_import_table.css') }}?v=20261124q7">{% endblock %}
-{% block js_media %}<script defer src="{{ static('quiz_import_table.js') }}?v=20261124q70261124q3"></script>{% endblock %}
+{% block js_media %}<script defer src="{{ static('quiz_import_table.js') }}?v=20261126ux1"></script>{% endblock %}
 {% block workspace_actions %}
   {% if mode == 'bank' %}<a class="paper-button" href="{{ url('question_bank_list') }}">Về Ngân hàng</a>
   {% else %}<a class="paper-button" href="{{ url('paper_library') }}">Về Kho đề</a>{% endif %}
 {% endblock %}
 {% block workspace_content %}
+  <ol class="quiz-import-steps" aria-label="Quy trình nhập đề"><li{{ ' aria-current=step' if show_upload }}>1. Chọn tệp / dán nội dung</li><li{{ ' aria-current=step' if rows or quiz }}>2. Rà câu và đáp án</li><li>3. Hoàn thiện và giao bài</li></ol>
   {% if show_upload or staged %}
     <details class="paper-card quiz-import-source"{% if show_upload %} open{% endif %}>
       <summary{% if show_upload %} class="paper-sr"{% endif %}>{{ 'Chọn tệp' if show_upload else 'Đọc tệp khác' }}</summary>

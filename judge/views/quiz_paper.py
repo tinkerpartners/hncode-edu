@@ -523,14 +523,35 @@ def library(request):
             Value(Decimal("0")),
             output_field=DecimalField(max_digits=10, decimal_places=2),
         ),
-        has_attempts=Exists(
+        has_attempts=Exists(QuizAttempt.objects.filter(quiz_id=OuterRef("pk"))),
+        has_submissions=Exists(
             QuizAttempt.objects.filter(quiz_id=OuterRef("pk"), is_submitted=True)
         ),
     )
     status = request.GET.get("status", "")
-    own = own.annotate(
-        is_archived=Coalesce(F("paper_draft__archived"), Value(False))
-    ).filter(is_archived=status == "archived")
+    own = own.annotate(is_archived=Coalesce(F("paper_draft__archived"), Value(False)))
+    # Count the same search/subject scope before selecting a lifecycle tab.
+    totals = own.aggregate(
+        all=Count("pk", filter=Q(is_archived=False)),
+        draft=Count(
+            "pk",
+            filter=Q(
+                is_archived=False, is_sectioned=True, published_number__isnull=True
+            ),
+        ),
+        ready=Count(
+            "pk",
+            filter=Q(
+                is_archived=False,
+                is_sectioned=True,
+                published_number__isnull=False,
+                delivery_count=0,
+            ),
+        ),
+        assigned=Count("pk", filter=Q(is_archived=False, delivery_count__gt=0)),
+        archived=Count("pk", filter=Q(is_archived=True)),
+    )
+    own = own.filter(is_archived=status == "archived")
     if status == "draft":
         own = own.filter(is_sectioned=True, published_number__isnull=True)
     elif status == "ready":
@@ -548,12 +569,20 @@ def library(request):
     source_papers = list(source_papers)
     if copy_from and all(item.pk != copy_from.pk for item in source_papers):
         source_papers.append(copy_from)
-    page_obj = Paginator(own.order_by("-id"), 25).get_page(request.GET.get("page"))
+    sort = request.GET.get("sort", "newest")
+    ordering = {"newest": ("-id",), "oldest": ("id",), "title": ("title", "-id")}
+    if sort not in ordering:
+        sort = "newest"
+    page_obj = Paginator(own.order_by(*ordering[sort]), 25).get_page(
+        request.GET.get("page")
+    )
     return page(
         request,
         "library",
         "Kho đề Quiz",
         papers=page_obj,
+        totals=totals,
+        sort=sort,
         source_papers=source_papers,
         status=status,
         copy_from=copy_from,

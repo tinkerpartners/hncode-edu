@@ -1,13 +1,13 @@
 {% extends "quiz/paper/base.html" %}
 {% from "quiz/workspace-nav.html" import workspace_nav with context %}
-{% block media %}{{ super() }}<link rel="stylesheet" href="{{ static('quiz_workspace.css') }}?v=3">{% endblock %}
+{% block media %}{{ super() }}<link rel="stylesheet" href="{{ static('quiz_workspace.css') }}?v=20261126ux1">{% endblock %}
 {% block paper_content %}
-<div class="quiz-workspace">
-  {{ workspace_nav(workspace_tab|default(page_type), 'paper-workspace-nav', page_type == 'grading' or (pending_grading_count is defined and pending_grading_count > 0)) }}
-  <header class="paper-heading quiz-workspace-heading">
-    <div><h1>{% block workspace_title %}{{ title }}{% endblock %}</h1>{% if current_contest %}<p>{{ current_contest.name }}</p>{% endif %}</div>
-    {% block workspace_actions %}{% endblock %}
-  </header>
-  {% block workspace_content %}{% endblock %}
-</div>
+  <div class="quiz-workspace">
+    {{ workspace_nav(workspace_tab|default(page_type), 'paper-workspace-nav', page_type == 'grading' or (pending_grading_count is defined and pending_grading_count > 0)) }}
+    <header class="paper-heading quiz-workspace-heading">
+      <div><h1>{% block workspace_title %}{{ title }}{% endblock %}</h1>{% if current_contest %}<p>{{ current_contest.name }}</p>{% endif %}</div>
+      {% block workspace_actions %}{% endblock %}
+    </header>
+    {% block workspace_content %}{% endblock %}
+  </div>
 {% endblock %}
