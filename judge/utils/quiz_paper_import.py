@@ -495,6 +495,21 @@ def parse_plain(source, editing=False):
         picture = question.pop("_picture", None)
         kind = question.get("kind")
         items = question.get("options", [])
+        title = section["title"].casefold()
+        if (
+            not kind
+            and "tự luận" in title
+            and not any(label in title for label in ("trắc nghiệm", "trả lời ngắn"))
+        ):
+            kind = question["kind"] = "ES"
+        if kind in {"ES", "SA", "NU", "FB"} and items:
+            # Subtasks a), b) are part of an open question, not answer choices.
+            question["body"] = "\n".join(
+                [question["body"]]
+                + [o.get("_lead", o["id"] + ". ") + o["text"] for o in items]
+            )
+            question.pop("options", None)
+            items = []
         # Sentences a. b. c. above the choices A. B. C. belong to the question.
         upper = [o for o in items if o.get("_upper")]
         if upper and len(upper) < len(items):
@@ -591,7 +606,11 @@ def parse_plain(source, editing=False):
                 kind = "NU"
             elif answer and answer.strip().casefold() in {"đúng", "sai"}:
                 kind = "TF"
-            elif "tự luận" in section["title"].casefold() and not answer:
+            elif (
+                "tự luận" in title
+                and not any(label in title for label in ("trắc nghiệm", "trả lời ngắn"))
+                and not answer
+            ):
                 kind = "ES"
             question["kind"] = kind
         if answer and kind == "NU" and "±" in answer:
@@ -857,7 +876,10 @@ def parse_plain(source, editing=False):
                 elif name in {"đáp án", "answer"}:
                     question["_answer"] = value
                 elif name == "điểm":
-                    question["points"] = value
+                    labelled = SCORE_LABEL.fullmatch(value.strip())
+                    question["points"] = (labelled[1] if labelled else value).replace(
+                        ",", "."
+                    )
                 elif name in {"giải thích", "lời giải"}:
                     question["explanation"] = value
                     target = (question, "explanation")

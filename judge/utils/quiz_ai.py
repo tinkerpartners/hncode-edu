@@ -32,7 +32,7 @@ from judge.utils.quiz_paper_import import parse_plain
 from judge.utils.quiz_print import _answer, _orders
 from llm_service.providers import LLMProviderError, LLMRequest, get_provider
 
-PROMPT_VERSION = "quiz-documents-v1"
+PROMPT_VERSION = "quiz-documents-v2"
 MAX_IMAGES = 8
 LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 ERRORS = {
@@ -177,6 +177,11 @@ FORMAT += r"""
 - Phân biệt một đề nhiều phần với nhiều mã đề. Không trộn các mã đề hoặc coi
   bảng đáp án/lời giải cuối tệp là câu mới. Giữ số câu gốc trong từng phần.
 - Phục hồi các phương án nằm chung dòng thành từng dòng riêng, không đổi thứ tự.
+- Đề có hướng dẫn chung cho một dải câu (phát âm, trọng âm, chọn đúng/sai...):
+  lặp NGUYÊN VĂN hướng dẫn đó vào đầu nội dung TỪNG câu liên quan. Không để câu
+  chỉ có số và phương án mà không biết đang hỏi gì; không gắn hướng dẫn câu sau
+  vào cuối câu trước. Ngữ liệu dài dùng Ngữ liệu: trước cụm, còn yêu cầu ngắn phải
+  đi cùng từng câu. Không dịch hoặc tự viết một yêu cầu khác nguồn.
 - Gạch chân ở bài phát âm, dấu âm/mũ/phân số và hình là dữ kiện bắt buộc. Dùng
   ảnh nguồn để đối chiếu; không đoán ký hiệu từ OCR. Không đọc rõ thì ghi notes.
 - Đoạn đọc/bảng/ngữ liệu dùng chung phải ở Ngữ liệu: ... Hết ngữ liệu; đủ nguyên
@@ -192,6 +197,10 @@ FORMAT += r"""
   Không đặt Ngữ liệu: sau Loại:; không bỏ bài tập chỉ vì thiếu số câu.
 - Với ngữ liệu dùng chung, đặt Ngữ liệu: trước Câu đầu của cụm và Hết ngữ liệu
   sau Câu cuối. Không để một câu rỗng đứng trước dòng Ngữ liệu:.
+- Phần nguồn ghi TỰ LUẬN: xuất Loại: Tự luận cho từng câu, giữ các ý a), b)
+  trong nội dung, không biến thành phương án chọn. Yêu cầu dựng hình, vẽ hoặc
+  chứng minh dùng Tự luận; không tạo đáp án máy giả. Phần TRẮC NGHIỆM TRẢ LỜI
+  NGẮN vẫn dùng dạng trả lời ngắn/đáp số theo yêu cầu gốc, không nhầm thành tự luận.
 - Tác vụ này chỉ đọc và cấu trúc. Bước tự giải/kiểm đáp án chạy độc lập sau khi
   nhận toàn đề vào bản nháp; không đưa đáp án tự suy luận vào nguồn gốc.
 """

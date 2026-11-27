@@ -1,5 +1,7 @@
 # Kiểm thử AI nhập đề Word và PDF
 
+Đã có lượt chạy tiếp: [Đánh giá Toán và kết quả tiếng Anh sau sửa ngữ cảnh](QUIZ_MATH_EVALUATION.md). Các số liệu dưới đây mô tả lượt thử ban đầu, không phải trạng thái mới nhất của các demo.
+
 ## Kết luận
 
 Đã bổ sung đọc PDF vào luồng nhập một đề của Quiz và nâng cấp prompt đọc/chuẩn hoá, tự giải, kiểm đáp án. Dùng hai mô hình đang cấu hình local: `openai/gpt-6-luna` và `openai/gpt-6-sol`. AI có thể tạo bản nháp, nhận diện nhiều dạng câu và bổ sung đáp án khi đủ căn cứ. Chưa có cơ sở kết luận chính xác tuyệt đối hoặc tự động giao đề hàng loạt.

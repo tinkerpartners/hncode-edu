@@ -1,5 +1,7 @@
 # Soạn và giao Quiz có phiên bản
 
+Đánh giá mới: [Thử đề Toán Word/PDF và các giới hạn cần xử lý](QUIZ_MATH_EVALUATION.md).
+
 Đề mới bắt đầu với một phần trong trình soạn. Giáo viên có thể thêm các phần, cụm ngữ liệu và quy tắc tráo. Mỗi lượt làm dùng phiên bản đã giao và một hạn chung do máy chủ xác định. Luyện tập và Lesson có thể đặt thời lượng bằng 0 để không giới hạn giờ.
 
 Hướng dẫn mới: [Nhập một đề, TikZ, ô trả lời và cập nhật nguồn](QUIZ_LATEX_UX.md).

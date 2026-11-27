@@ -53,6 +53,48 @@ from judge.utils.quiz_paper_sessions import finalize_due_sessions
 
 
 class PaperFormatTest(SimpleTestCase):
+    def test_point_labels_with_vietnamese_units_are_numeric(self):
+        for label in ("1,5 điểm", "1,5", "1.5 points"):
+            paper = parse_markdown(
+                "Phần II. Tự luận\nCâu 1. Tính\nĐiểm: " + label + "\na) 2 + 3\nb) 5 - 1"
+            )
+            q = paper["sections"][0]["groups"][0]["questions"][0]
+            self.assertEqual(Decimal(q["points"]), Decimal("1.5"))
+            normalized, count, total = normalize_paper(paper)
+            self.assertEqual(total, Decimal("1.50"))
+
+    def test_essay_subtasks_are_not_multiple_choice_options(self):
+        paper = parse_markdown("Phần II. Tự luận\nCâu 1. Tính\na) 2 + 3\nb) 5 - 1")
+        q = paper["sections"][0]["groups"][0]["questions"][0]
+        self.assertEqual(q["kind"], "ES")
+        self.assertIn("a) 2 + 3", q["body"])
+        self.assertIn("b) 5 - 1", q["body"])
+        self.assertFalse(q.get("options"))
+
+    def test_explicit_choice_type_overrides_essay_section_default(self):
+        paper = parse_markdown(
+            "Phần II. Tự luận\nCâu 1. Chọn\nLoại: Chọn một\nA. 2\nB. 3\nĐáp án: A"
+        )
+        q = paper["sections"][0]["groups"][0]["questions"][0]
+        self.assertEqual(q["kind"], "MC")
+        self.assertEqual(q["key"], ["a"])
+        self.assertEqual(len(q["options"]), 2)
+
+    def test_short_answer_keeps_each_subtask_in_body(self):
+        paper = parse_markdown("Câu 1. Tính\nLoại: Trả lời ngắn\na) 2 + 3\nb) 5 - 1")
+        q = paper["sections"][0]["groups"][0]["questions"][0]
+        self.assertEqual(q["kind"], "SA")
+        self.assertIn("a) 2 + 3", q["body"])
+        self.assertIn("b) 5 - 1", q["body"])
+        self.assertFalse(q.get("options"))
+
+    def test_short_answer_exam_section_is_not_forced_to_manual_essay(self):
+        paper = parse_markdown(
+            "Phần III. Trắc nghiệm trả lời ngắn - tự luận\nCâu 1. Tính 2 + 3"
+        )
+        q = paper["sections"][0]["groups"][0]["questions"][0]
+        self.assertEqual(q["kind"], "SA")
+
     def test_plain_text_for_other_structured_question_types(self):
         source = """Câu 1. Hai là số chẵn.
 Loại: Đúng / Sai
