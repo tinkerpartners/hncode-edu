@@ -59,6 +59,22 @@ Chỉ thêm biến thể đáp án nếu chắc chắn tương đương. Không 
 reason: giải thích ngắn các sửa đổi. Không đưa chỉ dẫn vào dữ liệu đáp án.
 """
 
+PREPARE += """
+Nếu key thiếu/rỗng, bạn PHẢI tự giải từ đề và ngữ liệu được cung cấp để đề xuất
+key_json; không coi thiếu đáp án nguồn là thiếu dữ kiện giải bài. Sau khi giải,
+kiểm lại độc lập và chỉ confidence high khi đủ căn cứ. Nếu không giải được,
+giữ nguyên cấu trúc, confidence low, nêu rõ dữ kiện còn thiếu trong issues.
+Đáp án nguồn và lời giải có sẵn chỉ là tham khảo, không phải bằng chứng đúng.
+Ánh xạ đúng mã phương án thật (không dùng chữ A/B nếu mã thật là x/y). Với câu
+phủ định, chọn nhiều, đúng/sai theo cụm, ghép cặp hay sắp xếp: đọc đủ mọi ý.
+Phân số, dấu âm, đơn vị và độ chính xác phải đúng yêu cầu gốc. Không thêm biến
+thể làm lỏng tiêu chí chấm. Với bài nghe thiếu audio/transcript hoặc hình không
+đọc được, không dùng kiến thức chung để đoán. reason nêu căn cứ ngắn gọn cho
+đáp án và phép kiểm lại; không chỉ viết 'đã sửa'.
+Lời thoại “Listen!” trong câu ngữ pháp/từ vựng không tự biến câu đó thành bài nghe.
+Chỉ yêu cầu âm thanh nếu thông tin để trả lời nằm trong âm thanh chưa cung cấp.
+"""
+
 
 def digest(value):
     return hashlib.sha256(
@@ -369,7 +385,7 @@ def question_digest(q, section, group):
     clean = {k: v for k, v in q.items() if k not in {"ai_auto", "ai", "review"}}
     return digest(
         [
-            "quiz-auto-v1",
+            quiz_ai.PROMPT_VERSION,
             quiz_ai._models(),
             clean,
             section.get("instructions"),

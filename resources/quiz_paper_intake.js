@@ -1,6 +1,6 @@
 // Check exam text block by block before it becomes questions, and AI repairs
 // that the teacher accepts one by one. Nothing is applied by itself.
-window.quizIntake = ({root, data, element, action, api, mark, byId, paint, paintAll, take}) => {
+window.quizIntake = ({root, data, element, action, api, mark, byId, paint, paintAll, take, saveDraft}) => {
     const ai = root.dataset.ai === '1';
     const dialog = byId('paper-intake-dialog');
     const listBox = byId('paper-intake-list');
@@ -182,12 +182,29 @@ window.quizIntake = ({root, data, element, action, api, mark, byId, paint, paint
         box.replaceChildren(...[report.error, ...(state()?.warnings || []), ...report.warnings].filter(Boolean).map(t => element('p', t, 'paper-error')));
     }
 
+    function pdfSource() {
+        const pages = state()?.pdf_pages;
+        if (!pages?.length) return null;
+        const box = element('details', null, 'paper-form');
+        box.append(element('summary', 'Đối chiếu PDF gốc · ' + pages.length + ' trang'));
+        const select = element('select');
+        select.setAttribute('aria-label', 'Trang PDF gốc');
+        pages.forEach((page, index) => { const option = element('option', 'Trang ' + page.page); option.value = index; select.append(option); });
+        const view = element('div');
+        box.append(select, view, element('p', 'Nhận toàn đề rồi bấm AI rà soát để tự giải và kiểm tra đáp án. Chưa tự giao bài.', 'pe-meta'));
+        const show = () => { view.replaceChildren(paint(element('div'), '![Trang PDF gốc](' + pages[Number(select.value)].image + ')')); paintAll(view); };
+        select.addEventListener('change', show);
+        box.addEventListener('toggle', () => { if (box.open && !view.childElementCount) show(); });
+        return box;
+    }
+
     function drawMain() {
         main.replaceChildren();
         if (view === 'all') {
             const left = element('div', null, 'qi-edit');
             left.append(element('div', null, 'qi-warnings'));
             left.firstChild.id = 'paper-intake-warnings';
+            const original = pdfSource(); if (original) left.append(original);
             left.append(area('Đề', whole(), (value, node) => { blocks = [{kind: 'head', label: '', text: value}]; keep(); edited(node); }));
             const keys = area('Đáp án rời', state()?.key || '', (value, node) => { data._intake.key = value; mark(); edited(node); });
             keys.classList.add('is-short');
@@ -212,6 +229,7 @@ window.quizIntake = ({root, data, element, action, api, mark, byId, paint, paint
         }
         head.append(nav);
         left.append(head);
+        const original = pdfSource(); if (original) left.append(original);
         left.append(area(b.kind === 'question' ? 'Đề' : b.kind === 'part' ? 'Đề của cả phần' : 'Nội dung', shownText(b), (value, node) => {
             if (b.kind === 'part') {
                 const [from, to] = partOf(at);
@@ -482,6 +500,7 @@ window.quizIntake = ({root, data, element, action, api, mark, byId, paint, paint
     }
 
     async function repair(b, target, request) {
+        if (state()?.pdf_pages?.length && saveDraft && !await saveDraft()) throw new Error('Chưa lưu nguồn PDF. Hãy lưu rồi thử lại.');
         const pieces = b.text.length > 5000 ? cut(b.text) : [b.text];
         const key = [state()?.key, blocks.find(x => x.kind === 'end')?.text].filter(Boolean).join('\n').slice(0, 8000);
         const done = [];
@@ -558,7 +577,7 @@ window.quizIntake = ({root, data, element, action, api, mark, byId, paint, paint
     }
 
     async function start(source) {
-        if (source) data._intake = {text: source.text, key: source.key || '', warnings: source.warnings || []};
+        if (source) data._intake = {text: source.text, key: source.key || '', warnings: source.warnings || [], ...(source.pdf_pages ? {pdf_pages: source.pdf_pages} : {})};
         if (!data._intake) return;
         byId('paper-intake-open').hidden = false;
         blocks = [];

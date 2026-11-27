@@ -1253,21 +1253,48 @@ def _ai(request, quiz, data):
         if task == "auto":
             with _heavy("ai", 280):
                 return quiz_ai_auto.process(request, quiz, data)
-        if task == "mend":
-            with _heavy("ai", 220):
-                return quiz_ai.mend(
-                    text(data.get("text", ""), 20000),
-                    data.get("target"),
-                    text(data.get("request", ""), 1000),
-                    text(data.get("key", ""), 8000),
-                    data.get("fragment") is True,
-                )
 
         def load(token):
             record = QuizPaperAsset.objects.filter(quiz=quiz, token=token).first()
             if record is None or not record.mime.startswith("image/"):
                 return None
             return bytes(record.content)
+
+        if task == "mend":
+            with _heavy("ai", 220):
+                result = quiz_ai.mend(
+                    text(data.get("text", ""), 20000),
+                    data.get("target"),
+                    text(data.get("request", ""), 1000),
+                    text(data.get("key", ""), 8000),
+                    data.get("fragment") is True,
+                    source_pages=quiz.paper_draft.data.get("_intake", {}).get(
+                        "pdf_pages", []
+                    ),
+                    load=load,
+                )
+                quiz_ai_auto._record(
+                    request.user,
+                    quiz,
+                    {
+                        "action": "format_proposal",
+                        "ref": "Nguồn đề",
+                        "changed": {
+                            "source_text": {
+                                "before": data.get("text", ""),
+                                "after": result["text"],
+                            }
+                        },
+                        "result": {
+                            "model": quiz_ai._models()[0],
+                            "cost": result["cost"],
+                            "prompt_version": quiz_ai.PROMPT_VERSION,
+                            "reasoning": "\n".join(result["notes"] + result["warnings"])
+                            or "Đề xuất định dạng để giáo viên xem lại, chưa áp dụng.",
+                        },
+                    },
+                )
+                return result
 
         with _heavy("ai", 220):
             return quiz_ai.review(
@@ -1822,6 +1849,8 @@ def _read_upload(upload, save_image, main=None):
 
 
 def _read_paper(quiz, upload, markdown_source, key_upload, main=None):
+    if upload and upload.name.lower().endswith(".pdf"):
+        raise PaperError("PDF cần mở trong màn rà soát nguồn trước khi tạo câu.")
     if upload and markdown_source.strip():
         raise PaperError("Chọn một nguồn nội dung: tệp đề hoặc phần đã dán.")
 
@@ -1859,6 +1888,7 @@ def _intake_text(quiz, upload, pasted, key_upload):
         return _save_image(quiz, raw)
 
     source, key, warnings = pasted, "", []
+    pdf_pages = []
     if upload and upload.name.lower().endswith(".tex"):
         if upload.size > MAX_FILE:
             raise PaperError("Tệp phải nhỏ hơn 10 MB.")
@@ -1868,6 +1898,8 @@ def _intake_text(quiz, upload, pasted, key_upload):
             raise PaperError("Tệp văn bản cần dùng mã hóa UTF-8.") from err
     elif upload:
         source, warnings = _read_upload(upload, save_image)
+        if isinstance(source, dict) and source.get("_pdf"):
+            pdf_pages, source = source["pdf_pages"], source["text"]
         if not isinstance(source, str):
             raise PaperError(
                 "Project LaTeX được nhập thẳng. Sửa nguồn trong chế độ LaTeX."
@@ -1882,7 +1914,12 @@ def _intake_text(quiz, upload, pasted, key_upload):
         raise PaperError("Tệp không có nội dung văn bản để đọc.")
     if len(source) > quiz_intake.MAX_TEXT or len(key) > quiz_intake.MAX_KEY:
         raise PaperError("Nội dung vượt giới hạn nhập.")
-    return {"text": source, "key": key, "warnings": warnings}
+    return {
+        "text": source,
+        "key": key,
+        "warnings": warnings,
+        **({"pdf_pages": pdf_pages} if pdf_pages else {}),
+    }
 
 
 def _question_warnings(data):

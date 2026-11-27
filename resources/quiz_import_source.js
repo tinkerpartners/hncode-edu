@@ -53,7 +53,7 @@
             if (!file) { status.textContent = t('Chưa chọn tệp đề.'); return; }
             status.textContent = file.name + ' · ' + (file.size / 1024 / 1024).toFixed(2) + ' MB';
             const maximum = /\.zip$/i.test(file.name) ? 30 : 10;
-            if (file.size > maximum * 1024 * 1024 || !/\.(docx|md|txt|tex|zip)$/i.test(file.name)) {
+            if (file.size > maximum * 1024 * 1024 || !/\.(docx|pdf|md|txt|tex|zip)$/i.test(file.name)) {
                 const error = t('Chọn Word, Markdown, LaTeX tối đa 10 MB hoặc ZIP tối đa 30 MB.');
                 source.setCustomValidity(error); status.textContent += ' · ' + error; return;
             }

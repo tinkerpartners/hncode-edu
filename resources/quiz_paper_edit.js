@@ -2242,6 +2242,10 @@
         const status = byId('paper-import-status');
         const submit = form.querySelector('[type=submit]');
         const fd = new FormData(form);
+        if (!fd.get('key_only') && /\.pdf$/i.test(fd.get('source')?.name || '')) {
+            byId('paper-read-intake').click();
+            return;
+        }
         if (fd.get('key_only')) fd.append('paper', JSON.stringify(data));
         submit.disabled = true;
         status.textContent = 'Đang đọc tệp…';
@@ -2484,6 +2488,7 @@
         if (autoBusy && !event.target.closest('.pr-batch-stop')) { event.preventDefault(); event.stopImmediatePropagation(); }
     }, true);
     intake = window.quizIntake({
+        saveDraft: () => save('save'),
         root, data, element, action, api, mark, byId, paint, paintAll,
         take: result => {
             mergeImported(result.paper);

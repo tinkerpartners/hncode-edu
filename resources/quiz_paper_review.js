@@ -114,10 +114,10 @@ window.quizReview = ({root, data, element, action, api, message, paint, paintAll
         box.append(element('strong','Nhật ký trên máy chủ'),action('Ẩn nhật ký',()=>{logOpen=false;show();},'paper-quiet'));
         if(logError) box.append(element('p',logError,'paper-error'));
         if(!logRows.length) box.append(element('p','Chưa có lượt sửa AI.','pe-meta'));
-        const fieldNames={body:'Đề và ô trả lời',kind:'Dạng câu',key:'Đáp án',partial:'Điểm từng phần',explanation:'Lời giải'};
+        const fieldNames={source_text:'Nguồn đề và đề xuất định dạng',body:'Đề và ô trả lời',kind:'Dạng câu',key:'Đáp án',partial:'Điểm từng phần',explanation:'Lời giải'};
         for(const log of logRows) {
             const item=element('details');
-            item.append(element('summary',new Date(log.at).toLocaleString('vi-VN')+' · '+log.user+' · '+(log.ref||'Toàn đề')+' · '+(log.action==='whole_review'?'Xác nhận toàn đề':Object.keys(log.changed||{}).length?'Đã tự chỉnh':'Đã kiểm / còn lưu ý')));
+            item.append(element('summary',new Date(log.at).toLocaleString('vi-VN')+' · '+log.user+' · '+(log.ref||'Toàn đề')+' · '+(log.action==='format_proposal'?'Đề xuất định dạng':log.action==='whole_review'?'Xác nhận toàn đề':Object.keys(log.changed||{}).length?'Đã tự chỉnh':'Đã kiểm / còn lưu ý')));
             const inside=element('div',null,'paper-expand');
             if(log.result) inside.append(element('p',[log.result.preparation,log.result.reasoning].filter(Boolean).join('\n')),element('small','Mô hình: '+(log.result.model||'Kiểm tra cấu trúc / API lỗi')+' · Chi phí: '+(log.result.cost == null ? 'Xem sổ usage (API chưa hoàn tất)' : log.result.cost+' USD')));
             for(const [field,delta] of Object.entries(log.changed||{})) {

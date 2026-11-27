@@ -4,6 +4,8 @@
 
 Hướng dẫn mới: [Nhập một đề, TikZ, ô trả lời và cập nhật nguồn](QUIZ_LATEX_UX.md).
 
+Thử nghiệm nhập Word/PDF và AI: [Báo cáo, mẫu thử và giới hạn](QUIZ_AI_WORD_PDF_REPORT.md).
+
 ## Soạn và giao đề
 
 1. Vào **Quiz → Kho đề → Nhập đề**. Tải tệp hoặc dán nội dung và chọn **Đọc và kiểm tra**. Đề đọc được mở bảng rà; nội dung chưa nhận diện được được giữ trong màn sửa nguồn để xử lý tiếp. Có thể để trống tên khi tải tệp để hệ thống lấy tên tệp và tạo mã. Chọn **Soạn mới** hoặc **Sao chép** nếu muốn soạn từ đầu hoặc dùng một bản nháp có quyền sửa.

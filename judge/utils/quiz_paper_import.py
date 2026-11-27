@@ -174,7 +174,7 @@ def read_key(q, raw):
     if kind in {"FB", "SA"}:
         return [
             [v.strip() for v in group.split(" / ") if v.strip()]
-            for group in re.split(r"\s+;\s+", raw)
+            for group in re.split(r"\s*;\s*" if kind == "FB" else r"\s+;\s+", raw)
         ]
     return raw
 
@@ -1455,6 +1455,10 @@ def read_source(name, raw, save_image, main=None):
     if len(raw) > limit:
         raise PaperError(f"Tệp phải nhỏ hơn {limit // 1024 // 1024} MB.")
     ext = posixpath.splitext(name.lower())[1]
+    if ext == ".pdf":
+        from judge.utils.quiz_pdf_import import read_pdf
+
+        return read_pdf(raw, save_image)
     if ext == ".zip" and (bundle := _markdown_bundle(raw, save_image)):
         return bundle
     if ext in {".tex", ".zip"}:
