@@ -1,47 +1,59 @@
 {% macro template_picker(prefix='quiz-template') %}
-  <aside class="quiz-template-picker paper-form" aria-label="{{ _('Tải mẫu đề') }}">
-    <h2>{{ _('Tải mẫu đề') }}</h2>
-    <label for="{{ prefix }}-profile">{{ _('Cấu trúc mẫu') }}<select id="{{ prefix }}-profile" data-template-profile><option value="independent">{{ _('Câu độc lập') }}</option><option value="sections">{{ _('Đề chia phần') }}</option><option value="passage">{{ _('Ngữ liệu và bài nghe') }}</option></select></label>
-    <div class="quiz-template-links">{% for kind, name in [('docx','Word'), ('md','Markdown'), ('tex','LaTeX'), ('zip','ZIP Overleaf')] %}<a class="paper-button" href="{{ url('paper_sample', kind) }}?profile=independent" data-template-link data-base="{{ url('paper_sample', kind) }}">{{ name }}</a>{% endfor %}</div>
-    <p class="pe-meta">{{ _('Mẫu cùng cấu trúc và đáp án ở mọi định dạng. Bài nghe được gắn vào cụm sau khi nhập.') }}</p>
-    <a href="{{ url('paper_sample', 'guide') }}?profile=independent" data-template-link data-base="{{ url('paper_sample', 'guide') }}">{{ _('Tải hướng dẫn ngắn') }}</a>
-    <details><summary>{{ _('LaTeX và Overleaf') }}</summary><div class="paper-expand paper-form"><p>{{ _('Tải ZIP mẫu, mở main.tex trên Overleaf và dùng pdfLaTeX. questions.tex chứa câu hỏi. Xuất ZIP mã nguồn để nhập lại; không tải PDF thay cho nguồn.') }}</p><p>{{ _('Dùng CorrectChoice cho đáp án đúng; shortans cho trả lời ngắn; quizpassage và quizendpassage để giữ ngữ liệu với câu con. Có thể sửa nguồn và xem PDF trong trình soạn.') }}</p></div></details>
-  </aside>
+  <details class="quiz-template-picker">
+    <summary>{{ _('Tệp mẫu') }}</summary>
+    <div class="quiz-template-body paper-form">
+      <div class="quiz-template-options">
+        <label for="{{ prefix }}-profile">{{ _('Cấu trúc đề') }}
+          <select id="{{ prefix }}-profile" data-template-profile>
+            <option value="independent">{{ _('Câu độc lập') }}</option>
+            <option value="sections">{{ _('Đề chia phần') }}</option>
+            <option value="passage">{{ _('Đề có ngữ liệu hoặc bài nghe') }}</option>
+          </select>
+        </label>
+        <div class="quiz-template-links">
+          {% for kind, name in [('docx','Word'), ('md','Markdown'), ('tex','LaTeX'), ('zip','ZIP Overleaf')] %}
+            {% set base = url('paper_sample', kind) %}
+            <a class="paper-button" href="{{ base }}?profile=independent" data-template-link data-base="{{ base }}">{{ name }}</a>
+          {% endfor %}
+        </div>
+      </div>
+      <p class="pe-meta">{{ _('Word và Markdown: bắt đầu bằng “Câu 1.”, viết các lựa chọn A., B., C., D. rồi ghi “Đáp án: B”. Overleaf: tải ZIP mã nguồn của đề.') }} <a href="{{ url('paper_sample', 'guide') }}?profile=independent" data-template-link data-base="{{ url('paper_sample', 'guide') }}">{{ _('Hướng dẫn chi tiết') }}</a></p>
+    </div>
+  </details>
 {% endmacro %}
 
 {% macro source_fields(prefix='quiz-source') %}
-  <div class="quiz-source-switch" role="group" aria-label="{{ _('Nguồn đề') }}"><label class="paper-check"><input type="radio" name="source_mode" value="file" checked> {{ _('Tải tệp') }}</label><label class="paper-check"><input type="radio" name="source_mode" value="paste"> {{ _('Dán nội dung') }}</label></div>
-  <div data-source-panel="file" class="paper-form">
-    <label class="pe-drop" for="{{ prefix }}-file"><strong>{{ _('Chọn hoặc kéo tệp đề vào đây') }}</strong><span>Word (.docx), PDF, Markdown (.md), LaTeX (.tex), ZIP Overleaf</span><input id="{{ prefix }}-file" type="file" name="source" accept=".docx,.pdf,.md,.txt,.tex,.zip" data-project-manifest="{{ url('paper_project_manifest') }}"></label>
-    <p data-file-status class="pe-meta" aria-live="polite">{{ _('Tệp tối đa 10 MB; ZIP tối đa 30 MB; PDF tối đa 12 trang. Có thể để trống tên đề.') }}</p>
-    <div data-file-actions hidden><button type="button" class="paper-quiet" data-clear-source>{{ _('Bỏ tệp') }}</button></div>
-    <label class="quiz-project-main" hidden>{{ _('File chính LaTeX') }}<select name="main_file"></select></label>
+  <div class="quiz-source-switch" role="group" aria-label="{{ _('Nguồn đề') }}">
+    <label class="paper-check"><input type="radio" name="source_mode" value="file" checked> {{ _('Tải tệp') }}</label>
+    <label class="paper-check"><input type="radio" name="source_mode" value="paste"> {{ _('Dán nội dung') }}</label>
+  </div>
+  <div data-source-panel="file" class="quiz-source-file">
+    <label class="pe-drop" for="{{ prefix }}-file">
+      <input id="{{ prefix }}-file" type="file" name="source" accept=".docx,.pdf,.md,.txt,.tex,.zip" data-project-manifest="{{ url('paper_project_manifest') }}" aria-describedby="{{ prefix }}-limits">
+      <strong>{{ _('Chọn hoặc kéo thả tệp đề') }}</strong>
+      <span>{{ _('Word (.docx), PDF, Markdown, LaTeX, ZIP Overleaf') }}</span>
+    </label>
+    <div class="quiz-source-file-info">
+      <small id="{{ prefix }}-limits" class="pe-meta">{{ _('Tối đa 10 MB · ZIP 30 MB · PDF 12 trang') }}</small>
+      <div data-file-actions class="quiz-source-file-selection" hidden>
+        <button type="button" class="paper-quiet" data-clear-source>{{ _('Bỏ tệp') }}</button>
+      </div>
+      <p data-file-status class="quiz-source-status" aria-live="polite"></p>
+    </div>
+    <label class="quiz-project-main" hidden>{{ _('Tệp chính LaTeX') }}<select name="main_file"></select></label>
     <p class="quiz-project-status" role="status"></p>
   </div>
-  <label data-source-panel="paste" class="paper-form">{{ _('Nội dung Word / Markdown') }}<textarea name="markdown" rows="8" placeholder="Câu 1. Nội dung câu hỏi">{{ request.POST.get('markdown', '') }}</textarea></label>
-  <label>{{ _('Đáp án rời (không bắt buộc)') }}<input type="file" name="key" accept=".docx,.md,.txt"><small>{{ _('Không cần thêm nếu đề đã có đáp án. Có thể bổ sung sau khi đọc đề.') }}</small></label>
+  <label data-source-panel="paste" class="paper-form">{{ _('Nội dung đề') }}<textarea name="markdown" rows="8" placeholder="{{ _('Dán đề từ Word, Markdown hoặc văn bản…') }}">{{ request.POST.get('markdown', '') }}</textarea></label>
 {% endmacro %}
 
-{% macro import_guide() %}
-  <div class="paper-import-guide">
-    <div class="paper-inline"><a class="paper-button" href="{{ url('paper_sample', 'simple_docx') }}">Mẫu Word</a><a class="paper-button" href="{{ url('paper_sample', 'simple_md') }}">Mẫu Markdown</a><a class="paper-button" href="{{ url('paper_sample', 'simple_key') }}">Mẫu đáp án rời</a></div>
-    <details>
-      <summary>LaTeX và project Overleaf</summary>
-      <p>Tải .tex hoặc ZIP nguồn xuất từ Overleaf. Bộ nhập đọc mẫu exam và ex_test cơ bản, có liên kết file phụ và ảnh PNG/JPEG/WebP. Công thức được hiển thị bằng LaTeX.</p>
-      <div class="paper-inline"><a href="{{ url('paper_sample', 'tex') }}">Mẫu LaTeX</a><a href="{{ url('paper_sample', 'latex_zip') }}">Project mẫu</a></div>
-      <p>Với mẫu khác, xem các câu cần rà và mở nguồn để sửa trước khi giao.</p>
-    </details>
-    <details>
-      <summary>Xem cách viết và mẫu nâng cao</summary>
-      <p>Bắt đầu mỗi câu bằng “Câu 1.” hoặc “Câu 1 (0,25 điểm).”. Các phương án có thể nằm chung một dòng. Đánh dấu đáp án bằng một trong các cách: gạch chân chữ A/B/C/D trong Word, thêm dấu * trước phương án, dòng “Đáp án: B”, hoặc bảng đáp án sau dòng HẾT.</p>
-      <pre>Câu 1. Số nào bằng một nửa?
-A. 0,25
-B. 0,5
-Đáp án: B</pre>
-      <p>Dùng “Phần I. Tên phần” để chia đề. Dùng “Loại: Đáp số”, “Loại: Tự luận” hoặc tên dạng câu tương ứng để xác định cách chấm.</p>
-      <div class="paper-inline"><a href="{{ url('paper_sample', 'docx') }}">Word theo cấu trúc nâng cao</a><a href="{{ url('paper_sample', 'md') }}">Markdown nâng cao</a><a href="{{ url('paper_sample', 'key') }}">Đáp án theo mã phần/câu</a></div>
-    </details>
-  </div>
+{% macro answer_file() %}
+  <details class="quiz-import-options">
+    <summary>{{ _('Đáp án rời') }}</summary>
+    <div class="paper-form paper-expand">
+      <label>{{ _('Tệp đáp án') }}<input type="file" name="key" accept=".docx,.md,.txt"><small class="pe-meta">{{ _('Word (.docx), Markdown hoặc văn bản.') }} <a href="{{ url('paper_sample', 'simple_key') }}">{{ _('Tải mẫu đáp án') }}</a></small></label>
+      {% if caller is defined %}{{ caller() }}{% endif %}
+    </div>
+  </details>
 {% endmacro %}
 
 {% macro label_fields(values={}, prefix='') %}

@@ -3,7 +3,10 @@
     const t = value => window.gettext ? gettext(value) : value;
     for (const picker of document.querySelectorAll('.quiz-template-picker')) {
         picker.querySelector('[data-template-profile]').addEventListener('change', event => {
-            for (const link of picker.querySelectorAll('[data-template-link]')) link.href = link.dataset.base + '?profile=' + event.target.value;
+            const profile = event.target.value;
+            for (const link of picker.querySelectorAll('[data-template-link]')) {
+                link.href = link.dataset.base + '?profile=' + profile;
+            }
         });
     }
     for (const form of document.querySelectorAll('[data-quiz-source]')) {
@@ -13,6 +16,8 @@
         const mainLabel = form.querySelector('.quiz-project-main');
         const projectStatus = form.querySelector('.quiz-project-status');
         const status = form.querySelector('[data-file-status]');
+        const submit = form.querySelector('button[type=submit]');
+        const submitLabel = submit.textContent;
         let sequence = 0;
         let pending = false;
         const refreshReview = () => {
@@ -50,11 +55,11 @@
             source.setCustomValidity('');
             form.querySelector('[data-file-actions]').hidden = !source.files.length;
             const file = source.files[0];
-            if (!file) { status.textContent = t('Chưa chọn tệp đề.'); return; }
+            if (!file) { status.textContent = ''; return; }
             status.textContent = file.name + ' · ' + (file.size / 1024 / 1024).toFixed(2) + ' MB';
             const maximum = /\.zip$/i.test(file.name) ? 30 : 10;
             if (file.size > maximum * 1024 * 1024 || !/\.(docx|pdf|md|txt|tex|zip)$/i.test(file.name)) {
-                const error = t('Chọn Word, Markdown, LaTeX tối đa 10 MB hoặc ZIP tối đa 30 MB.');
+                const error = t('Tệp phải đúng định dạng và dung lượng hiển thị phía trên.');
                 source.setCustomValidity(error); status.textContent += ' · ' + error; return;
             }
             if (!/\.(tex|zip)$/i.test(file.name)) return;
@@ -100,8 +105,16 @@
             if (form.dataset.nativeSubmit === 'busy') { event.preventDefault(); return; }
             if (!event.defaultPrevented && !form.id.startsWith('paper-import')) {
                 form.dataset.nativeSubmit='busy';
-                const button=form.querySelector('button[type=submit]'); if (button) { button.disabled=true; button.textContent=t('Đang đọc đề…'); }
+                submit.disabled=true;
+                submit.textContent=t('Đang đọc đề…');
             }
+        });
+        window.addEventListener('pageshow', () => {
+            if (form.dataset.nativeSubmit !== 'busy') return;
+            delete form.dataset.nativeSubmit;
+            submit.disabled = false;
+            submit.textContent = submitLabel;
+            refreshMode();
         });
     }
 })();

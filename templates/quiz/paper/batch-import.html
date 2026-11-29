@@ -1,5 +1,5 @@
 {% extends "quiz/workspace.html" %}
-{% from "quiz/paper/import-guide.html" import import_guide, label_fields, template_picker, source_fields with context %}
+{% from "quiz/paper/import-guide.html" import answer_file, label_fields, source_fields, template_picker with context %}
 {% set workspace_tab = 'questions' if mode in ('bank', 'saved') else 'papers' %}
 {% block media %}{{ super() }}<link rel="stylesheet" href="{{ static('quiz_import_table.css') }}?v=20261126thinkmath1">{% endblock %}
 {% block js_media %}<script defer src="{{ static('quiz_import_table.js') }}?v=20261126import"></script>{% endblock %}
@@ -15,29 +15,22 @@
     </section>
   {% endif %}
   {% if show_upload or staged %}
-    <details class="paper-card quiz-import-source"{% if show_upload %} open{% endif %}>
-      <summary{% if show_upload %} class="paper-sr"{% endif %}>{{ 'Chọn tệp' if show_upload else 'Đọc tệp khác' }}</summary>
-      <div class="quiz-import-start">
-        <form method="post" enctype="multipart/form-data" class="paper-form paper-expand" data-quiz-source>
-          {% csrf_token %}
-          {% if mode == 'paper' %}
-            <input type="hidden" name="flow" value="editor">
-            <fieldset class="quiz-intake-route">
-              <legend>{{ _('Cách nhập') }}</legend>
-              <label class="paper-check"><input type="radio" name="review" value="0"{{ ' checked' if request.POST.get('review') != '1' }}> <span><strong>{{ _('Nhập nhanh theo mẫu') }}</strong><small>{{ _('Mở trình soạn khi đọc được cấu trúc.') }}</small></span></label>
-              <label class="paper-check"><input type="radio" name="review" value="1"{{ ' checked' if request.POST.get('review') == '1' }}> <span><strong>{{ _('Rà đề từ nguồn') }}</strong><small>{{ _('Dùng cho Word tự do, PDF hoặc văn bản chưa theo mẫu. Có thể nhờ AI chuẩn hóa.') }}</small></span></label>
-            </fieldset>
-          {% endif %}
-          {{ source_fields('quiz-source') }}
-          <div class="paper-form quiz-import-metadata">
-            {% if mode == 'paper' %}<label>{{ _("Tên đề") }}<input name="title" maxlength="255" value="{{ request.POST.get('title', '') }}" placeholder="Lấy từ tên tệp nếu để trống"></label>{% endif %}
-            {{ label_fields(request.POST) }}
-          </div>
-          <div class="paper-inline"><button class="paper-primary" type="submit">{{ _('Đọc và kiểm tra') }}</button></div>
-        </form>
-        <div class="quiz-import-help"><details class="quiz-import-guide"><summary>{{ _('Cách viết và tệp mẫu') }}</summary><div class="paper-expand">{{ import_guide() }}</div></details>{{ template_picker() }}</div>
+    {% if staged %}<details class="paper-card quiz-import-source"><summary>{{ _('Đọc tệp khác') }}</summary>{% else %}<section class="paper-card quiz-import-source" aria-label="{{ title }}">{% endif %}
+    <form method="post" enctype="multipart/form-data" class="paper-form quiz-import-start" data-quiz-source>
+      {% csrf_token %}
+      {% if mode == 'paper' %}<input type="hidden" name="flow" value="editor">{% endif %}
+      {{ source_fields('quiz-source') }}
+      <div class="quiz-import-extras">{{ template_picker() }}{{ answer_file() }}</div>
+      <div class="paper-form quiz-import-metadata">
+        {% if mode == 'paper' %}<label>{{ _("Tên đề") }}<input name="title" maxlength="255" value="{{ request.POST.get('title', '') }}" placeholder="{{ _('Tự đặt nếu để trống') }}"></label>{% endif %}
+        {{ label_fields(request.POST) }}
       </div>
-    </details>
+      <div class="quiz-import-footer">
+        {% if mode == 'paper' %}<p class="pe-meta">{{ _('Quiz đọc đề và chỉ ra chỗ cần rà. Có thể dùng AI ở bước tiếp theo.') }}</p>{% endif %}
+        <button class="paper-primary" type="submit">{{ _('Đọc đề') if mode == 'paper' else _('Đọc và kiểm tra') }}</button>
+      </div>
+    </form>
+    {% if staged %}</details>{% else %}</section>{% endif %}
   {% endif %}
   {% if rows or quiz or bank_item %}
     <section class="paper-card quiz-import-review" id="quiz-import-review">

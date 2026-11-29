@@ -10,8 +10,8 @@ Thử nghiệm nhập Word/PDF và AI: [Báo cáo, mẫu thử và giới hạn]
 
 ## Soạn và giao đề
 
-1. Vào **Quiz → Kho đề → Nhập đề** và tải một tệp hoặc dán nội dung. Chọn **Nhập nhanh theo mẫu** để mở trình soạn khi đọc được cấu trúc. Có thể mở **Rà nhanh bằng bảng** để sửa điểm và đáp án nhiều câu. Hệ thống mở màn rà nguồn nếu tệp là PDF hoặc chưa đọc được cấu trúc.
-2. Chọn **Rà đề từ nguồn** khi muốn đối chiếu và sửa nguồn trước khi nhập. **AI chuẩn hóa nguồn** tạo một bản đề xuất để xem và nhận một lần. Sau đó chọn **Đưa vào trình soạn**. Với đề mới còn câu thiếu đáp án, **Đưa vào và AI kiểm đáp án** lưu câu vào bản nháp rồi chạy AI.
+1. Vào **Quiz → Kho đề → Nhập đề**. Tải một tệp hoặc dán nội dung, rồi bấm **Đọc đề**. Mở **Tệp mẫu** để xem cách viết và tải mẫu. Nếu có đáp án riêng, mở **Đáp án rời**.
+2. Đề đọc được mở trong trình soạn, có **AI hỗ trợ** và **Rà nhanh bằng bảng**. Với PDF hoặc nội dung chưa đọc được cấu trúc, Quiz mở màn rà nguồn. Có thể sửa nguồn hoặc dùng **AI chuẩn hóa nguồn** để xem và nhận đề xuất cho cả đề. Sau đó chọn **Đưa vào trình soạn** hoặc **Đưa vào và AI kiểm đáp án** nếu đề mới còn thiếu đáp án.
 3. Chọn **Soạn đề trực tiếp** để tạo câu đầu tiên trên giao diện, hoặc chọn câu có sẵn. Dùng cụm ngữ liệu cho đoạn đọc, bảng, hình hay lời dẫn chung. Mục **AI hỗ trợ câu này** có công cụ chỉnh câu chữ, chuẩn hóa hoặc tạo và kiểm đáp án. Nút **AI hỗ trợ** trên đầu trang mở màn xử lý toàn đề. Các thao tác có gọi AI bắt đầu khi giáo viên chọn nút tương ứng.
 4. Chọn cách tráo ở từng phần. Tráo câu trong phần sẽ di chuyển các cụm nguyên vẹn. Có thể khóa vị trí cụm hoặc giữ thứ tự phương án trong một câu.
 5. **Lưu**, **Xem trước** và rà đáp án, công thức, hình và tổng điểm. Bản xem trước mở ngay trong trang soạn. Dùng **Chốt thang 10** nếu cần kiểm tra tổng điểm trước giao bài.

@@ -156,11 +156,18 @@ class QuizIntakeViewTest(TestCase):
         data = self.upload("Khóa", markdown="Câu 1. x\nA. 1\nB. 2", key=key)
         self.assertEqual(data["_intake"]["key"].strip(), "2 | A")
 
-    def test_authoring_flow_routes_template_raw_and_forced_review(self):
-        for title, source, review, staged in (
-            ("Nhập nhanh", "Câu 1. Tính 2+3\nĐáp án: 5", "0", False),
-            ("Nguồn thô", "Bài tập toán chưa định dạng", "0", True),
-            ("Rà nguồn", "Câu 1. Tính 2+3\nĐáp án: 5", "1", True),
+    def test_unified_upload_exposes_one_source_form_and_one_sample_picker(self):
+        response = self.client.get(reverse("paper_upload"))
+        self.assertContains(response, 'name="source"', count=1)
+        self.assertContains(response, 'name="markdown"', count=1)
+        self.assertContains(response, "data-template-profile", count=1)
+        self.assertNotContains(response, 'name="review"')
+
+    def test_authoring_flow_routes_automatically_from_one_form(self):
+        for title, source, staged in (
+            ("Nhập nhanh", "Câu 1. Tính 2+3\nĐáp án: 5", False),
+            ("Thiếu đáp án", "Câu 1. Tính 2+3\nA. 3\nB. 5", False),
+            ("Nguồn thô", "Bài tập toán chưa định dạng", True),
         ):
             with self.subTest(title=title):
                 response = self.client.post(
@@ -169,7 +176,6 @@ class QuizIntakeViewTest(TestCase):
                         "title": title,
                         "markdown": source,
                         "flow": "editor",
-                        "review": review,
                     },
                 )
                 quiz = Quiz.objects.get(title=title)

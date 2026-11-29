@@ -1,6 +1,6 @@
 {% extends "quiz/paper/base.html" %}
 {% from "quiz/paper/review-rules.html" import review_rules, review_script %}
-{% from "quiz/paper/import-guide.html" import import_guide, label_fields, source_fields, template_picker with context %}
+{% from "quiz/paper/import-guide.html" import answer_file, label_fields, source_fields, template_picker with context %}
 {% block js_media %}{{ review_script() }}<script defer src="{{ static('quiz_paper_math.js') }}?v=20261126import"></script><script defer src="{{ static('quiz_blank_preview.js') }}?v=latexux2"></script><script defer src="{{ static('quiz_latex_merge.js') }}?v=latexux2"></script><script defer src="{{ static('quiz_paper_latex.js') }}?v=latexux2"></script><script defer src="{{ static('quiz_paper_print.js') }}?v=20261126import"></script><script defer src="{{ static('quiz_paper_review.js') }}?v=author2"></script><script defer src="{{ static('quiz_paper_intake.js') }}?v=author2"></script><script defer src="{{ static('quiz_paper_edit.js') }}?v=author2"></script>{% endblock %}
 {% block paper_content %}
   <div id="paper-builder" class="pe" data-save="{{ url('paper_save', quiz.code) }}" data-import="{{ url('paper_import', quiz.code) }}" data-bank="{{ url('paper_bank', quiz.code) }}" data-revision="{{ draft.revision }}"{% if can_draw %} data-draw="1"{% endif %}{% if ai_state %} data-ai="{{ ai_state }}"{% endif %}>
@@ -94,14 +94,13 @@
         {% csrf_token %}
         <div class="paper-heading"><h2>{{ _("Nhập tệp") }}</h2><button type="button" data-close aria-label="{{ _("Đóng") }}">×</button></div>
         {{ source_fields('paper-add-file') }}
-        <details><summary>Đáp án rời, file chính LaTeX</summary><div class="paper-form paper-expand">
+        {{ template_picker('paper-add-template') }}
+        {% call answer_file() %}
           <label class="paper-check"><input type="checkbox" name="key_only" value="1"> Chỉ cập nhật đáp án cho đề đang mở</label>
-        </div></details>
-        <details><summary>Cách viết và tệp mẫu</summary><div class="paper-expand">{{ import_guide() }}</div></details>
+        {% endcall %}
         <p id="paper-import-status" role="status"></p>
         <div class="paper-inline"><button class="paper-primary" type="submit">{{ _('Đọc và xem trước') }}</button><button type="button" id="paper-read-intake">Rà từng câu trước{% if ai_state == '1' %}, có AI{% endif %}</button></div>
       </form>
-      <details><summary>{{ _('Tải mẫu và hướng dẫn') }}</summary>{{ template_picker('paper-add-template') }}</details>
     </dialog>
     <dialog class="paper-dialog" id="paper-import-preview" aria-labelledby="paper-import-preview-title">
       <div class="paper-heading"><h2 id="paper-import-preview-title">{{ _('Nội dung sẽ thêm vào đề') }}</h2><button type="button" id="paper-import-back">{{ _('Quay lại') }}</button></div>

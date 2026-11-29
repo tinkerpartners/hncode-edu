@@ -540,7 +540,7 @@ class PaperContestTest(TestCase):
 
     def test_dedicated_upload_table_fixes_question_and_protects_draft_revision(self):
         url = reverse("paper_upload")
-        self.assertContains(self.client.get(url), "Đọc và kiểm tra")
+        self.assertContains(self.client.get(url), "Đọc đề")
         source = (
             "Câu 1. Một nửa?\nA. 0,5\nB. 2\nCâu 2. Giải thích.\nLoại: Tự luận\nĐiểm: 0"
         )
