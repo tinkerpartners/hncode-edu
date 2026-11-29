@@ -156,6 +156,42 @@ class QuizIntakeViewTest(TestCase):
         data = self.upload("Khóa", markdown="Câu 1. x\nA. 1\nB. 2", key=key)
         self.assertEqual(data["_intake"]["key"].strip(), "2 | A")
 
+    def test_authoring_flow_routes_template_raw_and_forced_review(self):
+        for title, source, review, staged in (
+            ("Nhập nhanh", "Câu 1. Tính 2+3\nĐáp án: 5", "0", False),
+            ("Nguồn thô", "Bài tập toán chưa định dạng", "0", True),
+            ("Rà nguồn", "Câu 1. Tính 2+3\nĐáp án: 5", "1", True),
+        ):
+            with self.subTest(title=title):
+                response = self.client.post(
+                    reverse("paper_upload"),
+                    {
+                        "title": title,
+                        "markdown": source,
+                        "flow": "editor",
+                        "review": review,
+                    },
+                )
+                quiz = Quiz.objects.get(title=title)
+                edit = reverse("paper_edit", args=[quiz.code])
+                self.assertRedirects(
+                    response,
+                    edit if staged else edit + "?imported=1",
+                    fetch_redirect_response=False,
+                )
+                self.assertEqual("_intake" in quiz.paper_draft.data, staged)
+                self.assertFalse(quiz.paper_versions.exists())
+
+    def test_intake_distinguishes_missing_answer_from_broken_structure(self):
+        source = "Phần I. Bài tập\nCâu 1. Tính 2+3\nA. 3\nB. 5\nCâu 2.\nA. 3"
+        response = self.post_json(
+            "save", {"action": "intake", "step": "inspect", "text": source}
+        )
+        rows = [row for row in response.json()["blocks"] if row["kind"] == "question"]
+        self.assertEqual(rows[0]["issue_type"], "answer")
+        self.assertTrue(rows[1]["issue"])
+        self.assertNotIn("issue_type", rows[1])
+
     def test_steps_and_permission(self):
         body = {"action": "intake", "step": "inspect", "text": EXAM, "key": ""}
         self.assertEqual(self.post_json("save", body).json()["count"], 3)

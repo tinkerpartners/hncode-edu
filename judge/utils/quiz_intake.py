@@ -199,6 +199,18 @@ def inspect(text, key=""):
             q = found[at] if matched else read_alone(block["text"])
             block["question"] = _describe(q)
             block.setdefault("issue", _issue(q))
+            if block["issue"] and q.get("kind") != "ES" and not q.get("key"):
+                # A missing key belongs to answer checking only when the
+                # question itself has a usable structure.
+                from judge.utils.quiz_ai import _draft_question
+
+                try:
+                    _draft_question(q)
+                except (PaperError, TypeError, KeyError, AttributeError):
+                    pass
+                else:
+                    if not q.get("import_issues"):
+                        block["issue_type"] = "answer"
         except PaperError as problem:
             block.setdefault("issue", re.sub(r"^Dòng \d+:\s*", "", str(problem)))
     if found is not None and not matched:

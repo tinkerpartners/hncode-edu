@@ -1133,7 +1133,7 @@
         scoring.id = 'paper-scoring-note';
         card.append(scoring);
         card.append(mathErrors(card, q));
-        const assist = mendBar('AI sửa câu này', async () => questionText(q), async text => acceptQuestion(q, text));
+        const assist = mendBar('AI hỗ trợ câu này', async () => questionText(q), async text => acceptQuestion(q, text), q);
         if (assist) card.append(assist);
         card.addEventListener('keydown', window.quizMath.tab);
         if (q.import_issues?.length) {
@@ -1196,7 +1196,7 @@
     }
 
     // AI repairs of what is on screen: a proposal with its differences first.
-    function mendBar(title, read, accept) {
+    function mendBar(title, read, accept, question = null) {
         if (root.dataset.ai !== '1') return null;
         const box = element('details', null, 'pe-mend');
         box.append(element('summary', title));
@@ -1208,7 +1208,7 @@
         label.append(request);
         const out = element('div');
         const bar = element('div', null, 'paper-inline');
-        const buttons = [['all', 'Sửa định dạng'], ['body', 'Chỉ sửa đề'], ['key', 'Chỉ sửa đáp án']].map(([target, text]) => action(text, async () => {
+        const buttons = [['all', 'Chuẩn hóa'], ['body', 'Chỉnh câu chữ'], ['key', 'Chép đáp án từ nguồn']].map(([target, text]) => action(text, async () => {
             buttons.forEach(b => { b.disabled = true; });
             out.replaceChildren(element('p', 'AI đang sửa…', 'pe-meta'));
             try {
@@ -1225,6 +1225,10 @@
             } catch (err) { out.replaceChildren(element('p', err.message, 'paper-error')); } finally { buttons.forEach(b => { b.disabled = false; }); }
         }, target === 'all' ? '' : 'paper-quiet'));
         bar.append(...buttons);
+        if (question) {
+            const solve = action(question.kind === 'ES' ? 'AI rà nội dung tự luận' : 'AI tạo / kiểm đáp án', () => openAI(question), 'paper-primary');
+            inside.append(solve);
+        }
         inside.append(label, bar, out);
         box.append(inside);
         return box;
@@ -1685,7 +1689,17 @@
         else if (editing) {
             const spot = place(editing);
             pane.append(questionFields(spot.group, editing, questions.indexOf(editing) + 1));
-        } else pane.append(element('p', questions.length ? 'Chọn một câu ở khung xem để sửa, hoặc chuyển sang Phần, Cả đề để sửa bằng văn bản.' : 'Nhập tệp, lấy từ ngân hàng, thêm câu, hoặc chuyển sang Cả đề để dán đề vào.', 'pe-empty'));
+        } else if (questions.length) {
+            pane.append(element('p', 'Chọn một câu ở khung xem để sửa.', 'pe-empty'));
+        } else {
+            const empty = element('div', null, 'pe-empty');
+            const actions = element('div', null, 'paper-inline');
+            empty.append(element('p', 'Bắt đầu soạn đề'), actions);
+            actions.append(action('Soạn câu đầu tiên', () => newAtSelection(false), 'paper-primary'),
+                action('Nhập tệp hoặc dán đề', () => byId('paper-import-dialog').showModal()),
+                action('Lấy câu có sẵn', () => byId('paper-open-bank').click()));
+            pane.append(empty);
+        }
         pane.peShown = editingSection || editing;
         pane.scrollTop = same ? top : 0;
     }
@@ -2474,12 +2488,17 @@
         edit: q => { selected = q; setScope('q'); openQuestion(q); },
         show: () => { if (scope === 'r') { review.render(byId('paper-pane'), selected); refreshOutline(); } },
     });
-    byId('paper-ai-review')?.addEventListener('click', () => {
+    function openAI(question = null, start = false) {
         if (textPending) { message('Nhận phần văn bản đang sửa trước khi nhờ AI rà soát.', true); return; }
+        if (data._intake) return intake.start();
         showTab('questions');
+        if (question) selected = question;
         setScope('r');
-        review.start();
-    });
+        if (byId('paper-split').dataset.show === 'view') showPane('edit', true);
+        if (start) return review.start();
+        if (question) return review.start(question);
+    }
+    byId('paper-ai-review')?.addEventListener('click', () => openAI());
     root.addEventListener('click', event => {
         if (!autoBusy || event.target.closest('.pr-batch-stop')) return;
         event.preventDefault(); event.stopImmediatePropagation();
@@ -2489,6 +2508,7 @@
     }, true);
     intake = window.quizIntake({
         saveDraft: () => save('save'),
+        checkAnswers: () => openAI(null, true),
         root, data, element, action, api, mark, byId, paint, paintAll,
         take: result => {
             mergeImported(result.paper);

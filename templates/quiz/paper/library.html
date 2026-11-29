@@ -17,7 +17,7 @@
     });
   });
 </script>{% endblock %}
-{% block workspace_actions %}{% if can_create %}<div class="paper-inline"><button type="button" id="paper-new-open">{{ _("Soạn mới") }}</button><a class="paper-button paper-primary" href="{{ url('paper_upload') }}"><i class="fa fa-upload" aria-hidden="true"></i> {{ _("Nhập đề từ tệp") }}</a></div>{% endif %}{% endblock %}
+{% block workspace_actions %}{% if can_create %}<div class="paper-inline"><button type="button" id="paper-new-open"><i class="fa fa-pencil" aria-hidden="true"></i> {{ _("Soạn đề trực tiếp") }}</button><a class="paper-button paper-primary" href="{{ url('paper_upload') }}"><i class="fa fa-upload" aria-hidden="true"></i> {{ _("Nhập đề") }}</a></div>{% endif %}{% endblock %}
 {% block workspace_content %}
   {% if can_create %}
     <dialog class="paper-dialog" id="paper-new-dialog" aria-labelledby="paper-new-title"{% if request.method == 'POST' or copy_from %} data-open="1"{% endif %}>

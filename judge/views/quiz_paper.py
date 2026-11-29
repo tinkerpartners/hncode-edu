@@ -628,6 +628,10 @@ def paper_upload(request):
         else:
             for warning in warnings:
                 messages.warning(request, warning)
+            if request.POST.get("flow") == "editor" and not quiz.paper_draft.data.get(
+                "_intake"
+            ):
+                return redirect(reverse("paper_edit", args=[quiz.code]) + "?imported=1")
             return redirect(
                 (
                     "paper_edit"

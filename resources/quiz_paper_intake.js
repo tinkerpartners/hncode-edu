@@ -1,6 +1,5 @@
-// Check exam text block by block before it becomes questions, and AI repairs
-// that the teacher accepts one by one. Nothing is applied by itself.
-window.quizIntake = ({root, data, element, action, api, mark, byId, paint, paintAll, take, saveDraft}) => {
+// Review the source as a paper, with optional tools for individual blocks.
+window.quizIntake = ({root, data, element, action, api, mark, byId, paint, paintAll, take, saveDraft, checkAnswers}) => {
     const ai = root.dataset.ai === '1';
     const dialog = byId('paper-intake-dialog');
     const listBox = byId('paper-intake-list');
@@ -16,6 +15,8 @@ window.quizIntake = ({root, data, element, action, api, mark, byId, paint, paint
     let run = 0;
     let job = null;
     let busy = null;
+    let paperProposal = null;
+    let taking = false;
     const state = () => data._intake;
     const call = body => api(root.dataset.save, {action: 'intake', ...body});
     const whole = () => blocks.map(b => b.text).join('\n');
@@ -28,6 +29,10 @@ window.quizIntake = ({root, data, element, action, api, mark, byId, paint, paint
     function keep() {
         if (!data._intake) return;
         data._intake.text = whole();
+        if (paperProposal && (paperProposal.before !== state().text || paperProposal.key !== state().key)) {
+            paperProposal = null;
+            byId('paper-intake-proposal')?.remove();
+        }
         mark();
     }
 
@@ -58,7 +63,9 @@ window.quizIntake = ({root, data, element, action, api, mark, byId, paint, paint
         return [from, to];
     }
 
-    const bad = b => Boolean(b.issue) || (b.kind === 'head' && blocks.every(x => x.kind !== 'question'));
+    const bad = b => Boolean(b.issue && b.issue_type !== 'answer') ||
+        (b.kind === 'head' && !report.count);
+    const needsAnswers = () => blocks.some(b => b.issue_type === 'answer');
     const tone = b => b.working ? 'busy' : b.proposal ? 'offer' : bad(b) ? 'bad' : b.kind === 'question' ? 'ok' : '';
     const tones = {busy: 'AI đang sửa', offer: 'có đề xuất', bad: 'cần sửa', ok: 'đọc được'};
     const shown = b => filter === 'all' || (filter === 'bad' ? bad(b) : Boolean(b.proposal));
@@ -77,7 +84,8 @@ window.quizIntake = ({root, data, element, action, api, mark, byId, paint, paint
         head.replaceChildren();
         const sum = element('p', null, 'qi-sum');
         sum.append(element('strong', (questions.length || report.count) + ' câu'));
-        sum.append(element('span', wrong.length ? wrong.length + ' chỗ cần sửa' : 'Đọc được hết', 'pr-chip ' + (wrong.length ? 'is-fix' : 'is-ok')));
+        sum.append(element('span', wrong.length ? wrong.length + ' chỗ cần rà nguồn' : 'Nguồn đã đọc', 'pr-chip ' + (wrong.length ? 'is-fix' : 'is-ok')));
+        if (needsAnswers()) sum.append(element('small', 'Có câu cần bổ sung đáp án', 'pe-meta'));
         head.append(sum);
         const pick = element('div', null, 'pe-scope');
         pick.setAttribute('role', 'group');
@@ -91,9 +99,11 @@ window.quizIntake = ({root, data, element, action, api, mark, byId, paint, paint
         if (ai) {
             if (job) head.append(element('span', 'AI ' + job.done + '/' + job.total, 'pe-meta'), action('Dừng', () => { job.stop = true; drawHead(); }));
             else {
-                const fix = action('AI sửa chỗ lỗi (' + wrong.length + ')', () => many(blocks.filter(bad), 'all'));
-                fix.disabled = !wrong.length;
-                head.append(fix, action('AI sửa cả đề', () => many(blocks.filter(b => b.kind !== 'end' && b.text.trim()), 'all'), 'paper-quiet'));
+                const format = action('AI chuẩn hóa nguồn', proposePaper);
+                format.disabled = taking;
+                const fix = action('AI sửa chỗ lỗi (' + wrong.length + ')', () => many(blocks.filter(bad), 'all'), 'paper-quiet');
+                fix.disabled = !wrong.length || taking;
+                head.append(format, fix);
             }
             const safe = offers.filter(b => b.proposal.safe === true);
             if (offers.length) {
@@ -102,9 +112,14 @@ window.quizIntake = ({root, data, element, action, api, mark, byId, paint, paint
                 head.append(all);
             }
         }
-        const go = action('Đưa ' + (questions.length || report.count) + ' câu vào đề', finish, 'paper-primary');
-        go.disabled = Boolean(job);
+        const go = action('Đưa vào trình soạn', () => finish(false), 'paper-primary');
+        go.disabled = Boolean(job || taking || paperProposal || report.error || !report.count);
         head.append(go);
+        if (ai && needsAnswers()) {
+            const solve = action('Đưa vào và AI kiểm đáp án', () => finish(true));
+            solve.disabled = go.disabled || (data.sections || []).some(s => s.groups.some(g => g.questions.length));
+            if (!solve.disabled || go.disabled) head.append(solve);
+        }
     }
 
     function drawList() {
@@ -206,10 +221,33 @@ window.quizIntake = ({root, data, element, action, api, mark, byId, paint, paint
             left.firstChild.id = 'paper-intake-warnings';
             const original = pdfSource(); if (original) left.append(original);
             left.append(area('Đề', whole(), (value, node) => { blocks = [{kind: 'head', label: '', text: value}]; keep(); edited(node); }));
-            const keys = area('Đáp án rời', state()?.key || '', (value, node) => { data._intake.key = value; mark(); edited(node); });
+            const keys = area('Đáp án rời', state()?.key || '', (value, node) => { data._intake.key = value; keep(); edited(node); });
             keys.classList.add('is-short');
             left.append(keys);
             main.append(left);
+            if (paperProposal && paperProposal.before === whole()) {
+                const right = element('div', null, 'qi-view');
+                right.id = 'paper-intake-proposal';
+                const current = paperProposal;
+                right.append(offer(current.before, current.result, async () => {
+                    await settle();
+                    if (paperProposal !== current || whole() !== current.before || state()?.key !== current.key) {
+                        say('Nguồn đã thay đổi. Hãy chạy AI lại.', true);
+                        return;
+                    }
+                    paperProposal = null;
+                    await refresh(current.result.text);
+                    say('Đã nhận bản nguồn đã chuẩn hóa.');
+                    status.append(action('Hoàn tác', async () => {
+                        if (whole() !== current.result.text) { say('Nguồn đã được sửa tiếp.', true); return; }
+                        await refresh(current.before);
+                        say('Đã hoàn tác.');
+                        draw();
+                    }, 'paper-quiet'));
+                    draw();
+                }, () => { paperProposal = null; draw(); }));
+                main.append(right);
+            }
             drawWarnings();
             return;
         }
@@ -405,7 +443,7 @@ window.quizIntake = ({root, data, element, action, api, mark, byId, paint, paint
                 card.append(more);
             }
             pane.append(card);
-        } else if (!b.proposal && b.kind === 'head') pane.append(element('p', bad(b) ? 'Chưa nhận ra câu nào. Mỗi câu bắt đầu bằng “Câu 1.”' + (ai ? ' Bấm “AI sửa cả đề” để chuyển sang mẫu này.' : '') : 'Phần mở đầu đề, không thành câu hỏi.', 'pe-meta'));
+        } else if (!b.proposal && b.kind === 'head') pane.append(element('p', bad(b) ? 'Chưa nhận ra câu nào. Mỗi câu bắt đầu bằng “Câu 1.”' + (ai ? ' Bấm “AI chuẩn hóa nguồn” để chuyển sang mẫu này.' : '') : 'Phần mở đầu đề.', 'pe-meta'));
         else if (!b.proposal && b.kind === 'passage') pane.append(paint(element('div'), b.text.replace(/^ngữ liệu\s*:\s*/i, '')));
         else if (!b.proposal && b.kind === 'end') pane.append(element('p', 'Bảng đáp án và lời giải ở cuối đề được ghép vào từng câu theo số.', 'pe-meta'));
         paintAll(pane);
@@ -500,14 +538,13 @@ window.quizIntake = ({root, data, element, action, api, mark, byId, paint, paint
     }
 
     async function repair(b, target, request) {
-        if (state()?.pdf_pages?.length && saveDraft && !await saveDraft()) throw new Error('Chưa lưu nguồn PDF. Hãy lưu rồi thử lại.');
-        const pieces = b.text.length > 5000 ? cut(b.text) : [b.text];
+        const pieces = b.text.length > LIMIT ? cut(b.text) : [b.text];
         const key = [state()?.key, blocks.find(x => x.kind === 'end')?.text].filter(Boolean).join('\n').slice(0, 8000);
         const done = [];
         for (const piece of pieces) {
             if (job?.stop) throw new Error('Đã dừng.');
             if (!piece.trim()) { done.push({text: piece, notes: [], warnings: [], same: true}); continue; }
-            done.push(await api(root.dataset.save, {action: 'ai', task: 'mend', text: piece, target, request, key: b.kind === 'end' ? '' : key, fragment: pieces.length > 1 || b.kind !== 'question'}));
+            done.push(await api(root.dataset.save, {action: 'ai', task: 'mend', text: piece, target, request, key: b.kind === 'end' ? '' : key, fragment: pieces.length > 1 || !['whole', 'question'].includes(b.kind)}));
         }
         return {
             text: done.map(r => r.text).join('\n'),
@@ -519,12 +556,60 @@ window.quizIntake = ({root, data, element, action, api, mark, byId, paint, paint
         };
     }
 
+    async function syncSource() {
+        if (state()?.pdf_pages?.length && !await saveDraft()) {
+            throw new Error('Chưa lưu nguồn PDF. Hãy lưu rồi thử lại.');
+        }
+    }
+
+    async function proposePaper() {
+        if (job || taking) return;
+        const mine = {total: 1, done: 0, stop: false};
+        job = mine;
+        drawHead();
+        try {
+            await settle();
+            const before = whole();
+            if (!before.trim()) return;
+            if (before.length > LIMIT && blocks.filter(b => b.kind === 'question').length === 0) {
+                throw new Error('Nguồn dài chưa nhận diện được câu. Dùng mục Cả đề để tách phần cần xử lý rồi thử lại.');
+            }
+            await syncSource();
+            const source = state();
+            const key = source.key;
+            const result = await repair({kind: 'whole', text: before}, 'all', '');
+            if (mine.stop || state() !== source || before !== whole() || key !== source.key || !dialog.open) return;
+            // Reject unparseable proposals before allowing replacement of the source.
+            const checked = await call({step: 'take', text: result.text, key: source.key || ''});
+            if (mine.stop || state() !== source || before !== whole() || key !== source.key || !dialog.open) return;
+            const count = checked.paper.sections.reduce((total, section) =>
+                total + section.groups.reduce((sum, group) => sum + group.questions.length, 0), 0);
+            if (report.count && count < report.count) {
+                result.warnings.push('Số câu đọc được giảm từ ' + report.count + ' còn ' + count + '. Đối chiếu lại đề gốc.');
+                result.safe = false;
+            }
+            result.warnings = [...new Set([...result.warnings, ...checked.warnings.filter(note => !note.includes('Chưa có đáp án'))])];
+            if (result.same && !result.warnings.length && !result.notes.length) { say('Nguồn đã đúng mẫu.'); return; }
+            paperProposal = {before, key, result};
+            view = 'all';
+            say('Đã đọc ' + count + ' câu từ đề xuất. Đối chiếu bản chuẩn hóa rồi nhận một lần.');
+        } catch (error) {
+            if (!mine.stop) say(error.message, true);
+        } finally {
+            if (job === mine) job = null;
+            draw();
+        }
+    }
+
     async function many(list, target, request = '') {
-        if (job) return;
+        if (job || taking) return;
         const queue = [...list];
         if (!queue.length) return;
         job = {total: queue.length, done: 0, stop: false};
         const mine = job;
+        drawHead();
+        try { await syncSource(); }
+        catch (error) { job = null; say(error.message, true); drawHead(); return; }
         const worker = async () => {
             while (queue.length && !mine.stop) {
                 const b = queue.shift();
@@ -559,21 +644,28 @@ window.quizIntake = ({root, data, element, action, api, mark, byId, paint, paint
         draw();
     }
 
-    async function finish() {
-        await settle();
-        const text = whole();
+    async function finish(withAI) {
+        if (taking || job || paperProposal) return;
+        taking = true;
+        drawHead();
         try {
-            const result = await call({step: 'take', text, key: state()?.key || ''});
+            await settle();
+            const text = whole();
+            const source = state();
+            const key = source?.key;
+            const result = await call({step: 'take', text, key: key || ''});
+            if (state() !== source || whole() !== text || state()?.key !== key || !dialog.open) throw new Error('Nguồn đã thay đổi. Hãy kiểm tra lại.');
             take(result);
             delete data._intake;
             mark();
             dialog.close();
             byId('paper-intake-open').hidden = true;
+            if (withAI) await checkAnswers();
         } catch (err) {
             say(err.message, true);
             const i = blocks.findIndex(b => b.issue);
             if (i >= 0) open(i);
-        }
+        } finally { taking = false; if (dialog.open) drawHead(); }
     }
 
     async function start(source) {
@@ -581,12 +673,15 @@ window.quizIntake = ({root, data, element, action, api, mark, byId, paint, paint
         if (!data._intake) return;
         byId('paper-intake-open').hidden = false;
         blocks = [];
+        report = {warnings: [], error: '', count: 0};
         at = 0;
         view = 'one';
         filter = 'all';
+        paperProposal = null;
         say('Đang đọc…');
         if (!dialog.open) dialog.showModal();
         await refresh(data._intake.text);
+        if (report.error || state()?.pdf_pages?.length) view = 'all';
         if (blocks.length) say('');
         const first = blocks.findIndex(bad);
         at = first >= 0 ? first : Math.max(0, blocks.findIndex(b => b.kind === 'question'));

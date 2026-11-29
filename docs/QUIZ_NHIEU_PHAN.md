@@ -10,9 +10,9 @@ Thử nghiệm nhập Word/PDF và AI: [Báo cáo, mẫu thử và giới hạn]
 
 ## Soạn và giao đề
 
-1. Vào **Quiz → Kho đề → Nhập đề**. Tải tệp hoặc dán nội dung và chọn **Đọc và kiểm tra**. Đề đọc được mở bảng rà; nội dung chưa nhận diện được được giữ trong màn sửa nguồn để xử lý tiếp. Có thể để trống tên khi tải tệp để hệ thống lấy tên tệp và tạo mã. Chọn **Soạn mới** hoặc **Sao chép** nếu muốn soạn từ đầu hoặc dùng một bản nháp có quyền sửa.
-2. Có thể nhập `.docx`, `.md`, `.txt`, `.tex`, ZIP project hoặc dán Markdown và gửi đáp án rời. Trong bảng rà, lọc theo phần hoặc câu cần sửa, sửa nhanh điểm/đáp án hoặc mở đúng câu trong trình soạn. Khi đang sửa một bản nháp, dùng **Nhập thêm** để bổ sung nội dung.
-3. Dùng **Thêm câu độc lập** khi câu có thể di chuyển riêng. Dùng **Thêm cụm ngữ liệu** cho đoạn đọc, bảng, hình hoặc lời dẫn dùng chung với nhiều câu.
+1. Vào **Quiz → Kho đề → Nhập đề** và tải một tệp hoặc dán nội dung. Chọn **Nhập nhanh theo mẫu** để mở trình soạn khi đọc được cấu trúc. Có thể mở **Rà nhanh bằng bảng** để sửa điểm và đáp án nhiều câu. Hệ thống mở màn rà nguồn nếu tệp là PDF hoặc chưa đọc được cấu trúc.
+2. Chọn **Rà đề từ nguồn** khi muốn đối chiếu và sửa nguồn trước khi nhập. **AI chuẩn hóa nguồn** tạo một bản đề xuất để xem và nhận một lần. Sau đó chọn **Đưa vào trình soạn**. Với đề mới còn câu thiếu đáp án, **Đưa vào và AI kiểm đáp án** lưu câu vào bản nháp rồi chạy AI.
+3. Chọn **Soạn đề trực tiếp** để tạo câu đầu tiên trên giao diện, hoặc chọn câu có sẵn. Dùng cụm ngữ liệu cho đoạn đọc, bảng, hình hay lời dẫn chung. Mục **AI hỗ trợ câu này** có công cụ chỉnh câu chữ, chuẩn hóa hoặc tạo và kiểm đáp án. Nút **AI hỗ trợ** trên đầu trang mở màn xử lý toàn đề. Các thao tác có gọi AI bắt đầu khi giáo viên chọn nút tương ứng.
 4. Chọn cách tráo ở từng phần. Tráo câu trong phần sẽ di chuyển các cụm nguyên vẹn. Có thể khóa vị trí cụm hoặc giữ thứ tự phương án trong một câu.
 5. **Lưu**, **Xem trước** và rà đáp án, công thức, hình và tổng điểm. Bản xem trước mở ngay trong trang soạn. Dùng **Chốt thang 10** nếu cần kiểm tra tổng điểm trước giao bài.
 6. Bấm **Giao bài**, chọn nơi giao rồi **Lưu và giao bài**. Hệ thống kiểm tra, lưu và chốt phiên bản trong thao tác này. Chọn Luyện tập, một Lesson có quyền quản lý hoặc một Contest sắp tới. Luyện tập hiển thị đề công khai. Lesson có số lượt, thời lượng, điểm quy đổi và tùy chọn ẩn kết quả. Contest dùng giờ của ca và trọng số đã chọn. Lần giao giữ phiên bản đã chọn khi giáo viên phát hành bản kế tiếp.

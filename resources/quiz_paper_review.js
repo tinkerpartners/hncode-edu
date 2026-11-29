@@ -16,16 +16,26 @@ window.quizReview = ({root, data, element, action, api, message, paint, paintAll
     }
     const finding = q => q.ai_auto?.face === face(q) ? q.ai_auto : null;
     const uncertain = q => Boolean(finding(q) && !['agree','key_ok','none'].includes(finding(q).result.verdict));
+    function sourceMissing(q) {
+        const spot = place(q);
+        const parts = [q.body, ...((q.options || []).map(option => option.text)), ...((q.targets || []).map(option => option.text)), spot?.group.prompt, spot?.section.instructions];
+        return parts.some(value => /\[HÌNH |\[Cần bổ sung ảnh |\[ẢNH WORD CẦN SỬA\]/iu.test(value || '')) ||
+            finding(q)?.result.issues?.some(issue => issue.field === 'image' && issue.severity === 'error');
+    }
     function state(q) {
+        if (sourceMissing(q)) return 'source';
         if (uncertain(q)) return 'suspect';
+        if (issueOf(q) || missing(q)) return 'issue';
+        if (q.kind === 'ES') return 'manual';
         if (finding(q)?.changed.length) return 'changed';
         if (finding(q)) return 'checked';
-        return issueOf(q) || missing(q) ? 'issue' : '';
+        return 'pending';
     }
-    const labels = {changed:'AI đã chỉnh', checked:'AI đã kiểm', suspect:'Cần xem lại', issue:'Cần hoàn thiện'};
+    const labels = {changed:'AI đã chỉnh', checked:'AI đã kiểm', source:'Thiếu dữ liệu nguồn', suspect:'Cần rà kết quả AI', issue:'Cần hoàn thiện', manual:'Giáo viên chấm', pending:'Chưa chạy AI'};
+    const visibleIssue = q => ['source', 'suspect', 'issue'].includes(state(q));
     const filters = [
-        ['all','Tất cả',()=>true], ['changed','AI đã chỉnh',q=>Boolean(finding(q)?.changed.length)],
-        ['suspect','Cần xem lại',q=>uncertain(q) || Boolean(issueOf(q)) || missing(q)],
+        ['all','Tất cả',()=>true], ['suspect','Cần xử lý',visibleIssue],
+        ['pending','Chưa chạy AI',q=>state(q)==='pending'], ['manual','Giáo viên chấm',q=>state(q)==='manual'],
     ];
     const visible = q => filters.find(f=>f[0]===filter)[2](q);
     async function logs(append = false) {
@@ -37,9 +47,10 @@ window.quizReview = ({root, data, element, action, api, message, paint, paintAll
         } catch (error) { logError = error.message; }
         show();
     }
-    async function runAll(retry = false) {
+    async function runAll(retry = false, question = null) {
         if (batch) return;
-        const queue = retry ? list().filter(uncertain) : [...list()];
+        const queue = question ? [question] : retry ? list().filter(q=>uncertain(q) && !sourceMissing(q)) : list();
+        if (!queue.length) return;
         batch = {total:queue.length, done:0, changed:0, stop:false};
         show();
         try {
@@ -47,7 +58,7 @@ window.quizReview = ({root, data, element, action, api, message, paint, paintAll
             for (const q of queue) {
                 if (batch.stop) break;
                 try {
-                    const result = await autoQuestion(q,run,retry);
+                    const result = await autoQuestion(q,run,retry || Boolean(question));
                     if (result.changed?.length) batch.changed++;
                 } catch (error) {
                     batch.stop = true;
@@ -64,22 +75,24 @@ window.quizReview = ({root, data, element, action, api, message, paint, paintAll
     function summary() {
         const all=list(), checked=all.filter(finding).length, changed=all.filter(q=>finding(q)?.changed.length).length;
         const box=element('section',null,'pr-summary pr-whole');
-        box.append(element('strong','Hoàn thiện và xem lại toàn đề'));
+        box.append(element('strong','AI hỗ trợ soạn đề'));
         const progress=element('progress');progress.max=all.length||1;progress.value=batch?batch.done:checked;
         progress.setAttribute('aria-label','Tiến độ AI hoàn thiện đề');box.append(progress);
-        box.append(element('p',checked+'/'+all.length+' câu đã xử lý · '+changed+' câu đã chỉnh · '+all.filter(uncertain).length+' câu AI còn lưu ý.','pr-auto-summary'));
+        box.append(element('p',checked+'/'+all.length+' câu đã xử lý · '+changed+' câu đã chỉnh · '+all.filter(q=>visibleIssue(q)).length+' câu cần xử lý.','pr-auto-summary'));
         const tools=element('div',null,'paper-inline');
         if (batch) {
             tools.append(element('strong','Đang xử lý '+batch.done+'/'+batch.total),action(batch.stop?'Đang dừng…':'Dừng sau câu này',()=>{batch.stop=true;show();},'pr-batch-stop'));
         } else {
             if (ai) {
-                tools.append(action('AI rà soát toàn đề',()=>runAll(),'paper-primary'));
-                if(all.some(uncertain)) tools.append(action('AI thử lại các câu còn lưu ý',()=>runAll(true),'paper-quiet'));
+                const reviewAll=action('AI tạo và kiểm đáp án toàn đề',()=>runAll(),'paper-primary');
+                reviewAll.disabled=!all.length;
+                tools.append(reviewAll);
+                if(all.some(q=>uncertain(q) && !sourceMissing(q))) tools.append(action('AI thử lại câu cần rà',()=>runAll(true),'paper-quiet'));
             }
             tools.append(action('Xem toàn đề và đáp án',viewWhole),action('Nhật ký sửa đổi',()=>logs(),'paper-quiet'));
         }
         box.append(tools);
-        box.append(element('p','Tải đề lên, xem và sửa trước. AI chỉ chạy khi bạn bấm nút AI rà soát. Khi chạy, AI tự chỉnh bản nháp và ghi nhật ký trước/sau; bạn xem lại toàn đề ở bước cuối.','pe-meta'));
+        box.append(element('p','AI lưu kết quả vào bản nháp. Xem lại toàn đề và đáp án trước khi giao.','pe-meta'));
         if (!batch && all.some(q=>q.ai_auto || q.import_issues?.length)) {
             const confirmation=element('label',null,'paper-check');
             const check=element('input');check.type='checkbox';
@@ -137,7 +150,13 @@ window.quizReview = ({root, data, element, action, api, message, paint, paintAll
         const pane=element('div',null,'pr-panel');pane.append(summary());
         if(!q)return pane;
         const head=element('header',null,'pr-head');head.append(element('strong','Câu '+ordinal(q)),element('span',labels[state(q)]||'Chưa chạy AI','pr-chip'));
-        const editButton=action('Sửa câu này',()=>edit(q),'paper-quiet');editButton.disabled=Boolean(batch);head.append(editButton);pane.append(head);
+        const editButton=action('Sửa câu này',()=>edit(q),'paper-quiet');editButton.disabled=Boolean(batch);head.append(editButton);
+        if(ai) {
+            const check=action('AI kiểm câu này',()=>runAll(false,q),'paper-quiet');
+            check.disabled=Boolean(batch);
+            head.append(check);
+        }
+        pane.append(head);
         if(issueOf(q))pane.append(element('p',issueOf(q),'paper-error'));
         const found=finding(q)?.result;
         if(found){
@@ -149,5 +168,5 @@ window.quizReview = ({root, data, element, action, api, message, paint, paintAll
         }
         return pane;
     }
-    return {state,visible,labels,start:()=>runAll(),render(pane,q){window.quizReview.current=q;const top=pane.scrollTop;pane.replaceChildren(panel(q));pane.scrollTop=top;paintAll(pane);}};
+    return {state,visible,labels,start:(question=null)=>runAll(false,question),render(pane,q){window.quizReview.current=q;const top=pane.scrollTop;pane.replaceChildren(panel(q));pane.scrollTop=top;paintAll(pane);}};
 };
