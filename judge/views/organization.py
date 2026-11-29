@@ -1485,6 +1485,10 @@ class EditOrganization(
             return super(EditOrganization, self).form_valid(form)
 
 
+def can_create_organization(user):
+    return user.is_authenticated and user.has_perm("judge.add_organization")
+
+
 class AddOrganization(LoginRequiredMixin, TitleMixin, CreateView):
     template_name = "organization/add.html"
     model = Organization
@@ -1492,6 +1496,20 @@ class AddOrganization(LoginRequiredMixin, TitleMixin, CreateView):
 
     def get_title(self):
         return _("Create group")
+
+    def dispatch(self, request, *args, **kwargs):
+        # Only people an admin has allowed may create groups.
+        if request.user.is_authenticated and not can_create_organization(request.user):
+            return generic_message(
+                request,
+                _("Cannot create groups"),
+                _(
+                    "Your account is not allowed to create groups. Ask an "
+                    "administrator if you need one."
+                ),
+                status=403,
+            )
+        return super().dispatch(request, *args, **kwargs)
 
     def get_form_kwargs(self):
         kwargs = super(AddOrganization, self).get_form_kwargs()
