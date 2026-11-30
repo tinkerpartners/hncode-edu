@@ -113,6 +113,8 @@ class TagBarTests(CourseOrderBase):
         response, _ = self.slugs(tab="all")
         self.assertNotContains(response, "course-description")
         self.assertNotContains(response, "$30$")
+        self.assertNotContains(response, 'class="course-tags"')
+        self.assertNotContains(response, "<h2>")
 
     def test_tabs_and_search_keep_the_chosen_tags(self):
         response, _ = self.slugs(tab="all", tag=["exam-hsg", "group-a"])

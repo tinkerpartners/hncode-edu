@@ -16668,3 +16668,9 @@ msgstr "Di chuyển %(course)s: dùng phím mũi tên"
 
 msgid "Drag, or use the arrow keys"
 msgstr "Kéo, hoặc dùng phím mũi tên"
+
+msgid "Go to course"
+msgstr "Vào học"
+
+msgid "Open %(course)s"
+msgstr "Vào khoá %(course)s"

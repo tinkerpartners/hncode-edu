@@ -1025,32 +1025,6 @@
         overflow: hidden;
     }
 
-    // Exam, division, school level and region; each one filters the list.
-    .course-tags {
-        display: flex;
-        flex-wrap: wrap;
-        justify-content: center;
-        gap: 6px;
-        margin: 0 0 12px;
-        padding: 0;
-        list-style: none;
-
-        a {
-            display: inline-block;
-            padding: 2px 10px;
-            border: 1px solid rgba(127, 127, 127, 0.45);
-            border-radius: 999px;
-            color: inherit;
-            font-size: 0.8em;
-            line-height: 1.6;
-            text-decoration: none;
-
-            &:hover {
-                border-color: currentColor;
-            }
-        }
-    }
-
     .course-meta {
         display: flex;
         flex-wrap: wrap;
@@ -1743,5 +1717,156 @@
         background: rgba(127, 127, 127, 0.18);
         color: inherit;
         opacity: 1;
+    }
+}
+
+// Course card body on the course list: title, who runs it, progress, footer.
+// Left-aligned so names of different lengths line up; the footer keeps the
+// status and the way in on one line at the bottom of every card.
+.course-list-page .course-item {
+    position: relative;
+    text-align: left;
+
+    // "Featured" sits on the cover instead of crowding the footer.
+    .course-card-ribbon {
+        position: absolute;
+        top: calc(1em + 8px);
+        left: calc(1em + 8px);
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 3px 9px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.92);
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+        color: #9a6700;
+        font-size: 0.75em;
+        font-weight: 600;
+        pointer-events: none;
+    }
+
+    .course-card-footer .course-status--featured {
+        display: none;
+    }
+
+    .course-card-body {
+        display: flex;
+        flex: 1 1 auto;
+        flex-direction: column;
+        gap: 10px;
+        padding: 12px 4px 0;
+        min-width: 0;
+    }
+
+    .course-card-title {
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        min-height: 2.7em;
+        margin: 0;
+        color: inherit;
+        font-size: 1.02em;
+        font-weight: 700;
+        line-height: 1.35;
+        text-align: left;
+        text-decoration: none;
+
+        &:hover {
+            color: $theme_color;
+        }
+    }
+
+    .course-card-meta {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        font-size: 0.85em;
+        opacity: 0.8;
+    }
+
+    .course-card-meta-item {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+
+        > i {
+            width: 14px;
+            opacity: 0.7;
+            text-align: center;
+        }
+    }
+
+    .course-card-progress {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 0.8em;
+    }
+
+    .course-card-progress-track {
+        flex: 1 1 auto;
+        height: 6px;
+        border-radius: 999px;
+        background: rgba(127, 127, 127, 0.2);
+        overflow: hidden;
+    }
+
+    .course-card-progress-bar {
+        height: 100%;
+        border-radius: inherit;
+        background: #43a047;
+    }
+
+    .course-card-progress-value {
+        min-width: 2.8em;
+        font-weight: 600;
+        text-align: right;
+    }
+
+    .course-card-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-top: auto;
+        padding-top: 10px;
+        border-top: 1px solid rgba(127, 127, 127, 0.18);
+
+        .course-badges {
+            display: flex;
+            flex: 1 1 auto;
+            min-width: 0;
+            flex-wrap: wrap;
+            gap: 6px;
+            justify-content: flex-start;
+            margin: 0;
+        }
+
+        form {
+            margin: 0;
+        }
+    }
+
+    .course-card-open {
+        display: inline-flex;
+        flex: none;
+        align-items: center;
+        gap: 6px;
+        color: $theme_color;
+        font-size: 0.85em;
+        font-weight: 600;
+        text-decoration: none;
+        white-space: nowrap;
+
+        i {
+            transition: transform 0.15s ease;
+        }
+
+        &:hover i,
+        &:focus-visible i {
+            transform: translateX(3px);
+        }
     }
 }
