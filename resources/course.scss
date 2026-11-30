@@ -1631,12 +1631,6 @@
         }
     }
 
-    .course-sort-toolbar {
-        display: flex;
-        justify-content: flex-end;
-        margin: 0 0 8px;
-    }
-
     .course-sort-form {
         display: flex;
         flex-wrap: wrap;
@@ -1717,5 +1711,34 @@
 @media (max-width: 799px) {
     .course-list-page .course-tagbar-scroll {
         display: none;
+    }
+}
+
+// "Arrange" icon in the Search box header of the course list (admins only).
+.course-search-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.course-sort-start {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    color: inherit;
+    font-size: 0.95em;
+    opacity: 0.75;
+    text-decoration: none;
+    transition: background 0.15s ease, opacity 0.15s ease;
+
+    &:hover,
+    &:focus-visible {
+        background: rgba(127, 127, 127, 0.18);
+        color: inherit;
+        opacity: 1;
     }
 }

@@ -1,7 +1,7 @@
 {% extends "three-column-content.html" %}
 
 {% block three_col_media %}
-  <link rel="stylesheet" href="{{ static('course.css') }}?v=20261130b">
+  <link rel="stylesheet" href="{{ static('course.css') }}?v=20261130c">
   {% include "course/card-actions-style.html" %}
 {% endblock %}
 
@@ -46,13 +46,6 @@
   <div class="course-list-page">
     {% include "messages.html" %}
     {% include "course/tag_bar.html" %}
-    {% if can_sort and courses %}
-      <div class="course-sort-toolbar">
-        <a href="{{ sort_url }}" class="action-btn course-sort-start">
-          <i class="fa fa-sort" aria-hidden="true"></i> {{ _('Arrange') }}
-        </a>
-      </div>
-    {% endif %}
     {% if sorting and courses %}
       <form class="course-sort-form" method="post" action="{{ url('course_list_order') }}" data-course-sort-form>
         {% csrf_token %}
@@ -186,5 +179,5 @@
       </div>
     {% endif %}
   </div>
-  <script src="{{ static('course-list.js') }}?v=20261130b"></script>
+  <script src="{{ static('course-list.js') }}?v=20261130c"></script>
 {% endblock %}

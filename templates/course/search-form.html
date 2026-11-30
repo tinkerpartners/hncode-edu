@@ -1,5 +1,12 @@
 <div class="sidebox">
-  <h3><i class="fa fa-search"></i> {{ _('Search') }}</h3>
+  <h3 class="course-search-title">
+    <span><i class="fa fa-search"></i> {{ _('Search') }}</span>
+    {% if can_sort %}
+      <a href="{{ sort_url }}" class="course-sort-start" title="{{ _('Arrange') }}" aria-label="{{ _('Arrange') }}">
+        <i class="fa fa-sort-amount-down" aria-hidden="true"></i>
+      </a>
+    {% endif %}
+  </h3>
   <div class="sidebox-content">
     <form id="filter-form" name="form" action="" method="get">
       {% if current_tab %}
