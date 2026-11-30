@@ -556,6 +556,12 @@ class CoursePermissionMixin:
         return context
 
 
+# Colours of the exam chips (chip-color-0..9 in course.scss).
+CHIP_COLORS = 10
+# How long the Featured tab shows each exam before moving to the next.
+FEATURED_AUTOPLAY_MS = 5000
+
+
 class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
     model = Course
     template_name = "course/list.html"
@@ -686,16 +692,35 @@ class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
                 pk__in=courses, tags=self.exam
             ).count()
             tags.insert(0, self.exam)
+        # Colour by place among all listed exams, so an exam keeps its colour
+        # on every tab; it only moves when admins reorder the tags.
+        places = {
+            pk: index
+            for index, pk in enumerate(
+                CourseTag.objects.filter(kind=CourseTag.Kind.EXAM, is_listed=True)
+                .order_by("order", "name")
+                .values_list("pk", flat=True)
+            )
+        }
         return {
             "exams": [
                 {
                     "tag": tag,
                     "url": self.list_url(tag.slug),
                     "active": tag == self.exam,
+                    "color": places.get(tag.pk, tag.pk) % CHIP_COLORS,
                 }
                 for tag in tags
             ],
             "all_exams_url": self.list_url(),
+            # Featured, nothing chosen: the list walks through the exams.
+            "autoplay_ms": (
+                FEATURED_AUTOPLAY_MS
+                if self.current_tab == "featured"
+                and self.exam is None
+                and not self.sorting
+                else 0
+            ),
         }
 
     def get_context_data(self, **kwargs):

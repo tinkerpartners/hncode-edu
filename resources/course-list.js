@@ -168,6 +168,85 @@
         });
     }
 
+    // Featured tab with no exam chosen: every few seconds show the courses of
+    // the next exam (then "All" again) without reloading or changing the URL.
+    // Hovering or focusing the list pauses it; touching or clicking stops it.
+    function initAutoplay(bar) {
+        if (!bar || bar.dataset.autoplayReady) return;
+        bar.dataset.autoplayReady = '1';
+        var delay = Number(bar.dataset.autoplay);
+        var page = bar.closest('.course-list-page');
+        var results = page && page.querySelector('[data-course-results]');
+        var list = bar.querySelector('[data-tagbar-list]');
+        var chips = Array.prototype.slice.call(bar.querySelectorAll('.course-chip'));
+        if (!delay || !results || chips.length < 3) return;
+        var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+        var cache = {};
+        cache[chips[0].href] = results.innerHTML;
+        var index = 0, paused = false, stopped = false, timer = null;
+
+        function stop() {
+            stopped = true;
+            clearTimeout(timer);
+        }
+
+        function show(chip) {
+            chips.forEach(function (other) {
+                var on = other === chip;
+                other.classList.toggle('active', on);
+                if (on) other.setAttribute('aria-current', 'true');
+                else other.removeAttribute('aria-current');
+            });
+            var left = chip.getBoundingClientRect().left - list.getBoundingClientRect().left;
+            if (left < 0 || left + chip.offsetWidth > list.clientWidth) {
+                list.scrollTo({left: list.scrollLeft + left - 24, behavior: reduced ? 'auto' : 'smooth'});
+            }
+        }
+
+        function load(url) {
+            if (cache[url] !== undefined) return Promise.resolve(cache[url]);
+            return fetch(url, {credentials: 'same-origin'}).then(function (response) {
+                if (!response.ok) throw new Error(response.status);
+                return response.text();
+            }).then(function (html) {
+                var part = new DOMParser().parseFromString(html, 'text/html')
+                    .querySelector('[data-course-results]');
+                if (!part) throw new Error('no results');
+                cache[url] = part.innerHTML;
+                return cache[url];
+            });
+        }
+
+        function step() {
+            if (stopped) return;
+            if (!document.contains(bar)) return stop();
+            if (paused || document.hidden) return schedule();
+            index = (index + 1) % chips.length;
+            var chip = chips[index];
+            load(chip.href).then(function (html) {
+                if (stopped || !document.contains(bar)) return;
+                results.innerHTML = html;
+                show(chip);
+                schedule();
+            }).catch(stop);
+        }
+
+        function schedule() {
+            clearTimeout(timer);
+            timer = setTimeout(step, delay);
+        }
+
+        page.addEventListener('mouseenter', function () { paused = true; });
+        page.addEventListener('mouseleave', function () { paused = false; });
+        page.addEventListener('focusin', function () { paused = true; });
+        page.addEventListener('focusout', function () { paused = false; });
+        page.addEventListener('touchstart', stop, {passive: true});
+        page.addEventListener('click', stop);
+        schedule();
+    }
+
     Array.prototype.forEach.call(document.querySelectorAll('[data-tagbar-row]'), initTagRow);
+    initAutoplay(document.querySelector('.course-tagbar[data-autoplay]'));
     initSorting(document.querySelector('[data-course-sortable]'));
 })();

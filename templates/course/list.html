@@ -66,6 +66,8 @@
         <p class="course-sort-status" aria-live="polite" data-course-sort-status></p>
       </form>
     {% endif %}
+    {# Swapped in place by the Featured tab's exam autoplay (course-list.js). #}
+    <div data-course-results>
     {% if courses %}
       {% if current_tab in ('featured', 'interested') %}<h2>{{ title }}</h2>{% endif %}
       <div class="course-list{% if sorting %} is-sorting{% endif %}"{% if sorting %} data-course-sortable{% endif %}>
@@ -178,6 +180,7 @@
         {% endif %}
       </div>
     {% endif %}
+    </div>
   </div>
-  <script src="{{ static('course-list.js') }}?v=20261130d"></script>
+  <script src="{{ static('course-list.js') }}?v=20261130f"></script>
 {% endblock %}

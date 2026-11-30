@@ -72,6 +72,28 @@ class TagBarTests(CourseOrderBase):
         _, slugs = self.slugs(tab="all", tag=["exam-tht", "group-b"])
         self.assertEqual(slugs, ["tht-b"])
 
+    def test_an_exam_keeps_its_colour_on_every_tab(self):
+        colours = {}
+        for tab in ("all", "featured"):
+            response, _ = self.slugs(tab=tab, tag="exam-tht")
+            colours[tab] = {
+                item["tag"].slug: item["color"]
+                for item in response.context["tag_bar"]["exams"]
+            }
+        self.assertEqual(colours["all"]["exam-tht"], 1)
+        self.assertEqual(colours["featured"]["exam-tht"], 1)
+
+    def test_featured_walks_through_exams_only_when_none_is_chosen(self):
+        Course.objects.update(is_featured=True)
+        response, _ = self.slugs(tab="featured")
+        self.assertEqual(response.context["tag_bar"]["autoplay_ms"], 5000)
+        self.assertContains(response, 'data-autoplay="5000"')
+        response, _ = self.slugs(tab="featured", tag="exam-hsg")
+        self.assertNotContains(response, "data-autoplay")
+        response, _ = self.slugs(tab="all")
+        self.assertNotContains(response, "data-autoplay")
+        self.assertContains(response, "data-course-results")
+
     def test_hidden_tags_leave_the_bar_but_still_filter(self):
         CourseTag.objects.filter(pk=self.tht.pk).update(is_listed=False)
         response, _ = self.slugs(tab="all")
