@@ -60,15 +60,15 @@ class TagBarTests(CourseOrderBase):
         bar = response.context["tag_bar"]
         counts = {item["tag"].slug: item["tag"].course_count for item in bar["exams"]}
         self.assertEqual(counts, {"exam-hsg": 2, "exam-tht": 1})
-        self.assertEqual(bar["groups"], [])
         self.assertNotContains(response, 'class="course-tag-filter"')
-        self.assertNotContains(response, "?tab=all&amp;tag=region-hn&")
+        self.assertContains(response, "chip-color-0")
+        self.assertContains(response, "chip-color-1")
 
-    def test_division_row_only_has_divisions_of_the_chosen_exam(self):
+    def test_only_the_exam_row_shows_but_division_links_still_filter(self):
         response, slugs = self.slugs(tab="all", tag="exam-hsg")
-        groups = [item["tag"].slug for item in response.context["tag_bar"]["groups"]]
-        self.assertEqual(groups, ["group-a"])
         self.assertEqual(sorted(slugs), ["hsg-a1", "hsg-a2"])
+        self.assertNotIn("groups", response.context["tag_bar"])
+        self.assertNotContains(response, "?tab=all&amp;tag=exam-hsg&amp;tag=group-a")
         _, slugs = self.slugs(tab="all", tag=["exam-tht", "group-b"])
         self.assertEqual(slugs, ["tht-b"])
 

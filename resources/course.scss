@@ -1,3 +1,5 @@
+@use "sass:color";
+@use "sass:list";
 @use "vars" as *;
 
 .container {
@@ -1511,13 +1513,6 @@
         }
     }
 
-    .course-tagbar-label {
-        flex: none;
-        font-weight: 600;
-        font-size: 0.85em;
-        min-width: 4.5em;
-    }
-
     .course-tagbar-list {
         display: flex;
         flex: 1 1 auto;
@@ -1525,7 +1520,7 @@
         gap: 6px;
         min-width: 0;
         margin: 0;
-        padding: 2px 0;
+        padding: 4px 2px 8px;
         list-style: none;
         overflow-x: auto;
         scroll-snap-type: x proximity;
@@ -1542,34 +1537,75 @@
         }
     }
 
+    // Raised, one colour per exam; the chosen one is pressed in.
     .course-chip {
+        --chip: #546e7a;
+        --chip-dark: #37474f;
         display: inline-flex;
         align-items: center;
         gap: 6px;
-        padding: 4px 12px;
-        border: 1px solid rgba(127, 127, 127, 0.45);
-        border-radius: 999px;
-        color: inherit;
-        font-size: 0.85em;
-        line-height: 1.5;
+        margin: 0 0 4px;
+        padding: 6px 14px;
+        border: 0;
+        border-radius: 10px;
+        background: linear-gradient(180deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0) 55%), var(--chip);
+        box-shadow: 0 4px 0 var(--chip-dark), 0 6px 10px rgba(0, 0, 0, 0.18);
+        color: #fff;
+        font-size: 0.88em;
+        font-weight: 600;
+        line-height: 1.4;
         white-space: nowrap;
         text-decoration: none;
+        text-shadow: 0 1px 1px rgba(0, 0, 0, 0.25);
+        transform: translateY(0);
+        transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.12s ease;
 
         &:hover,
         &:focus-visible {
-            border-color: $theme_color;
+            color: #fff;
+            filter: brightness(1.08);
+            transform: translateY(-1px);
+            box-shadow: 0 5px 0 var(--chip-dark), 0 8px 14px rgba(0, 0, 0, 0.2);
+        }
+
+        &:focus-visible {
+            outline: 2px solid var(--chip-dark);
+            outline-offset: 3px;
+        }
+
+        &:active,
+        &.active {
+            transform: translateY(3px);
+            box-shadow: 0 1px 0 var(--chip-dark), inset 0 2px 4px rgba(0, 0, 0, 0.25);
         }
 
         &.active {
-            background: $theme_color;
-            border-color: $theme_color;
-            color: #fff;
+            outline: 3px solid rgba(255, 255, 255, 0.9);
+            outline-offset: -3px;
+        }
+    }
+
+    .chip-all {
+        --chip: #424242;
+        --chip-dark: #1f1f1f;
+    }
+
+    $chip-colors: #e53935, #fb8c00, #43a047, #00897b, #1e88e5, #3949ab, #8e24aa, #d81b60, #6d4c41, #0097a7;
+    @for $i from 1 through list.length($chip-colors) {
+        $chip-color: list.nth($chip-colors, $i);
+        .chip-color-#{$i - 1} {
+            --chip: #{$chip-color};
+            --chip-dark: #{color.scale($chip-color, $lightness: -32%)};
         }
     }
 
     .course-chip-count {
-        opacity: 0.75;
-        font-size: 0.9em;
+        min-width: 1.4em;
+        padding: 0 6px;
+        border-radius: 999px;
+        background: rgba(0, 0, 0, 0.22);
+        font-size: 0.85em;
+        text-align: center;
     }
 
     .course-tagbar-scroll,

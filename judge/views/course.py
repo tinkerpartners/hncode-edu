@@ -663,9 +663,15 @@ class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
         params.update(extra)
         return "?" + urlencode(params, doseq=True)
 
-    def _counted_tags(self, kind, courses, chosen):
+    def tag_bar(self):
+        """Exam tags with their course counts in this tab.
+
+        Divisions have no row of their own; a `?tag=` link to one (from a
+        card) still narrows the list.
+        """
+        courses = self.base_queryset().values("pk")
         tags = list(
-            CourseTag.objects.filter(kind=kind, is_listed=True)
+            CourseTag.objects.filter(kind=CourseTag.Kind.EXAM, is_listed=True)
             .annotate(
                 course_count=Count(
                     "courses", filter=Q(courses__in=courses), distinct=True
@@ -674,44 +680,23 @@ class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
             .filter(course_count__gt=0)
             .order_by("order", "name")
         )
-        # A chosen tag stays on the bar even when hidden or empty in this tab.
-        if chosen is not None and chosen not in tags:
-            chosen.course_count = courses.filter(tags=chosen).count()
-            tags.insert(0, chosen)
-        return tags
-
-    def tag_bar(self):
-        """Exam tags with their course counts; the exam's divisions once one is chosen."""
-        courses = self.base_queryset().values("pk")
-        group = next(
-            (t for t in self.selected_tags if t.kind == CourseTag.Kind.GROUP), None
-        )
-        exams = [
-            {
-                "tag": tag,
-                "url": self.list_url(tag.slug),
-                "active": tag == self.exam,
-            }
-            for tag in self._counted_tags(CourseTag.Kind.EXAM, courses, self.exam)
-        ]
-        bar = {
-            "exams": exams,
-            "all_exams_url": self.list_url(),
-            "groups": [],
-        }
-        if self.exam is not None:
-            in_exam = self.base_queryset().filter(tags=self.exam).values("pk")
-            bar["all_groups_url"] = self.list_url(self.exam.slug)
-            bar["groups"] = [
+        # A chosen exam stays on the bar even when hidden or empty in this tab.
+        if self.exam is not None and self.exam not in tags:
+            self.exam.course_count = Course.objects.filter(
+                pk__in=courses, tags=self.exam
+            ).count()
+            tags.insert(0, self.exam)
+        return {
+            "exams": [
                 {
                     "tag": tag,
-                    "url": self.list_url(self.exam.slug, tag.slug),
-                    "active": tag == group,
+                    "url": self.list_url(tag.slug),
+                    "active": tag == self.exam,
                 }
-                for tag in self._counted_tags(CourseTag.Kind.GROUP, in_exam, group)
-            ]
-            bar["group"] = group
-        return bar
+                for tag in tags
+            ],
+            "all_exams_url": self.list_url(),
+        }
 
     def get_context_data(self, **kwargs):
         context = super(CourseList, self).get_context_data(**kwargs)
