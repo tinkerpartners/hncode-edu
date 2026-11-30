@@ -1,7 +1,7 @@
 {% extends "course/base.html" %}
 
 {% block two_col_media %}
-  <link rel="stylesheet" href="{{ static('course.css') }}?v=20261125b">
+  <link rel="stylesheet" href="{{ static('course.css') }}?v=20261130">
   {% include "course/card-actions-style.html" %}
 {% endblock %}
 
@@ -45,8 +45,14 @@
     </div>
     {% if lessons %}
       <br>
-      <h3 class="course-content-title">{{_("Lessons")}}</h3>
-      <ul class="lesson-list">
+      <div class="course-section-heading">
+        <h3 class="course-content-title">{{_("Lessons")}}</h3>
+        <button type="button" class="order-flip-btn" data-order-flip="lessons" aria-pressed="false"
+                title="{{ _('Reverse the order') }}" aria-label="{{ _('Reverse the order of %(list)s', list=_('Lessons')) }}">
+          <i class="fa fa-sort-amount-down" aria-hidden="true"></i>
+        </button>
+      </div>
+      <ul class="lesson-list" data-order-list="lessons">
         {% for lesson in lessons %}
           {% set is_locked = lesson_lock_status.get(lesson.id, false) %}
           {% set progress = lesson_progress[lesson.id] %}
@@ -102,7 +108,13 @@
     {% endif %}
     {% if course_contests %}
       <br>
-      <h3 class="course-content-title">{{_("Contests")}}</h3>
+      <div class="course-section-heading">
+        <h3 class="course-content-title">{{_("Contests")}}</h3>
+        <button type="button" class="order-flip-btn" data-order-flip="contests" aria-pressed="false"
+                title="{{ _('Reverse the order') }}" aria-label="{{ _('Reverse the order of %(list)s', list=_('Contests')) }}">
+          <i class="fa fa-sort-amount-down" aria-hidden="true"></i>
+        </button>
+      </div>
       <br>
       <table class="table striped">
         <thead>
@@ -115,7 +127,7 @@
             <th>{{_("Score")}}</th>
           </tr>
         </thead>
-        <tbody>
+        <tbody data-order-list="contests">
           {% for course_contest in course_contests %}
             {% set contest = course_contest.contest %}
             {% set progress = contest_progress[course_contest.id] %}
@@ -171,4 +183,46 @@
       </span>
     </h3>
   </div>
+  {# Each viewer may list lessons and contests last-first; remembered per
+     course in this browser only. Teachers' order and numbering stay as set. #}
+  <script>
+    (function () {
+      // Not currentScript: AJAX navigation runs this script without it.
+      var page = document.querySelector('.course-detail-page');
+      if (!page) return;
+      var prefix = 'hncode:course-order:{{ course.id }}:';
+      function read(key) {
+        try { return window.localStorage.getItem(prefix + key) === 'desc'; } catch (e) { return false; }
+      }
+      function write(key, reversed) {
+        try {
+          if (reversed) window.localStorage.setItem(prefix + key, 'desc');
+          else window.localStorage.removeItem(prefix + key);
+        } catch (e) {}
+      }
+      function show(button, list, reversed) {
+        if ((list.dataset.reversed === '1') !== reversed) {
+          Array.prototype.slice.call(list.children).reverse().forEach(function (child) {
+            list.appendChild(child);
+          });
+          list.dataset.reversed = reversed ? '1' : '';
+        }
+        button.setAttribute('aria-pressed', String(reversed));
+        button.classList.toggle('is-reversed', reversed);
+        var icon = button.querySelector('i');
+        icon.className = 'fa ' + (reversed ? 'fa-sort-amount-up' : 'fa-sort-amount-down');
+      }
+      Array.prototype.forEach.call(page.querySelectorAll('[data-order-flip]'), function (button) {
+        var key = button.dataset.orderFlip;
+        var list = page.querySelector('[data-order-list="' + key + '"]');
+        if (!list) return;
+        show(button, list, read(key));
+        button.addEventListener('click', function () {
+          var reversed = button.getAttribute('aria-pressed') !== 'true';
+          show(button, list, reversed);
+          write(key, reversed);
+        });
+      });
+    })();
+  </script>
 {% endblock %}
