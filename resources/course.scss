@@ -1531,8 +1531,12 @@
             display: none;
         }
 
+        // Site-wide list rules fix the item height and would cut the 3D edge.
         li {
+            display: flex;
             flex: none;
+            height: auto;
+            margin: 0;
             scroll-snap-align: start;
         }
     }
@@ -1557,6 +1561,8 @@
         white-space: nowrap;
         text-decoration: none;
         text-shadow: 0 1px 1px rgba(0, 0, 0, 0.25);
+        text-transform: none;
+        letter-spacing: normal;
         transform: translateY(0);
         transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.12s ease;
 

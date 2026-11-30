@@ -1,7 +1,7 @@
 {# Exam chips with their course counts. Each chip is a shareable link. #}
 {% if tag_bar and tag_bar.exams %}
   {% set any_active = tag_bar.exams|selectattr('active')|list %}
-  <nav class="course-tagbar" aria-label="{{ _('Filter courses by exam') }}">
+  <div class="course-tagbar" role="navigation" aria-label="{{ _('Filter courses by exam') }}">
     <div class="course-tagbar-row" data-tagbar-row>
       <button type="button" class="course-tagbar-scroll" data-scroll="-1" aria-label="{{ _('Scroll left') }}" hidden>
         <i class="fa fa-chevron-left" aria-hidden="true"></i>
@@ -23,5 +23,5 @@
       </button>
       <button type="button" class="course-tagbar-more" data-more="{{ _('See more') }}" data-less="{{ _('See less') }}" aria-expanded="false" hidden>{{ _('See more') }}</button>
     </div>
-  </nav>
+  </div>
 {% endif %}

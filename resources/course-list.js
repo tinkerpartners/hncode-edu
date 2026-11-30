@@ -54,8 +54,11 @@
         resizeUpdates.push({row: row, update: update});
         // Show the chosen chip even when it sits far along the row.
         var active = list.querySelector('.course-chip.active');
-        if (active && active.offsetLeft > list.clientWidth) {
-            list.scrollLeft = active.offsetLeft - list.clientWidth / 3;
+        if (active) {
+            var right = active.getBoundingClientRect().right - list.getBoundingClientRect().left;
+            if (right > list.clientWidth) {
+                list.scrollLeft += right - list.clientWidth * 2 / 3;
+            }
         }
         update();
     }
