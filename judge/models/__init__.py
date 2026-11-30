@@ -79,6 +79,7 @@ from judge.models.course import (
     Course,
     CourseRole,
     CourseTag,
+    CourseTagOrder,
     CourseLesson,
     CourseLessonProblem,
     CourseContest,

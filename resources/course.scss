@@ -1485,3 +1485,195 @@
         > .select2-container { width: 100% !important; max-width: 100%; }
     }
 }
+
+// Course list: exam / division tag bar and the admins' arrange mode.
+.course-list-page {
+    .course-tagbar {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin: 0 0 12px;
+    }
+
+    .course-tagbar-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+
+        &.expanded {
+            align-items: flex-start;
+
+            .course-tagbar-list {
+                flex-wrap: wrap;
+                overflow-x: visible;
+            }
+        }
+    }
+
+    .course-tagbar-label {
+        flex: none;
+        font-weight: 600;
+        font-size: 0.85em;
+        min-width: 4.5em;
+    }
+
+    .course-tagbar-list {
+        display: flex;
+        flex: 1 1 auto;
+        flex-wrap: nowrap;
+        gap: 6px;
+        min-width: 0;
+        margin: 0;
+        padding: 2px 0;
+        list-style: none;
+        overflow-x: auto;
+        scroll-snap-type: x proximity;
+        scrollbar-width: none;
+        -webkit-overflow-scrolling: touch;
+
+        &::-webkit-scrollbar {
+            display: none;
+        }
+
+        li {
+            flex: none;
+            scroll-snap-align: start;
+        }
+    }
+
+    .course-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 12px;
+        border: 1px solid rgba(127, 127, 127, 0.45);
+        border-radius: 999px;
+        color: inherit;
+        font-size: 0.85em;
+        line-height: 1.5;
+        white-space: nowrap;
+        text-decoration: none;
+
+        &:hover,
+        &:focus-visible {
+            border-color: $theme_color;
+        }
+
+        &.active {
+            background: $theme_color;
+            border-color: $theme_color;
+            color: #fff;
+        }
+    }
+
+    .course-chip-count {
+        opacity: 0.75;
+        font-size: 0.9em;
+    }
+
+    .course-tagbar-scroll,
+    .course-tagbar-more {
+        flex: none;
+        border: 1px solid rgba(127, 127, 127, 0.45);
+        border-radius: 999px;
+        background: transparent;
+        color: inherit;
+        cursor: pointer;
+        font-size: 0.8em;
+        padding: 4px 10px;
+
+        &:disabled {
+            opacity: 0.35;
+            cursor: default;
+        }
+    }
+
+    .course-sort-toolbar {
+        display: flex;
+        justify-content: flex-end;
+        margin: 0 0 8px;
+    }
+
+    .course-sort-form {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px 16px;
+        padding: 10px 12px;
+        border: 1px dashed $theme_color;
+        border-radius: 8px;
+        margin: 0 0 8px;
+    }
+
+    .course-sort-hint {
+        flex: 1 1 260px;
+        margin: 0;
+        font-size: 0.9em;
+    }
+
+    .course-sort-actions {
+        display: flex;
+        gap: 8px;
+    }
+
+    .course-sort-status {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        white-space: nowrap;
+    }
+
+    .course-list.is-sorting {
+        .course-item {
+            cursor: grab;
+
+            &.dragging {
+                opacity: 0.4;
+            }
+        }
+    }
+
+    .course-sort-controls {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin: 0 0 8px;
+    }
+
+    .course-sort-handle {
+        border: 1px solid rgba(127, 127, 127, 0.45);
+        border-radius: 6px;
+        background: transparent;
+        color: inherit;
+        cursor: grab;
+        padding: 4px 10px;
+
+        &:focus-visible {
+            outline: 2px solid $theme_color;
+            outline-offset: 2px;
+        }
+    }
+
+    .course-sort-position {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 0.85em;
+
+        input {
+            width: 4.5em;
+        }
+    }
+}
+
+// Phones swipe the rows; the arrow buttons only help with a mouse.
+@media (max-width: 799px) {
+    .course-list-page .course-tagbar-scroll {
+        display: none;
+    }
+}

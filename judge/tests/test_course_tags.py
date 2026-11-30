@@ -120,11 +120,11 @@ class CourseListTagTests(TestCase):
         _, slugs = self.listed(tag="nope")
         self.assertEqual(sorted(slugs), ["both", "exam-only", "untagged"])
 
-    def test_filters_and_cards_show_the_tags(self):
+    def test_bar_lists_exams_and_cards_show_the_tags(self):
         response, _ = self.listed()
-        kinds = [kind for kind, _, _ in response.context["tag_filters"]]
-        self.assertEqual(kinds, ["exam", "region"])
-        self.assertContains(response, 'name="tag"', count=2)
+        exams = response.context["tag_bar"]["exams"]
+        self.assertEqual([item["tag"].slug for item in exams], ["exam-hsg"])
+        self.assertEqual(exams[0]["tag"].course_count, 2)
         self.assertContains(response, 'class="course-tags"', count=2)
         self.assertContains(response, "?tab=all&amp;tag=region-ha-noi")
 

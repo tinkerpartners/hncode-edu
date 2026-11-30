@@ -7,7 +7,7 @@ from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.auth.views import redirect_to_login
 from django.core.exceptions import ObjectDoesNotExist, PermissionDenied, ValidationError
-from django.db.models import Max, Sum, Q
+from django.db.models import Count, Max, Sum, Q
 from django.db import transaction
 from django.forms import (
     inlineformset_factory,
@@ -15,7 +15,13 @@ from django.forms import (
     modelformset_factory,
 )
 from django.core.files.uploadedfile import UploadedFile
-from django.http import Http404, HttpResponse, HttpResponseRedirect, JsonResponse
+from django.http import (
+    Http404,
+    HttpResponse,
+    HttpResponseBadRequest,
+    HttpResponseRedirect,
+    JsonResponse,
+)
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.defaultfilters import floatformat
 from django.urls import reverse_lazy, reverse
@@ -58,6 +64,13 @@ from judge.models.course import CourseJoinRequest, RoleInCourse, EDITABLE_ROLES
 from judge.models.submission import (
     BEST_SUBMISSION_ORDER,
     best_submission_order_annotations,
+)
+from judge.utils.course_order import (
+    MAX_SORTED_COURSES,
+    can_order_courses,
+    exam_tag,
+    order_courses,
+    save_course_order,
 )
 from judge.utils.grades_version import cached_grades_version
 from judge.utils.grades_export import grades_workbook
@@ -552,6 +565,8 @@ class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
     # Views built on this list that pick their own courses turn the tag filter off.
     tag_filtering = True
     selected_tags = ()
+    exam = None
+    sorting = False
 
     def get(self, request, *args, **kwargs):
         default_tab = "my" if request.user.is_authenticated else "joinable"
@@ -565,9 +580,34 @@ class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
             {slug.strip()[:100] for slug in request.GET.getlist("tag") if slug.strip()}
         )[:8]
         self.selected_tags = list(CourseTag.objects.filter(slug__in=self.tag_slugs))
+        self.exam = exam_tag(self.selected_tags)
+        self.sorting = (
+            request.GET.get("sort") == "1"
+            and self.tag_filtering
+            and self.current_tab in self.ORDERED_TABS
+            and can_order_courses(request.user)
+        )
         return super().get(request, *args, **kwargs)
 
+    # Tabs listed in the admins' order; My Courses keeps newest first.
+    ORDERED_TABS = ("featured", "all", "joinable")
+
+    def get_paginate_by(self, queryset):
+        # Arranging needs every course of the list on one page.
+        return MAX_SORTED_COURSES if self.sorting else self.paginate_by
+
     def get_queryset(self):
+        queryset = self.base_queryset()
+        for tag in self.selected_tags:
+            queryset = queryset.filter(tags=tag)
+        if self.current_tab in self.ORDERED_TABS:
+            queryset = order_courses(queryset, self.exam)
+        else:
+            queryset = queryset.order_by("-id")
+        return queryset.prefetch_related("organizations", "tags")
+
+    def base_queryset(self):
+        """Courses of the tab, after the search but before the tags."""
         profile = self.request.profile if self.request.user.is_authenticated else None
 
         if self.current_tab == "my":
@@ -609,28 +649,69 @@ class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
                 Q(name__icontains=self.search_query)
                 | Q(slug__icontains=self.search_query)
             )
-        for tag in self.selected_tags:
-            queryset = queryset.filter(tags=tag)
+        return queryset
 
-        ordering = (
-            ("featured_order", "name", "-id")
-            if self.current_tab == "featured"
-            else ("-id",)
-        )
-        return queryset.order_by(*ordering).prefetch_related("organizations", "tags")
+    def list_url(self, *tag_slugs, **extra):
+        """This list with other tags; keeps the tab, search and role filter."""
+        params = {"tab": self.current_tab}
+        if self.search_query:
+            params["search"] = self.search_query
+        if self.role_filter:
+            params["role_filter"] = self.role_filter
+        if tag_slugs:
+            params["tag"] = list(tag_slugs)
+        params.update(extra)
+        return "?" + urlencode(params, doseq=True)
 
-    def tag_filters(self):
-        """Kinds of tag that some course carries, each with its tags, for the filter form."""
-        used = (
-            CourseTag.objects.filter(courses__isnull=False)
-            .distinct()
-            .order_by("kind", "order", "name")
+    def _counted_tags(self, kind, courses, chosen):
+        tags = list(
+            CourseTag.objects.filter(kind=kind, is_listed=True)
+            .annotate(
+                course_count=Count(
+                    "courses", filter=Q(courses__in=courses), distinct=True
+                )
+            )
+            .filter(course_count__gt=0)
+            .order_by("order", "name")
         )
-        by_kind = {kind: [] for kind in CourseTag.Kind.values}
-        for tag in used:
-            by_kind[tag.kind].append(tag)
-        labels = dict(CourseTag.Kind.choices)
-        return [(kind, labels[kind], tags) for kind, tags in by_kind.items() if tags]
+        # A chosen tag stays on the bar even when hidden or empty in this tab.
+        if chosen is not None and chosen not in tags:
+            chosen.course_count = courses.filter(tags=chosen).count()
+            tags.insert(0, chosen)
+        return tags
+
+    def tag_bar(self):
+        """Exam tags with their course counts; the exam's divisions once one is chosen."""
+        courses = self.base_queryset().values("pk")
+        group = next(
+            (t for t in self.selected_tags if t.kind == CourseTag.Kind.GROUP), None
+        )
+        exams = [
+            {
+                "tag": tag,
+                "url": self.list_url(tag.slug),
+                "active": tag == self.exam,
+            }
+            for tag in self._counted_tags(CourseTag.Kind.EXAM, courses, self.exam)
+        ]
+        bar = {
+            "exams": exams,
+            "all_exams_url": self.list_url(),
+            "groups": [],
+        }
+        if self.exam is not None:
+            in_exam = self.base_queryset().filter(tags=self.exam).values("pk")
+            bar["all_groups_url"] = self.list_url(self.exam.slug)
+            bar["groups"] = [
+                {
+                    "tag": tag,
+                    "url": self.list_url(self.exam.slug, tag.slug),
+                    "active": tag == group,
+                }
+                for tag in self._counted_tags(CourseTag.Kind.GROUP, in_exam, group)
+            ]
+            bar["group"] = group
+        return bar
 
     def get_context_data(self, **kwargs):
         context = super(CourseList, self).get_context_data(**kwargs)
@@ -644,8 +725,21 @@ class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
         context["current_tab"] = self.current_tab
         context["search_query"] = self.search_query
         context["role_filter"] = self.role_filter
-        context["tag_filters"] = self.tag_filters() if self.tag_filtering else []
+        context["tag_bar"] = self.tag_bar() if self.tag_filtering else None
         context["selected_tag_slugs"] = {tag.slug for tag in self.selected_tags}
+        tag_slugs = [tag.slug for tag in self.selected_tags]
+        context["tag_query"] = urlencode({"tag": tag_slugs}, doseq=True)
+        context["sorting"] = self.sorting
+        context["can_sort"] = (
+            not self.sorting
+            and self.tag_filtering
+            and self.current_tab in self.ORDERED_TABS
+            and can_order_courses(self.request.user)
+        )
+        if context["can_sort"] or self.sorting:
+            context["sort_url"] = self.list_url(*tag_slugs, sort="1")
+            context["unsorted_url"] = self.list_url(*tag_slugs)
+            context["sort_exam"] = self.exam
         course_ids = [course.pk for course in context["courses"]]
         if self.request.profile and course_ids:
             context["interested_course_ids"] = set(
@@ -695,6 +789,38 @@ class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
         context = self.get_course_context_data(context)
 
         return context
+
+
+class CourseOrderSave(View):
+    """Save the order an admin arranged on the course list, in one go."""
+
+    http_method_names = ["post"]
+
+    def post(self, request):
+        if not can_order_courses(request.user):
+            raise PermissionDenied()
+        try:
+            course_ids = [int(raw) for raw in request.POST.getlist("course")]
+        except ValueError:
+            return HttpResponseBadRequest()
+        if not course_ids or len(course_ids) > MAX_SORTED_COURSES:
+            return HttpResponseBadRequest()
+        exam = None
+        if request.POST.get("exam"):
+            exam = get_object_or_404(
+                CourseTag, slug=request.POST["exam"], kind=CourseTag.Kind.EXAM
+            )
+        save_course_order(course_ids, exam)
+        messages.success(request, _("The course order has been saved."))
+
+        target = request.POST.get("next", "")
+        if not url_has_allowed_host_and_scheme(
+            target,
+            allowed_hosts={request.get_host()},
+            require_https=request.is_secure(),
+        ):
+            target = reverse("course_list")
+        return HttpResponseRedirect(target)
 
 
 class CourseAdd(CoursePermissionMixin, LoginRequiredMixin, TitleMixin, CreateView):

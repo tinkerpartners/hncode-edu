@@ -1,0 +1,34 @@
+{# Exam chips, then the chosen exam's divisions. Each chip is a shareable link. #}
+{% macro tag_row(label, all_url, all_active, items, row_class) %}
+  <div class="course-tagbar-row {{ row_class }}" data-tagbar-row>
+    <span class="course-tagbar-label">{{ label }}</span>
+    <button type="button" class="course-tagbar-scroll" data-scroll="-1" aria-label="{{ _('Scroll left') }}" hidden>
+      <i class="fa fa-chevron-left" aria-hidden="true"></i>
+    </button>
+    <ul class="course-tagbar-list" data-tagbar-list>
+      <li>
+        <a href="{{ all_url }}" class="course-chip{% if all_active %} active{% endif %}"{% if all_active %} aria-current="true"{% endif %}>{{ _('All') }}</a>
+      </li>
+      {% for item in items %}
+        <li>
+          <a href="{{ item.url }}" class="course-chip{% if item.active %} active{% endif %}"{% if item.active %} aria-current="true"{% endif %}>
+            {{ item.tag.name }} <span class="course-chip-count">{{ item.tag.course_count }}</span>
+          </a>
+        </li>
+      {% endfor %}
+    </ul>
+    <button type="button" class="course-tagbar-scroll" data-scroll="1" aria-label="{{ _('Scroll right') }}" hidden>
+      <i class="fa fa-chevron-right" aria-hidden="true"></i>
+    </button>
+    <button type="button" class="course-tagbar-more" data-more="{{ _('See more') }}" data-less="{{ _('See less') }}" aria-expanded="false" hidden>{{ _('See more') }}</button>
+  </div>
+{% endmacro %}
+
+{% if tag_bar and tag_bar.exams %}
+  <nav class="course-tagbar" aria-label="{{ _('Filter courses by exam') }}">
+    {{ tag_row(_('Exam'), tag_bar.all_exams_url, not tag_bar.exams|selectattr('active')|list, tag_bar.exams, 'exams') }}
+    {% if tag_bar.groups %}
+      {{ tag_row(_('Division'), tag_bar.all_groups_url, not tag_bar.group, tag_bar.groups, 'groups') }}
+    {% endif %}
+  </nav>
+{% endif %}

@@ -1,7 +1,7 @@
 {% extends "three-column-content.html" %}
 
 {% block three_col_media %}
-  <link rel="stylesheet" href="{{ static('course.css') }}?v=20261127">
+  <link rel="stylesheet" href="{{ static('course.css') }}?v=20261130">
   {% include "course/card-actions-style.html" %}
 {% endblock %}
 
@@ -13,10 +13,6 @@
 
       function prep_form() {
         $search.prop('disabled', !$search.val());
-        // Leave unused tag filters out of the address.
-        $form.find('select.course-tag-filter').each(function () {
-          $(this).prop('disabled', !this.value);
-        });
       }
 
       function clean_submit() {
@@ -32,7 +28,6 @@
       $('#go').click(clean_submit);
 
       $('#role_filter').select2();
-      $('select.course-tag-filter').select2({width: '100%'}).on('change', clean_submit);
     });
   </script>
 {% endblock %}
@@ -49,11 +44,53 @@
 
 {% block middle_content %}
   <div class="course-list-page">
+    {% include "messages.html" %}
+    {% include "course/tag_bar.html" %}
+    {% if can_sort and courses %}
+      <div class="course-sort-toolbar">
+        <a href="{{ sort_url }}" class="action-btn course-sort-start">
+          <i class="fa fa-sort" aria-hidden="true"></i> {{ _('Arrange') }}
+        </a>
+      </div>
+    {% endif %}
+    {% if sorting and courses %}
+      <form class="course-sort-form" method="post" action="{{ url('course_list_order') }}" data-course-sort-form>
+        {% csrf_token %}
+        <input type="hidden" name="next" value="{{ url('course_list') }}{{ unsorted_url }}">
+        {% if sort_exam %}<input type="hidden" name="exam" value="{{ sort_exam.slug }}">{% endif %}
+        <p class="course-sort-hint">
+          {% if sort_exam %}
+            {{ _('Arranging the order inside %(exam)s.', exam=sort_exam.name) }}
+          {% else %}
+            {{ _('Arranging the shared order of the course lists.') }}
+          {% endif %}
+          {{ _('Drag a card, type its position, or focus the handle and use the arrow keys.') }}
+        </p>
+        <div class="course-sort-actions">
+          <button type="submit" class="action-btn">{{ _('Save order') }}</button>
+          <a href="{{ unsorted_url }}" class="action-btn background-white">{{ _('Cancel') }}</a>
+        </div>
+        <p class="course-sort-status" aria-live="polite" data-course-sort-status></p>
+      </form>
+    {% endif %}
     {% if courses %}
       {% if current_tab in ('featured', 'interested') %}<h2>{{ title }}</h2>{% endif %}
-      <div class="course-list">
+      <div class="course-list{% if sorting %} is-sorting{% endif %}"{% if sorting %} data-course-sortable{% endif %}>
         {% for course in courses %}
-          <div class="course-item">
+          <div class="course-item" data-course-id="{{ course.id }}"{% if sorting %} draggable="true"{% endif %}>
+            {% if sorting %}
+              <div class="course-sort-controls">
+                <button type="button" class="course-sort-handle" data-course-sort-handle
+                        aria-label="{{ _('Move %(course)s: use the arrow keys', course=course.name) }}"
+                        title="{{ _('Drag, or use the arrow keys') }}">
+                  <i class="fa fa-grip-vertical" aria-hidden="true"></i>
+                </button>
+                <label class="course-sort-position">
+                  <span>{{ _('No.') }}</span>
+                  <input type="number" min="1" max="{{ courses|length }}" value="{{ loop.index }}" data-course-sort-position>
+                </label>
+              </div>
+            {% endif %}
             {% include "course/card-cover.html" %}
 
             <div class="course-content">
@@ -74,12 +111,6 @@
                     <li><a href="?{{ {'tab': current_tab, 'tag': tag.slug}|urlencode }}" data-kind="{{ tag.kind }}">{{ tag.name }}</a></li>
                   {% endfor %}
                 </ul>
-              {% endif %}
-
-              {% if course.about %}
-                <div class="course-description">
-                  {{ course.about|truncatewords(25) }}
-                </div>
               {% endif %}
 
               <div class="course-meta">
@@ -128,7 +159,7 @@
         {% endfor %}
       </div>
 
-      {% if page_obj and page_obj.num_pages > 1 %}
+      {% if page_obj and page_obj.num_pages > 1 and not sorting %}
         <div class="pagination-wrapper">
           {% include "list-pages.html" %}
         </div>
@@ -155,4 +186,5 @@
       </div>
     {% endif %}
   </div>
+  <script src="{{ static('course-list.js') }}?v=20261130"></script>
 {% endblock %}

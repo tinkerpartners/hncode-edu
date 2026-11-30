@@ -16611,3 +16611,60 @@ msgstr "Đưa test sang cột thứ ba"
 
 msgid "When you finish or time is up"
 msgstr "Khi bạn kết thúc hoặc hết giờ"
+
+msgid "show in the filter bar"
+msgstr "hiện trên thanh lọc"
+
+msgid "Off: the tag stays on courses but is left out of the filter bar."
+msgstr "Tắt: nhãn vẫn gắn trên khoá học nhưng không hiện trên thanh lọc."
+
+msgid "Course lists go from the smallest number; 0 means no number yet and comes after the numbered courses."
+msgstr "Danh sách khoá học xếp từ số nhỏ nhất; 0 là chưa có số, xếp sau các khoá đã có số."
+
+msgid "Arrange the order of courses"
+msgstr "Sắp xếp thứ tự khoá học"
+
+msgid "course order in an exam"
+msgstr "thứ tự khoá học trong kỳ thi"
+
+msgid "course orders in exams"
+msgstr "thứ tự khoá học theo kỳ thi"
+
+msgid "The course order has been saved."
+msgstr "Đã lưu thứ tự khoá học."
+
+msgid "Scroll left"
+msgstr "Cuộn sang trái"
+
+msgid "Scroll right"
+msgstr "Cuộn sang phải"
+
+msgid "See more"
+msgstr "Xem thêm"
+
+msgid "See less"
+msgstr "Thu gọn"
+
+msgid "Filter courses by exam"
+msgstr "Lọc khoá học theo kỳ thi"
+
+msgid "Arrange"
+msgstr "Sắp xếp"
+
+msgid "Arranging the order inside %(exam)s."
+msgstr "Đang sắp xếp thứ tự trong %(exam)s."
+
+msgid "Arranging the shared order of the course lists."
+msgstr "Đang sắp xếp thứ tự chung của các danh sách khoá học."
+
+msgid "Drag a card, type its position, or focus the handle and use the arrow keys."
+msgstr "Kéo thẻ, gõ số thứ tự, hoặc chọn tay kéo rồi dùng phím mũi tên."
+
+msgid "Save order"
+msgstr "Lưu thứ tự"
+
+msgid "Move %(course)s: use the arrow keys"
+msgstr "Di chuyển %(course)s: dùng phím mũi tên"
+
+msgid "Drag, or use the arrow keys"
+msgstr "Kéo, hoặc dùng phím mũi tên"

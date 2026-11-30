@@ -46,6 +46,11 @@ class CourseTag(models.Model):
         max_length=10, choices=Kind.choices, db_index=True, verbose_name=_("tag kind")
     )
     order = models.PositiveSmallIntegerField(default=0, verbose_name=_("order"))
+    is_listed = models.BooleanField(
+        default=True,
+        verbose_name=_("show in the filter bar"),
+        help_text=_("Off: the tag stays on courses but is left out of the filter bar."),
+    )
 
     class Meta:
         ordering = ("kind", "order", "name")
@@ -122,11 +127,17 @@ class Course(models.Model):
     tags = models.ManyToManyField(
         CourseTag, blank=True, related_name="courses", verbose_name=_("course tags")
     )
-    featured_order = models.PositiveSmallIntegerField(
+    featured_order = models.PositiveIntegerField(
         default=0,
-        verbose_name=_("featured order"),
-        help_text=_("Featured courses are listed from the smallest number."),
+        verbose_name=_("display order"),
+        help_text=_(
+            "Course lists go from the smallest number; 0 means no number yet "
+            "and comes after the numbered courses."
+        ),
     )
+
+    class Meta:
+        permissions = (("order_courses", _("Arrange the order of courses")),)
 
     def __str__(self):
         return self.name
@@ -395,6 +406,42 @@ class CourseRole(models.Model):
 
     class Meta:
         unique_together = ("course", "user")
+
+
+class CourseTagOrder(models.Model):
+    """Where a course sits in the list while one exam tag is chosen.
+
+    Kept apart from `Course.tags` so the plain many-to-many (and its admin
+    autocomplete) stays as it is. Courses of the exam without a row come after
+    the numbered ones, by name.
+    """
+
+    tag = models.ForeignKey(
+        CourseTag,
+        on_delete=models.CASCADE,
+        related_name="course_orders",
+        verbose_name=_("course tag"),
+    )
+    course = models.ForeignKey(
+        Course,
+        on_delete=models.CASCADE,
+        related_name="tag_orders",
+        verbose_name=_("course"),
+    )
+    order = models.PositiveIntegerField(verbose_name=_("order"))
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("tag", "course"), name="course_tag_order_unique"
+            )
+        ]
+        ordering = ("tag", "order")
+        verbose_name = _("course order in an exam")
+        verbose_name_plural = _("course orders in exams")
+
+    def __str__(self):
+        return f"{self.tag.name}: {self.course.name} ({self.order})"
 
 
 class CourseJoinRequest(models.Model):

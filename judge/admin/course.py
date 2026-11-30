@@ -76,11 +76,23 @@ class CourseAdmin(admin.ModelAdmin):
 
 
 class CourseTagAdmin(admin.ModelAdmin):
-    list_display = ("name", "kind", "order", "slug")
-    list_editable = ("order",)
-    list_filter = ("kind",)
+    # `order` sorts the chips of the course filter bar; `is_listed` hides one.
+    list_display = ("name", "kind", "order", "is_listed", "slug")
+    list_editable = ("order", "is_listed")
+    list_filter = ("kind", "is_listed")
     search_fields = ("name", "slug")
     prepopulated_fields = {"slug": ("name",)}
+
+
+class CourseTagOrderAdmin(admin.ModelAdmin):
+    """Order of courses inside one exam; normally set from the course list."""
+
+    list_display = ("tag", "course", "order")
+    list_editable = ("order",)
+    list_filter = ("tag",)
+    list_select_related = ("tag", "course")
+    search_fields = ("course__name", "course__slug", "tag__name")
+    autocomplete_fields = ("tag", "course")
 
 
 class CourseLessonPrerequisiteAdmin(admin.ModelAdmin):
