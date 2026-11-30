@@ -1,7 +1,7 @@
 {% extends "three-column-content.html" %}
 
 {% block three_col_media %}
-  <link rel="stylesheet" href="{{ static('course.css') }}?v=20261130f">
+  <link rel="stylesheet" href="{{ static('course.css') }}?v=20261130h">
   {% include "course/card-actions-style.html" %}
 {% endblock %}
 
@@ -116,10 +116,11 @@
                   {% if orgs %}
                     <span class="course-card-meta-item">
                       <i class="fa fa-building" aria-hidden="true"></i>
-                      <span class="course-organizations">
-                        {% for org in orgs %}
-                          {% include "organization/tag.html" %}
-                        {% endfor %}
+                      {# Plain links on one line; the group pills are too heavy for a card. #}
+                      <span class="course-card-orgs">
+                        {%- for org in orgs -%}
+                          <a href="{{ org.get_absolute_url() }}">{{ org.name }}</a>{% if not loop.last %}, {% endif %}
+                        {%- endfor -%}
                       </span>
                     </span>
                   {% endif %}
@@ -138,7 +139,18 @@
               {% endif %}
 
               <div class="course-card-footer">
-                {% include "course/card-status.html" %}
+                {% if progress %}
+                  {# A student of the course: say where they are, not how to join. #}
+                  {% set done = progress['percentage'] >= 100 %}
+                  <div class="course-badges">
+                    <span class="course-status course-status--{{ 'done' if done else 'learning' }}">
+                      <i class="fa {{ 'fa-check-circle' if done else 'fa-book-reader' }}" aria-hidden="true"></i>
+                      <span>{{ _('Course completed') if done else _('Studying') }}</span>
+                    </span>
+                  </div>
+                {% else %}
+                  {% include "course/card-status.html" %}
+                {% endif %}
                 <a href="{{ url('course_detail', course.slug) }}" class="course-card-open" aria-label="{{ _('Open %(course)s', course=course.name) }}">
                   {{ _('Go to course') }} <i class="fa fa-arrow-right" aria-hidden="true"></i>
                 </a>

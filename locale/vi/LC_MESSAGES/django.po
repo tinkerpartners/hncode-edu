@@ -16674,3 +16674,12 @@ msgstr "Vào học"
 
 msgid "Open %(course)s"
 msgstr "Vào khoá %(course)s"
+
+msgid "and %(count)d more"
+msgstr "và %(count)d người khác"
+
+msgid "Course completed"
+msgstr "Hoàn thành"
+
+msgid "Studying"
+msgstr "Đang học"

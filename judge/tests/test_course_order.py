@@ -116,6 +116,22 @@ class TagBarTests(CourseOrderBase):
         self.assertNotContains(response, 'class="course-tags"')
         self.assertNotContains(response, "<h2>")
 
+    def test_students_see_their_place_instead_of_how_to_join(self):
+        from judge.models import CourseRole, Organization
+
+        student = self.user("learner_card")
+        club = Organization.objects.create(
+            name="CLB Demo", slug="clb-demo", short_name="CLB", about=""
+        )
+        self.a1.organizations.add(club)
+        CourseRole.objects.create(course=self.a1, user=student.profile, role="ST")
+        self.client.force_login(student)
+        response, _ = self.slugs(tab="my")
+        self.assertContains(response, "course-status--learning")
+        self.assertContains(response, "course-card-progress")
+        self.assertContains(response, ">CLB Demo</a>")
+        self.assertNotContains(response, "organization-tag")
+
     def test_tabs_and_search_keep_the_chosen_tags(self):
         response, _ = self.slugs(tab="all", tag=["exam-hsg", "group-a"])
         self.assertContains(response, "?tab=featured&amp;tag=exam-hsg&amp;tag=group-a")
