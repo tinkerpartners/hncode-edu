@@ -16617,3 +16617,13 @@ msgstr "Đảo thứ tự"
 
 msgid "Reverse the order of %(list)s"
 msgstr "Đảo thứ tự %(list)s"
+
+msgid "Cannot create groups"
+msgstr "Không tạo được nhóm"
+
+msgid ""
+"Your account is not allowed to create groups. Ask an administrator if you "
+"need one."
+msgstr ""
+"Tài khoản của bạn chưa được cấp quyền tạo nhóm. Hãy liên hệ quản trị viên "
+"nếu bạn cần một nhóm."
