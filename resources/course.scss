@@ -1485,3 +1485,44 @@
         > .select2-container { width: 100% !important; max-width: 100%; }
     }
 }
+
+// Course page: section title with a button that lists it last-first.
+.course-detail-page {
+    .course-section-heading {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+
+        .course-content-title {
+            margin: 0;
+        }
+    }
+
+    .order-flip-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 30px;
+        height: 30px;
+        padding: 0;
+        border: 1px solid transparent;
+        border-radius: 8px;
+        background: transparent;
+        color: inherit;
+        cursor: pointer;
+        opacity: 0.65;
+        transition: background 0.15s ease, opacity 0.15s ease;
+
+        &:hover,
+        &:focus-visible {
+            background: rgba(127, 127, 127, 0.15);
+            opacity: 1;
+        }
+
+        &.is-reversed {
+            border-color: rgba(127, 127, 127, 0.35);
+            color: $theme_color;
+            opacity: 1;
+        }
+    }
+}

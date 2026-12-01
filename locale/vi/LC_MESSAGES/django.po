@@ -16612,6 +16612,12 @@ msgstr "Đưa test sang cột thứ ba"
 msgid "When you finish or time is up"
 msgstr "Khi bạn kết thúc hoặc hết giờ"
 
+msgid "Reverse the order"
+msgstr "Đảo thứ tự"
+
+msgid "Reverse the order of %(list)s"
+msgstr "Đảo thứ tự %(list)s"
+
 msgid "Cannot create groups"
 msgstr "Không tạo được nhóm"
 
