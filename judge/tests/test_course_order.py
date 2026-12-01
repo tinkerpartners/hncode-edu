@@ -1,5 +1,7 @@
 """Course list: exam/division tag bar and the admins' arranged order."""
 
+from unittest import mock
+
 from django.contrib.auth.models import Permission, User
 from django.core.cache import cache
 from django.test import TestCase
@@ -64,13 +66,37 @@ class TagBarTests(CourseOrderBase):
         self.assertContains(response, "chip-color-0")
         self.assertContains(response, "chip-color-1")
 
-    def test_only_the_exam_row_shows_but_division_links_still_filter(self):
+    def test_only_the_exam_row_shows_and_division_urls_still_filter(self):
         response, slugs = self.slugs(tab="all", tag="exam-hsg")
         self.assertEqual(sorted(slugs), ["hsg-a1", "hsg-a2"])
         self.assertNotIn("groups", response.context["tag_bar"])
+        self.assertEqual(response.context["tag_bar"]["filters"], [])
         self.assertNotContains(response, "?tab=all&amp;tag=exam-hsg&amp;tag=group-a")
         _, slugs = self.slugs(tab="all", tag=["exam-tht", "group-b"])
         self.assertEqual(slugs, ["tht-b"])
+
+    def test_a_division_filter_is_named_and_can_be_dropped(self):
+        Course.objects.update(is_featured=True)
+        response, slugs = self.slugs(tab="featured", tag="group-b")
+        self.assertEqual(slugs, ["tht-b"])
+        bar = response.context["tag_bar"]
+        self.assertEqual(
+            [(item["tag"].slug, item["remove_url"]) for item in bar["filters"]],
+            [("group-b", "?tab=featured")],
+        )
+        self.assertContains(response, "data-filter-chip", count=1)
+        # "All" is not lit while a division narrows the list, and the exam
+        # autoplay would throw the division away, so it stays off.
+        self.assertNotContains(response, "chip-all active")
+        self.assertNotContains(response, "data-autoplay")
+        response, _ = self.slugs(tab="featured", tag=["exam-tht", "group-b"])
+        self.assertEqual(
+            [item["remove_url"] for item in response.context["tag_bar"]["filters"]],
+            ["?tab=featured&tag=exam-tht"],
+        )
+        response, _ = self.slugs(tab="featured")
+        self.assertContains(response, "chip-all active")
+        self.assertNotContains(response, "data-filter-chip")
 
     def test_an_exam_keeps_its_colour_on_every_tab(self):
         colours = {}
@@ -171,6 +197,17 @@ class SortPermissionTests(CourseOrderBase):
         self.assertTrue(response.context["sorting"])
         self.assertEqual(len(response.context["courses"]), 14)
         self.assertContains(response, "data-course-sort-handle", count=14)
+
+    def test_arrange_mode_says_when_courses_are_cut_off(self):
+        self.client.force_login(self.user("boss", superuser=True))
+        params = {"tab": "all", "sort": "1"}
+        response = self.client.get(reverse("course_list"), params)
+        self.assertNotIn("sort_total", response.context)
+        with mock.patch("judge.views.course.MAX_SORTED_COURSES", 1):
+            response = self.client.get(reverse("course_list"), params)
+        self.assertEqual(len(response.context["courses"]), 1)
+        self.assertEqual(response.context["sort_total"], 2)
+        self.assertContains(response, "course-sort-limit")
 
     def test_my_courses_tab_has_no_arrange_mode(self):
         self.client.force_login(self.user("boss2", superuser=True))

@@ -610,7 +610,7 @@ class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
             queryset = order_courses(queryset, self.exam)
         else:
             queryset = queryset.order_by("-id")
-        return queryset.prefetch_related("organizations", "tags")
+        return queryset.prefetch_related("organizations")
 
     def base_queryset(self):
         """Courses of the tab, after the search but before the tags."""
@@ -672,8 +672,8 @@ class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
     def tag_bar(self):
         """Exam tags with their course counts in this tab.
 
-        Divisions have no row of their own; a `?tag=` link to one (from a
-        card) still narrows the list.
+        Divisions and other kinds have no row of their own. A `?tag=` link to
+        one still narrows the list, and the bar names it with a way to drop it.
         """
         courses = self.base_queryset().values("pk")
         tags = list(
@@ -713,11 +713,22 @@ class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
                 for tag in tags
             ],
             "all_exams_url": self.list_url(),
+            # Chosen tags the exam row cannot show, each with a link without it.
+            "filters": [
+                {
+                    "tag": tag,
+                    "remove_url": self.list_url(
+                        *(other.slug for other in self.selected_tags if other != tag)
+                    ),
+                }
+                for tag in self.selected_tags
+                if tag != self.exam
+            ],
             # Featured, nothing chosen: the list walks through the exams.
             "autoplay_ms": (
                 FEATURED_AUTOPLAY_MS
                 if self.current_tab == "featured"
-                and self.exam is None
+                and not self.selected_tags
                 and not self.sorting
                 else 0
             ),
@@ -750,6 +761,12 @@ class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
             context["sort_url"] = self.list_url(*tag_slugs, sort="1")
             context["unsorted_url"] = self.list_url(*tag_slugs)
             context["sort_exam"] = self.exam
+        if self.sorting and context.get("paginator"):
+            # Past the cap the rest cannot be moved here; say so.
+            total = context["paginator"].count
+            if total > MAX_SORTED_COURSES:
+                context["sort_total"] = total
+                context["sort_limit"] = MAX_SORTED_COURSES
         course_ids = [course.pk for course in context["courses"]]
         if self.request.profile and course_ids:
             context["interested_course_ids"] = set(

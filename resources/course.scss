@@ -1462,6 +1462,9 @@
     }
 }
 
+// One colour per exam chip; CHIP_COLORS in judge/views/course.py must match the length.
+$chip-colors: #e53935, #fb8c00, #43a047, #00897b, #1e88e5, #3949ab, #8e24aa, #d81b60, #6d4c41, #0097a7;
+
 // Course list: exam / division tag bar and the admins' arrange mode.
 .course-list-page {
     .course-tagbar {
@@ -1566,7 +1569,6 @@
         --chip: #546e7a;
     }
 
-    $chip-colors: #e53935, #fb8c00, #43a047, #00897b, #1e88e5, #3949ab, #8e24aa, #d81b60, #6d4c41, #0097a7;
     @for $i from 1 through list.length($chip-colors) {
         $chip-color: list.nth($chip-colors, $i);
         .chip-color-#{$i - 1} {
@@ -1574,6 +1576,47 @@
             --chip-text: #{color.scale($chip-color, $lightness: -22%)};
             --chip-bg: #{rgba($chip-color, 0.1)};
             --chip-border: #{rgba($chip-color, 0.4)};
+        }
+    }
+
+    // A filter the exam row cannot show (a division from a shared link):
+    // named, with a way to drop it.
+    .course-tagbar-filters {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        font-size: 0.85em;
+    }
+
+    .course-filter-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 3px 6px 3px 10px;
+        border: 1px solid rgba(84, 110, 122, 0.4);
+        border-radius: 999px;
+        background: rgba(84, 110, 122, 0.08);
+        color: #37474f;
+        font-weight: 600;
+
+        a {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            color: inherit;
+            text-decoration: none;
+
+            &:hover,
+            &:focus-visible {
+                background: rgba(127, 127, 127, 0.2);
+            }
         }
     }
 
@@ -1624,6 +1667,11 @@
         flex: 1 1 260px;
         margin: 0;
         font-size: 0.9em;
+    }
+
+    .course-sort-limit {
+        flex-basis: 100%;
+        color: #b26a00;
     }
 
     .course-sort-actions {
@@ -1856,6 +1904,8 @@
 
     .course-card-footer {
         display: flex;
+        // Narrow cards: the status keeps its line and "Go to course" drops below.
+        flex-wrap: wrap;
         align-items: center;
         justify-content: space-between;
         gap: 8px;
@@ -1900,6 +1950,36 @@
     }
 }
 
+// Dark mode for the chips: course.css is outside the DarkReader snapshot,
+// so the light theme's darkened text would sit dark on the navy page.
+[data-appearance="dark"] .course-list-page {
+    .course-chip {
+        --chip-text: #cfd8dc;
+        --chip-bg: rgba(144, 164, 174, 0.16);
+        --chip-border: rgba(144, 164, 174, 0.5);
+        box-shadow: none;
+    }
+
+    @for $i from 1 through list.length($chip-colors) {
+        $chip-color: list.nth($chip-colors, $i);
+        .chip-color-#{$i - 1} {
+            --chip-text: #{color.scale($chip-color, $lightness: 55%)};
+            --chip-bg: #{rgba($chip-color, 0.22)};
+            --chip-border: #{rgba($chip-color, 0.65)};
+        }
+    }
+
+    .course-chip.active {
+        color: #fff;
+    }
+
+    .course-filter-chip {
+        background: rgba(144, 164, 174, 0.16);
+        border-color: rgba(144, 164, 174, 0.5);
+        color: #cfd8dc;
+    }
+}
+
 [data-appearance="dark"] .course-list-page .course-item {
     .course-status--learning {
         --status-text: #9cc3f5;
@@ -1917,6 +1997,7 @@
         background: rgba(32, 43, 60, 0.92);
         color: #f2d18a;
     }
+}
 
 // Course page: section title with a button that lists it last-first.
 .course-detail-page {

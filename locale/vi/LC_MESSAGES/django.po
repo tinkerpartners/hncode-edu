@@ -16699,3 +16699,19 @@ msgid ""
 msgstr ""
 "Tài khoản của bạn chưa được cấp quyền tạo nhóm. Hãy liên hệ quản trị viên "
 "nếu bạn cần một nhóm."
+
+msgid "Other filters"
+msgstr "Bộ lọc khác"
+
+msgid "Remove filter"
+msgstr "Bỏ lọc"
+
+msgid "Remove filter %(tag)s"
+msgstr "Bỏ lọc %(tag)s"
+
+msgid ""
+"Only the first %(limit)d of %(total)d courses are shown. Filter by exam or "
+"search to arrange the rest."
+msgstr ""
+"Chỉ hiện %(limit)d trên %(total)d khoá học. Lọc theo kỳ thi hoặc tìm kiếm "
+"để sắp xếp các khoá còn lại."

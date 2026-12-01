@@ -143,7 +143,13 @@
             var input = event.target.closest('[data-course-sort-position]');
             if (!input) return;
             var item = input.closest('.course-item');
-            moveTo(item, parseInt(input.value, 10) - 1);
+            var position = parseInt(input.value, 10);
+            if (isNaN(position)) {
+                // Cleared or not a number: put the box back, move nothing.
+                renumber();
+                return;
+            }
+            moveTo(item, position - 1);
             input.focus();
         });
         list.addEventListener('keydown', function (event) {

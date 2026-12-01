@@ -1,7 +1,7 @@
 {% extends "three-column-content.html" %}
 
 {% block three_col_media %}
-  <link rel="stylesheet" href="{{ static('course.css') }}?v=20261130h">
+  <link rel="stylesheet" href="{{ static('course.css') }}?v=20261201a">
   {% include "course/card-actions-style.html" %}
 {% endblock %}
 
@@ -59,6 +59,12 @@
           {% endif %}
           {{ _('Drag a card, type its position, or focus the handle and use the arrow keys.') }}
         </p>
+        {% if sort_total %}
+          <p class="course-sort-hint course-sort-limit" role="note">
+            <i class="fa fa-exclamation-triangle" aria-hidden="true"></i>
+            {{ _('Only the first %(limit)d of %(total)d courses are shown. Filter by exam or search to arrange the rest.', limit=sort_limit, total=sort_total) }}
+          </p>
+        {% endif %}
         <div class="course-sort-actions">
           <button type="submit" class="action-btn">{{ _('Save order') }}</button>
           <a href="{{ unsorted_url }}" class="action-btn background-white">{{ _('Cancel') }}</a>
@@ -188,5 +194,5 @@
     {% endif %}
     </div>
   </div>
-  <script src="{{ static('course-list.js') }}?v=20261130f"></script>
+  <script src="{{ static('course-list.js') }}?v=20261201a"></script>
 {% endblock %}
