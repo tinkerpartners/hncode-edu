@@ -1,3 +1,5 @@
+@use "sass:color";
+@use "sass:list";
 @use "vars" as *;
 
 .container {
@@ -1023,32 +1025,6 @@
         overflow: hidden;
     }
 
-    // Exam, division, school level and region; each one filters the list.
-    .course-tags {
-        display: flex;
-        flex-wrap: wrap;
-        justify-content: center;
-        gap: 6px;
-        margin: 0 0 12px;
-        padding: 0;
-        list-style: none;
-
-        a {
-            display: inline-block;
-            padding: 2px 10px;
-            border: 1px solid rgba(127, 127, 127, 0.45);
-            border-radius: 999px;
-            color: inherit;
-            font-size: 0.8em;
-            line-height: 1.6;
-            text-decoration: none;
-
-            &:hover {
-                border-color: currentColor;
-            }
-        }
-    }
-
     .course-meta {
         display: flex;
         flex-wrap: wrap;
@@ -1483,6 +1459,543 @@
     .course-grades-page .grades-filter-form {
         input[name="search"] { flex: 1 1 140px; min-width: 0; max-width: 100%; box-sizing: border-box; }
         > .select2-container { width: 100% !important; max-width: 100%; }
+    }
+}
+
+// One colour per exam chip; CHIP_COLORS in judge/views/course.py must match the length.
+$chip-colors: #e53935, #fb8c00, #43a047, #00897b, #1e88e5, #3949ab, #8e24aa, #d81b60, #6d4c41, #0097a7;
+
+// Course list: exam / division tag bar and the admins' arrange mode.
+.course-list-page {
+    .course-tagbar {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin: 0 0 12px;
+    }
+
+    .course-tagbar-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+
+        &.expanded {
+            align-items: flex-start;
+
+            .course-tagbar-list {
+                flex-wrap: wrap;
+                overflow-x: visible;
+            }
+        }
+    }
+
+    .course-tagbar-list {
+        display: flex;
+        flex: 1 1 auto;
+        flex-wrap: nowrap;
+        gap: 6px;
+        min-width: 0;
+        margin: 0;
+        padding: 3px 2px 5px;
+        list-style: none;
+        overflow-x: auto;
+        scroll-snap-type: x proximity;
+        scrollbar-width: none;
+        -webkit-overflow-scrolling: touch;
+
+        &::-webkit-scrollbar {
+            display: none;
+        }
+
+        // Site-wide list rules fix the item height and would cut the 3D edge.
+        li {
+            display: flex;
+            flex: none;
+            height: auto;
+            margin: 0;
+            scroll-snap-align: start;
+        }
+    }
+
+    // One colour per exam, kept light to match the site's flat buttons:
+    // tinted fill and thin border, the chosen exam filled solid.
+    .course-chip {
+        --chip: #546e7a;
+        --chip-text: #455a64;
+        --chip-bg: rgba(84, 110, 122, 0.1);
+        --chip-border: rgba(84, 110, 122, 0.4);
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 12px;
+        border: 1px solid var(--chip-border);
+        border-radius: 999px;
+        background: var(--chip-bg);
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+        color: var(--chip-text);
+        font-size: 0.85em;
+        font-weight: 600;
+        line-height: 1.4;
+        white-space: nowrap;
+        text-decoration: none;
+        text-transform: none;
+        letter-spacing: normal;
+        transition: transform 0.12s ease, box-shadow 0.12s ease, background 0.12s ease;
+
+        &:hover,
+        &:focus-visible {
+            color: var(--chip-text);
+            border-color: var(--chip);
+            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
+            transform: translateY(-1px);
+        }
+
+        &:focus-visible {
+            outline: 2px solid var(--chip);
+            outline-offset: 2px;
+        }
+
+        &.active {
+            background: var(--chip);
+            border-color: var(--chip);
+            color: #fff;
+            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+            transform: none;
+        }
+    }
+
+    .chip-all {
+        --chip: #546e7a;
+    }
+
+    @for $i from 1 through list.length($chip-colors) {
+        $chip-color: list.nth($chip-colors, $i);
+        .chip-color-#{$i - 1} {
+            --chip: #{$chip-color};
+            --chip-text: #{color.scale($chip-color, $lightness: -22%)};
+            --chip-bg: #{rgba($chip-color, 0.1)};
+            --chip-border: #{rgba($chip-color, 0.4)};
+        }
+    }
+
+    // A filter the exam row cannot show (a division from a shared link):
+    // named, with a way to drop it.
+    .course-tagbar-filters {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        font-size: 0.85em;
+    }
+
+    .course-filter-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 3px 6px 3px 10px;
+        border: 1px solid rgba(84, 110, 122, 0.4);
+        border-radius: 999px;
+        background: rgba(84, 110, 122, 0.08);
+        color: #37474f;
+        font-weight: 600;
+
+        a {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            color: inherit;
+            text-decoration: none;
+
+            &:hover,
+            &:focus-visible {
+                background: rgba(127, 127, 127, 0.2);
+            }
+        }
+    }
+
+    .course-chip-count {
+        min-width: 1.4em;
+        padding: 0 6px;
+        border-radius: 999px;
+        background: rgba(127, 127, 127, 0.15);
+        font-size: 0.85em;
+        font-weight: 500;
+        text-align: center;
+    }
+
+    .course-chip.active .course-chip-count {
+        background: rgba(255, 255, 255, 0.25);
+    }
+
+    .course-tagbar-scroll,
+    .course-tagbar-more {
+        flex: none;
+        border: 1px solid rgba(127, 127, 127, 0.45);
+        border-radius: 999px;
+        background: transparent;
+        color: inherit;
+        cursor: pointer;
+        font-size: 0.8em;
+        padding: 4px 10px;
+
+        &:disabled {
+            opacity: 0.35;
+            cursor: default;
+        }
+    }
+
+    .course-sort-form {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px 16px;
+        padding: 10px 12px;
+        border: 1px dashed $theme_color;
+        border-radius: 8px;
+        margin: 0 0 8px;
+    }
+
+    .course-sort-hint {
+        flex: 1 1 260px;
+        margin: 0;
+        font-size: 0.9em;
+    }
+
+    .course-sort-limit {
+        flex-basis: 100%;
+        color: #b26a00;
+    }
+
+    .course-sort-actions {
+        display: flex;
+        gap: 8px;
+    }
+
+    .course-sort-status {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        white-space: nowrap;
+    }
+
+    .course-list.is-sorting {
+        .course-item {
+            cursor: grab;
+
+            &.dragging {
+                opacity: 0.4;
+            }
+        }
+    }
+
+    .course-sort-controls {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin: 0 0 8px;
+    }
+
+    .course-sort-handle {
+        border: 1px solid rgba(127, 127, 127, 0.45);
+        border-radius: 6px;
+        background: transparent;
+        color: inherit;
+        cursor: grab;
+        padding: 4px 10px;
+
+        &:focus-visible {
+            outline: 2px solid $theme_color;
+            outline-offset: 2px;
+        }
+    }
+
+    .course-sort-position {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 0.85em;
+
+        input {
+            width: 4.5em;
+        }
+    }
+}
+
+// Phones swipe the rows; the arrow buttons only help with a mouse.
+@media (max-width: 799px) {
+    .course-list-page .course-tagbar-scroll {
+        display: none;
+    }
+}
+
+// "Arrange" icon in the Search box header of the course list (admins only).
+.course-search-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.course-sort-start {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    color: inherit;
+    font-size: 0.95em;
+    opacity: 0.75;
+    text-decoration: none;
+    transition: background 0.15s ease, opacity 0.15s ease;
+
+    &:hover,
+    &:focus-visible {
+        background: rgba(127, 127, 127, 0.18);
+        color: inherit;
+        opacity: 1;
+    }
+}
+
+// Course card body on the course list: title, who runs it, progress, footer.
+// Left-aligned so names of different lengths line up; the footer keeps the
+// status and the way in on one line at the bottom of every card.
+.course-list-page .course-item {
+    position: relative;
+    text-align: left;
+
+    // "Featured" sits on the cover instead of crowding the footer.
+    .course-card-ribbon {
+        position: absolute;
+        top: calc(1em + 8px);
+        left: calc(1em + 8px);
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 3px 9px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.92);
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+        color: #9a6700;
+        font-size: 0.75em;
+        font-weight: 600;
+        pointer-events: none;
+    }
+
+    .course-card-footer .course-status--featured {
+        display: none;
+    }
+
+    .course-status--learning {
+        --status-text: #1f4e8c;
+        --status-surface: #eef4fc;
+        --status-border: #cfe0f5;
+    }
+
+    .course-status--done {
+        --status-text: #146049;
+        --status-surface: #eff9f4;
+        --status-border: #d0e9de;
+    }
+
+    .course-card-body {
+        display: flex;
+        flex: 1 1 auto;
+        flex-direction: column;
+        gap: 10px;
+        padding: 12px 4px 0;
+        min-width: 0;
+    }
+
+    .course-card-title {
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        min-height: 2.7em;
+        margin: 0;
+        color: inherit;
+        font-size: 1.02em;
+        font-weight: 700;
+        line-height: 1.35;
+        text-align: left;
+        text-decoration: none;
+
+        &:hover {
+            color: $theme_color;
+        }
+    }
+
+    .course-card-meta {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        font-size: 0.85em;
+        opacity: 0.8;
+    }
+
+    .course-card-meta-item {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+
+        > span {
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        a {
+            color: inherit;
+            text-decoration: none;
+
+            &:hover {
+                color: $theme_color;
+                text-decoration: underline;
+            }
+        }
+
+        > i {
+            width: 14px;
+            opacity: 0.7;
+            text-align: center;
+        }
+    }
+
+    .course-card-progress {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 0.8em;
+    }
+
+    .course-card-progress-track {
+        flex: 1 1 auto;
+        height: 6px;
+        border-radius: 999px;
+        background: rgba(127, 127, 127, 0.2);
+        overflow: hidden;
+    }
+
+    .course-card-progress-bar {
+        height: 100%;
+        border-radius: inherit;
+        background: #43a047;
+    }
+
+    .course-card-progress-value {
+        min-width: 2.8em;
+        font-weight: 600;
+        text-align: right;
+    }
+
+    .course-card-footer {
+        display: flex;
+        // Narrow cards: the status keeps its line and "Go to course" drops below.
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-top: auto;
+        padding-top: 10px;
+        border-top: 1px solid rgba(127, 127, 127, 0.18);
+
+        .course-badges {
+            display: flex;
+            flex: 1 1 auto;
+            min-width: 0;
+            flex-wrap: wrap;
+            gap: 6px;
+            justify-content: flex-start;
+            margin: 0;
+        }
+
+        form {
+            margin: 0;
+        }
+    }
+
+    .course-card-open {
+        display: inline-flex;
+        flex: none;
+        align-items: center;
+        gap: 6px;
+        color: $theme_color;
+        font-size: 0.85em;
+        font-weight: 600;
+        text-decoration: none;
+        white-space: nowrap;
+
+        i {
+            transition: transform 0.15s ease;
+        }
+
+        &:hover i,
+        &:focus-visible i {
+            transform: translateX(3px);
+        }
+    }
+}
+
+// Dark mode for the chips: course.css is outside the DarkReader snapshot,
+// so the light theme's darkened text would sit dark on the navy page.
+[data-appearance="dark"] .course-list-page {
+    .course-chip {
+        --chip-text: #cfd8dc;
+        --chip-bg: rgba(144, 164, 174, 0.16);
+        --chip-border: rgba(144, 164, 174, 0.5);
+        box-shadow: none;
+    }
+
+    @for $i from 1 through list.length($chip-colors) {
+        $chip-color: list.nth($chip-colors, $i);
+        .chip-color-#{$i - 1} {
+            --chip-text: #{color.scale($chip-color, $lightness: 55%)};
+            --chip-bg: #{rgba($chip-color, 0.22)};
+            --chip-border: #{rgba($chip-color, 0.65)};
+        }
+    }
+
+    .course-chip.active {
+        color: #fff;
+    }
+
+    .course-filter-chip {
+        background: rgba(144, 164, 174, 0.16);
+        border-color: rgba(144, 164, 174, 0.5);
+        color: #cfd8dc;
+    }
+}
+
+[data-appearance="dark"] .course-list-page .course-item {
+    .course-status--learning {
+        --status-text: #9cc3f5;
+        --status-surface: #1b2a40;
+        --status-border: #2f4868;
+    }
+
+    .course-status--done {
+        --status-text: #89dbc1;
+        --status-surface: #17332f;
+        --status-border: #2a5146;
+    }
+
+    .course-card-ribbon {
+        background: rgba(32, 43, 60, 0.92);
+        color: #f2d18a;
     }
 }
 

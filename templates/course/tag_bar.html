@@ -1,0 +1,40 @@
+{# Exam chips with their course counts. Each chip is a shareable link. #}
+{% if tag_bar and (tag_bar.exams or tag_bar.filters) %}
+  {# "All" is lit only when nothing narrows the list. #}
+  {% set any_active = tag_bar.exams|selectattr('active')|list or tag_bar.filters %}
+  <div class="course-tagbar" role="navigation" aria-label="{{ _('Filter courses by exam') }}"{% if tag_bar.autoplay_ms %} data-autoplay="{{ tag_bar.autoplay_ms }}"{% endif %}>
+    <div class="course-tagbar-row" data-tagbar-row>
+      <button type="button" class="course-tagbar-scroll" data-scroll="-1" aria-label="{{ _('Scroll left') }}" hidden>
+        <i class="fa fa-chevron-left" aria-hidden="true"></i>
+      </button>
+      <ul class="course-tagbar-list" data-tagbar-list>
+        <li>
+          <a href="{{ tag_bar.all_exams_url }}" class="course-chip chip-all{% if not any_active %} active{% endif %}"{% if not any_active %} aria-current="true"{% endif %}>{{ _('All') }}</a>
+        </li>
+        {% for item in tag_bar.exams %}
+          <li>
+            <a href="{{ item.url }}" class="course-chip chip-color-{{ item.color }}{% if item.active %} active{% endif %}"{% if item.active %} aria-current="true"{% endif %}>
+              {{ item.tag.name }} <span class="course-chip-count">{{ item.tag.course_count }}</span>
+            </a>
+          </li>
+        {% endfor %}
+      </ul>
+      <button type="button" class="course-tagbar-scroll" data-scroll="1" aria-label="{{ _('Scroll right') }}" hidden>
+        <i class="fa fa-chevron-right" aria-hidden="true"></i>
+      </button>
+      <button type="button" class="course-tagbar-more" data-more="{{ _('See more') }}" data-less="{{ _('See less') }}" aria-expanded="false" hidden>{{ _('See more') }}</button>
+    </div>
+    {% if tag_bar.filters %}
+      <ul class="course-tagbar-filters" aria-label="{{ _('Other filters') }}">
+        {% for item in tag_bar.filters %}
+          <li class="course-filter-chip" data-filter-chip>
+            <span>{{ item.tag.get_kind_display() }}: {{ item.tag.name }}</span>
+            <a href="{{ item.remove_url }}" title="{{ _('Remove filter') }}" aria-label="{{ _('Remove filter %(tag)s', tag=item.tag.name) }}">
+              <i class="fa fa-times" aria-hidden="true"></i>
+            </a>
+          </li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+  </div>
+{% endif %}

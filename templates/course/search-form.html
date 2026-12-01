@@ -1,5 +1,12 @@
 <div class="sidebox">
-  <h3><i class="fa fa-search"></i> {{ _('Search') }}</h3>
+  <h3 class="course-search-title">
+    <span><i class="fa fa-search"></i> {{ _('Search') }}</span>
+    {% if can_sort %}
+      <a href="{{ sort_url }}" class="course-sort-start" title="{{ _('Arrange') }}" aria-label="{{ _('Arrange') }}">
+        <i class="fa fa-sort-amount-down" aria-hidden="true"></i>
+      </a>
+    {% endif %}
+  </h3>
   <div class="sidebox-content">
     <form id="filter-form" name="form" action="" method="get">
       {% if current_tab %}
@@ -9,16 +16,9 @@
         <input id="search" type="text" name="search" value="{{ search_query or '' }}"
                placeholder="{{ _('Search courses...') }}">
       </p>
-      {% for kind, label, tags in tag_filters %}
-        <p>
-          <label for="tag-{{ kind }}">{{ label }}</label>
-          <select id="tag-{{ kind }}" name="tag" class="course-tag-filter">
-            <option value="">{{ _('All') }}</option>
-            {% for tag in tags %}
-              <option value="{{ tag.slug }}"{% if tag.slug in selected_tag_slugs %} selected{% endif %}>{{ tag.name }}</option>
-            {% endfor %}
-          </select>
-        </p>
+      {# The tag bar above the list picks the tags; searching keeps them. #}
+      {% for slug in selected_tag_slugs|sort %}
+        <input type="hidden" name="tag" value="{{ slug }}">
       {% endfor %}
       {% if current_tab == 'my' and request.user.is_authenticated %}
         <p>

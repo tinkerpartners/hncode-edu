@@ -847,6 +847,9 @@ urlpatterns = [
     re_path(r"^courses/", paged_list_view(course.CourseList, "course_list")),
     re_path(r"^courses/add/$", course.CourseAdd.as_view(), name="course_add"),
     re_path(
+        r"^courses/order/$", course.CourseOrderSave.as_view(), name="course_list_order"
+    ),
+    re_path(
         r"^course/(?P<slug>[\w-]*)",
         include(
             [
