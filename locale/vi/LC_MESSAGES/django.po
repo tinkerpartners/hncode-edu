@@ -16611,3 +16611,13 @@ msgstr "Đưa test sang cột thứ ba"
 
 msgid "When you finish or time is up"
 msgstr "Khi bạn kết thúc hoặc hết giờ"
+
+msgid "Cannot create groups"
+msgstr "Không tạo được nhóm"
+
+msgid ""
+"Your account is not allowed to create groups. Ask an administrator if you "
+"need one."
+msgstr ""
+"Tài khoản của bạn chưa được cấp quyền tạo nhóm. Hãy liên hệ quản trị viên "
+"nếu bạn cần một nhóm."
