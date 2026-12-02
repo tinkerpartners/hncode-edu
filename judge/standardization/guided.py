@@ -129,7 +129,7 @@ def allowed_submission(problem, submission_id, actor):
     return None
 
 
-def staff_submissions(problem, limit=2):
+def staff_submissions(problem, limit=2, actor=None):
     """Accepted full-score submissions by the problem's authors/curators or
     site administrators, newest first. Students' code is never used: it may be
     published in the editorial and it was not written to be shared."""
@@ -158,6 +158,8 @@ def staff_submissions(problem, limit=2):
     ):
         if found >= limit:
             return
+        if actor is not None and not submission.is_accessible_by(actor):
+            continue
         if has_full_score(submission) and hasattr(submission, "source"):
             if submission.source.source.strip():
                 found += 1
@@ -184,7 +186,7 @@ def references(problem, submission_id, actor):
     submission = allowed_submission(problem, submission_id, actor)
     if submission and submission.source.strip():
         yield submission
-    yield from staff_submissions(problem)
+    yield from staff_submissions(problem, actor=actor)
 
 
 FEEDBACK_GROUPS = (FieldGroup.SOLUTION, FieldGroup.TAGS, FieldGroup.POINTS)
@@ -308,6 +310,7 @@ def dispatch_run(batch):
             StandardizationBatch.objects.filter(
                 pk=run_id, status=BatchStatus.QUEUED
             ).update(status=BatchStatus.FAILED)
+            release_feedback(StandardizationBatch.objects.get(pk=run_id))
             raise
 
     transaction.on_commit(send)
@@ -341,6 +344,45 @@ def requeue_after_rework(proposal, actor):
     if created:
         dispatch_run(batch)
     return batch, created
+
+
+def release_feedback(batch):
+    """Give rework notes back when this run never sent them to a model for a
+    passing reason (broker failure, budget stop, judge outage): the next run
+    takes them up. Structural early exits keep them consumed (see
+    ``note_unused_feedback``), so a note cannot loop on the same exit."""
+    ids = (batch.counters_json or {}).get("options", {}).get(
+        "review_feedback_ids"
+    ) or []
+    for proposal in StandardizationProposal.objects.filter(pk__in=ids):
+        evidence = dict(proposal.evidence_json or {})
+        if evidence.get("feedback_run") == batch.pk:
+            evidence.pop("feedback_run")
+            StandardizationProposal.objects.filter(pk=proposal.pk).update(
+                evidence_json=evidence
+            )
+
+
+def settle_feedback(batch):
+    """End of run: notes not sent and not reported unused are released."""
+    info = batch.counters_json or {}
+    if (
+        info.get("options", {}).get("review_feedback_ids")
+        and not info.get("feedback_sent")
+        and not info.get("feedback_unused")
+    ):
+        release_feedback(batch)
+
+
+def model_was_called(result):
+    """A step result that cost a model request (success or a real failure)."""
+    if result.proposals:
+        return True
+    error = result.error or ""
+    return bool(error) and not (
+        error.startswith("budget:")
+        or error in ("source_changed", "provider:config", "provider:credentials")
+    )
 
 
 def note_unused_feedback(batch, reason):
@@ -688,6 +730,8 @@ def generate_attempts(
             feedback=feedback,
             expected_source_hash=source_hash,
         )
+        if options.get("review_feedback") and model_was_called(result):
+            set_progress(batch, step, feedback_sent=True)
         if result.error or not result.proposals:
             if (
                 step == GUIDED_LUNA
@@ -934,6 +978,7 @@ def run_queued(batch_id):
         from judge.standardization.routing import record_run_outcome
 
         record_run_outcome(batch)
+        settle_feedback(batch)
         amount = (
             LLMUsageLedger.objects.filter(batch=batch).aggregate(total=Sum("cost_usd"))[
                 "total"

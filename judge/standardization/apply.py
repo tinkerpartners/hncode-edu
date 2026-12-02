@@ -143,10 +143,10 @@ def _apply_solution(problem, payload, proposal):
         solution = Solution(problem=problem, publish_on=timezone.now())
         created = True
     if "content" in payload:
-        from judge.standardization.steps import editorial_with_subtasks
+        from judge.standardization.verification import published_text
 
         # Judge-confirmed subtask programs join the text only here.
-        solution.content = editorial_with_subtasks(payload, proposal.evidence_json)
+        solution.content = published_text(proposal, problem)
     solution.is_public = False  # spec §2: always private
     solution.save()
     return ApplyResult(diff={"created": created, "is_public": False})

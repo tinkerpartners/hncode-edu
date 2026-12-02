@@ -47,10 +47,20 @@ CODE_FENCE = re.compile(
 CF_MIN, CF_MAX = 800, 3500
 
 
+FENCE = re.compile(r"^[ \t]*(```|~~~)[^\n]*\n.*?^[ \t]*\1[ \t]*$", re.M | re.S)
+
+
+def _blank_fences(text):
+    """Same length text with fenced code blanked, so `# comment` lines in
+    C++/Python samples are never read as headings."""
+    return FENCE.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
+
+
 def editorial_sections(markdown):
-    """``{normalised title: body}`` for every heading, numbering stripped."""
+    """``{normalised title: body}`` for every heading outside code fences,
+    numbering stripped."""
     text = markdown or ""
-    matches = list(HEADING.finditer(text))
+    matches = list(HEADING.finditer(_blank_fences(text)))
     sections = {}
     for match, nxt in zip(matches, matches[1:] + [None]):
         title = NUMBERING.sub("", match.group(1).strip().strip("*_ "))

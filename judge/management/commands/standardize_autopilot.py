@@ -14,7 +14,7 @@ from judge.models import Problem
 from judge.standardization import autopilot
 
 
-def survey(problems):
+def survey(problems, *, read_storage=True):
     from judge.standardization import existing, format_v1
     from judge.standardization.readiness import source_readiness
 
@@ -23,7 +23,9 @@ def survey(problems):
     human = Counter()
     rows = []
     for problem in problems:
-        report = source_readiness(problem, use_parking=False)
+        report = source_readiness(
+            problem, use_parking=False, require_tests=read_storage
+        )
         groups = sorted(existing.human_groups(problem))
         strict = format_v1.validate(problem.description or "").label == "STRICT_OK"
         if not report.ready:
@@ -77,6 +79,12 @@ class Command(BaseCommand):
         parser.add_argument(
             "--rows", help="survey: also write one JSON line per problem to this file"
         )
+        parser.add_argument(
+            "--no-storage",
+            action="store_true",
+            help="survey: skip test-data/init.yml reads (statement checks only); "
+            "use on a live server, run the full survey on a copy or off-hours",
+        )
 
     def handle(self, *args, **options):
         if options["action"] == "status":
@@ -92,7 +100,10 @@ class Command(BaseCommand):
             if options["through_id"]:
                 problems = problems.filter(pk__lte=options["through_id"])
             problems = problems.order_by("pk")[: options["limit"]]
-            result, rows = survey(problems)
+            result, rows = survey(
+                problems.select_related("solution"),
+                read_storage=not options["no_storage"],
+            )
             if options["rows"]:
                 with open(options["rows"], "w", encoding="utf-8") as fh:
                     for row in rows:

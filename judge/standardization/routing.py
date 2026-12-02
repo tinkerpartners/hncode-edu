@@ -96,12 +96,12 @@ def _editorial_uncertified(proposal):
 
 
 def _subtask_checks_pending(proposal):
-    from judge.standardization.verification import subtask_programs
-
-    return bool(
-        subtask_programs(proposal)
-        and "subtask_checks" not in (proposal.evidence_json or {})
+    from judge.standardization.verification import (
+        subtask_checks_current,
+        subtask_programs,
     )
+
+    return bool(subtask_programs(proposal) and not subtask_checks_current(proposal))
 
 
 def _recorded_blocker(proposal):

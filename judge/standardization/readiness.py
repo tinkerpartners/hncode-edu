@@ -232,10 +232,27 @@ READINESS_VERSION = "readiness_v3"
 
 
 def readiness_version():
+    return READINESS_VERSION
+
+
+def parked_verdict_stale(route):
+    """Whether a source-parked verdict was made under rules that changed.
+
+    Only a *recorded*, different rules version counts (routes written before
+    versions existed keep their verdict), and enabling PDF text only reopens
+    problems that were parked because their statement was PDF-only.
+    Verification-parked routes are not readiness verdicts and never qualify.
+    """
     from django.conf import settings
 
-    pdf = bool(getattr(settings, "STANDARDIZATION_PDF_TEXT_SOURCE", False))
-    return f"{READINESS_VERSION}|pdf_text={int(pdf)}"
+    if route.state != Route.State.DEFERRED_SOURCE:
+        return False
+    stored = (route.details_json or {}).get("readiness_version")
+    if stored and stored.split("|")[0] != READINESS_VERSION:
+        return True
+    return route.reason_code == "pdf_statement_only" and bool(
+        getattr(settings, "STANDARDIZATION_PDF_TEXT_SOURCE", False)
+    )
 
 
 def statement_body(text):
@@ -346,11 +363,7 @@ def source_readiness(
             fingerprint=report.fingerprint,
             state=Route.State.DEFERRED_SOURCE,
         ).first()
-        if (
-            parked
-            and (parked.details_json or {}).get("readiness_version")
-            == readiness_version()
-        ):
+        if parked and not parked_verdict_stale(parked):
             report.issues = [parked.reason_code]
             report.reused_parking = True
     return report

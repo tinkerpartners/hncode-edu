@@ -191,13 +191,16 @@ def enqueue_subtask_check(proposal_id):
 def check_subtask_programs_task(proposal_id):
     """Judge a guided editorial's subtask programs once (judge time only)."""
     from judge.models.standardization import StandardizationProposal
-    from judge.standardization.verification import CHECKABLE_STATUSES
+    from judge.standardization.verification import (
+        CHECKABLE_STATUSES,
+        subtask_checks_current,
+    )
 
     try:
         proposal = StandardizationProposal.objects.select_related("problem").get(
             pk=proposal_id
         )
-        if "subtask_checks" in (proposal.evidence_json or {}):
+        if subtask_checks_current(proposal):
             return {"proposal": proposal_id, "skipped": "done"}
         if proposal.status not in CHECKABLE_STATUSES:
             return {"proposal": proposal_id, "skipped": "not_applicable"}
@@ -248,6 +251,7 @@ def standardization_housekeeping(limit=50):
     from judge.standardization.verification import (
         CHECKABLE_STATUSES,
         current_full_verification,
+        subtask_checks_current,
         subtask_programs,
     )
 
@@ -258,7 +262,6 @@ def standardization_housekeeping(limit=50):
             status__in=CHECKABLE_STATUSES,
             payload_json__structured__has_key="subtask_guides",
         )
-        .exclude(evidence_json__has_key="subtask_checks")
         .select_related("problem")
         .order_by("-pk")[: limit * 4]
     ):
@@ -266,6 +269,7 @@ def standardization_housekeeping(limit=50):
             break
         if (
             subtask_programs(proposal)
+            and not subtask_checks_current(proposal)
             and current_full_verification(proposal)
             and enqueue_subtask_check(proposal.pk)
         ):

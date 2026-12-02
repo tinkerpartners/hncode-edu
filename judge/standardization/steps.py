@@ -686,7 +686,7 @@ LANGUAGE_LABELS = {
 }
 
 
-def editorial_with_subtasks(payload, evidence=None):
+def editorial_with_subtasks(payload, evidence=None, *, current=True):
     """Draft text plus the judge-confirmed subtask programs.
 
     The draft itself never contains subtask programs; this is the single
@@ -696,6 +696,8 @@ def editorial_with_subtasks(payload, evidence=None):
     content = (payload or {}).get("content") or ""
     structured = (payload or {}).get("structured") or {}
     checks = (evidence or {}).get("subtask_checks") or {}
+    if not current:
+        checks = {}  # judged on replaced tests: not publishable until re-judged
     if "subtask_guides" not in structured or not any(
         c.get("ok") for c in checks.values()
     ):
@@ -737,7 +739,7 @@ def render_guided_editorial(payload, checks=None):
         out.append("")
     out += ["## 2. Đánh giá độ khó", ""]
     if rating and payload.get("rating_source") == "teacher":
-        out.append(f"**{rating:g}** theo thang Codeforces (độ khó giáo viên đã đặt).")
+        out.append(f"**{rating:g}** theo thang Codeforces (độ khó hiện tại của bài).")
     elif rating:
         span = ""
         if payload.get("rating_low") and payload.get("rating_high"):

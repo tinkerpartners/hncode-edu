@@ -107,7 +107,10 @@ Lý do cụ thể được xếp trước "thiếu đề" để người xử l�
 **Khảo sát trước khi chạy** (chỉ đọc, không ghi, không gọi AI):
 
 ```sh
-python manage.py standardize_autopilot survey --from-id 1 --through-id 25000 --limit 25000 --rows /tmp/survey.jsonl
+# Trên máy production đang phục vụ: chỉ kiểm tra đề, không đọc dữ liệu test
+python manage.py standardize_autopilot survey --no-storage --limit 25000 --rows /tmp/survey.jsonl
+# Bản đầy đủ (đọc init.yml/ZIP): chạy trên bản sao hoặc ngoài giờ
+python manage.py standardize_autopilot survey --limit 25000 --rows /tmp/survey-full.jsonl
 ```
 
 Trên 255 bài QA: 119 để riêng (68 thiếu bộ test, 16 thiếu đề, 11 chỉ PDF, 7 mâu thuẫn hợp đồng chấm, 6 đề ảnh, 6 cần luồng chuyên biệt, 3 PDF scan, 2 PDF lỗi), 136 cần AI. Đối chiếu lịch sử: 9 bài đề chỉ ở PDF và 1 bài có hình từng được AI giải AC; với mặc định mới chúng được để riêng.
@@ -235,10 +238,23 @@ Review lần 3 (10 góp ý trên `fc97f02`) đã sửa:
 - Chống xếp trùng tác vụ chấm subtask; làm mới báo cáo kinh nghiệm một lần khi cache trống.
 - Một bộ tách mục hướng dẫn dùng chung (`existing.editorial_sections`); hai ngưỡng cố ý khác nhau được ghi rõ (bảo vệ bài giáo viên: rộng; thay thế lượt AI: chặt); autopilot dùng chung `guided.pending_feedback_qs()`.
 
+Review lần 4 (10 góp ý trên `dec03c2`) đã sửa:
+
+- Kết quả chấm code subtask gắn với phiên bản bộ test (`subtask_checks_test_hash`); bộ test đổi thì kết quả coi như chưa có: không đăng code subtask, policy chờ, chấm lại tự kích hoạt.
+- Deploy không làm autopilot chạy lại hàng loạt: phân luồng cũ (chưa có `readiness_version`) giữ nguyên kết luận; chỉ phiên bản quy tắc được ghi và khác mới mở lại, chỉ áp cho bài để riêng vì nguồn; bật đọc PDF chỉ mở lại bài để riêng vì `pdf_statement_only`.
+- Góp ý làm lại: lượt chạy dừng vì lý do tạm thời trước khi gửi model (broker lỗi, hết ngân sách, máy chấm lỗi) thì trả góp ý lại; dừng vì lý do cố định thì ghi "chưa dùng". Lỗi broker chỉ hỏng một dòng, tick vẫn chạy tiếp.
+- Khoá tick dùng token và thời hạn 900 s, tick tự dừng sau 240 s và tiếp tục theo con trỏ.
+- Code subtask i được so với nhóm test số i+1, nhóm không có dòng kết quả coi là không đạt.
+- Bộ tách mục hướng dẫn bỏ qua dòng `#` trong khối code.
+- `sol_enabled` chỉ tính báo cáo một lần, chịu được `STANDARDIZATION_AUTOPILOT = None`.
+- `standardize_autopilot survey --no-storage` chỉ kiểm tra đề (không đọc test); bản đầy đủ nên chạy trên bản sao hoặc ngoài giờ.
+- Tham chiếu từ bài nộp của admin/tác giả đi qua cùng kiểm tra quyền `is_accessible_by` như bài nộp nhập tay.
+- Hướng dẫn ghi "độ khó hiện tại của bài" thay vì khẳng định giáo viên đã đặt.
+
 ## 6. Kiểm thử
 
 - `judge/tests/test_standardization_autonomy.py`: 37 test cho nhãn phân luồng, danh sách để riêng, vòng góp ý (prompt, hết hiệu lực sau khi trả lời, opt-in, nút trên giao diện), autopilot (tắt mặc định, dry-run, chống trùng, giới hạn đồng thời, ưu tiên, bài đổi dữ liệu, giới hạn ngày, ngân sách, quyền actor, lệnh CLI) và báo cáo kinh nghiệm (gồm chỉ đếm kết quả máy chấm thật).
-- Toàn bộ `test_standardization*.py`: 398/398 đạt trên DB kiểm thử riêng (trước thay đổi: 320/320). Đã kiểm tra chéo: cố tình làm hỏng vòng góp ý và nhãn phân luồng thì 3 test tương ứng báo lỗi.
+- Toàn bộ `test_standardization*.py`: 411/411 đạt trên DB kiểm thử riêng (trước thay đổi: 320/320). Đã kiểm tra chéo: cố tình làm hỏng vòng góp ý và nhãn phân luồng thì 3 test tương ứng báo lỗi.
 - `judge/tests/test_standardization_editorial.py`: 15 test cho bố cục 4 phần, chấm code subtask, cổng policy, tham chiếu của admin/tác giả (không dùng bài học sinh).
 - Black 26.3.1, Ruff 0.9.4, `git diff --check` đạt.
 

@@ -97,7 +97,7 @@ class EditorialLayoutTest(SimpleTestCase):
         payload = {**PAYLOAD, "rating": 1500.0, "rating_source": "teacher"}
         content = steps.render_guided_editorial(payload)
         self.assertIn(
-            "**1500** theo thang Codeforces (độ khó giáo viên đã đặt).", content
+            "**1500** theo thang Codeforces (độ khó hiện tại của bài).", content
         )
         self.assertNotIn("ước lượng, khoảng", content)
 

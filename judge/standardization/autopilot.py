@@ -15,6 +15,9 @@ The autopilot only drafts and verifies. Writing to a problem still needs
 ``STANDARDIZATION_GUIDED_AUTO_APPLY`` plus an enabled, scoped policy.
 """
 
+import logging
+import time
+import uuid
 from dataclasses import dataclass
 from datetime import timedelta
 from decimal import Decimal
@@ -47,10 +50,13 @@ DEFAULTS = {
     "recheck_parked": 50,
     "triage_per_tick": 50,  # extra candidates checked (and parked) per tick
 }
+logger = logging.getLogger(__name__)
 STATUS_KEY = "standardization:autopilot:last"
 PARKED_CURSOR_KEY = "standardization:autopilot:parked-cursor"
 NEW_CURSOR_KEY = "standardization:autopilot:new-cursor"
 LOCK_KEY = "standardization:autopilot:lock"
+LOCK_SECONDS = 900  # well beyond TICK_SECONDS, so the lock cannot lapse mid-tick
+TICK_SECONDS = 240  # stop examining candidates after this; the cursor resumes
 
 
 @dataclass
@@ -94,7 +100,7 @@ def _runs(problem_id=None):
 def candidates(cfg, limit, *, record_cursor=False):
     from judge.standardization.guided import ACTIVE
     from judge.standardization.guided import pending_feedback_qs
-    from judge.standardization.readiness import fingerprint, readiness_version
+    from judge.standardization.readiness import fingerprint, parked_verdict_stale
 
     if limit <= 0:
         return []
@@ -151,10 +157,9 @@ def candidates(cfg, limit, *, record_cursor=False):
             break
         last_checked = route.pk
         try:
-            changed = fingerprint(route.problem) != route.fingerprint or (
-                (route.details_json or {}).get("readiness_version")
-                != readiness_version()
-            )
+            changed = fingerprint(
+                route.problem
+            ) != route.fingerprint or parked_verdict_stale(route)
         except ValueError:
             changed = False
         # The daily bound also stops a loop if an apply ever changed the
@@ -225,7 +230,12 @@ def status():
 
 def tick(*, dry_run=False, force=False):
     """Queue at most ``per_tick`` runs. Returns a JSON-safe summary."""
-    from judge.standardization.guided import ACTIVE, dispatch_run, queue_run
+    from judge.standardization.guided import (
+        ACTIVE,
+        dispatch_run,
+        queue_run,
+        release_feedback,
+    )
     from judge.standardization.lessons import sol_enabled
 
     cfg = config()
@@ -233,9 +243,11 @@ def tick(*, dry_run=False, force=False):
     if not (cfg["enabled"] or force):
         summary["skipped"] = "disabled"
         return summary
-    if not dry_run and not cache.add(LOCK_KEY, 1, 240):
+    token = uuid.uuid4().hex
+    if not dry_run and not cache.add(LOCK_KEY, token, LOCK_SECONDS):
         summary["skipped"] = "another_tick_running"
         return summary
+    deadline = time.monotonic() + TICK_SECONDS
     try:
         actor = _actor(cfg)
         if actor is None:
@@ -261,6 +273,9 @@ def tick(*, dry_run=False, force=False):
         for candidate in candidates(cfg, slots + triage, record_cursor=not dry_run):
             if queued >= slots:
                 break
+            if time.monotonic() > deadline:
+                summary["stopped"] = "time_budget"  # resume from the cursor
+                break
             problem = candidate.problem
             if candidate.reason == "new":
                 # The cursor only moves past problems actually looked at.
@@ -282,26 +297,38 @@ def tick(*, dry_run=False, force=False):
             if dry_run:
                 row["result"] = "would_queue"
             else:
-                with transaction.atomic():
-                    batch, created = queue_run(
-                        problem,
-                        actor,
-                        # Rework answers a note on the drafts; leave the
-                        # statement and configuration proposals as they are.
-                        include_content=candidate.reason != "rework",
-                        include_config=candidate.reason != "rework",
-                        allow_sol=allow_sol,
-                        budget_cap=cap,
+                batch, created = None, False
+                try:
+                    with transaction.atomic():
+                        batch, created = queue_run(
+                            problem,
+                            actor,
+                            # Rework answers a note on the drafts; leave the
+                            # statement and configuration proposals as they are.
+                            include_content=candidate.reason != "rework",
+                            include_config=candidate.reason != "rework",
+                            allow_sol=allow_sol,
+                            budget_cap=cap,
+                        )
+                        if created:
+                            dispatch_run(batch)
+                except Exception:  # noqa: BLE001 - one broken run must not end the tick
+                    logger.exception(
+                        "autopilot could not start a run for %s", problem.pk
                     )
-                    if created:
-                        dispatch_run(batch)
+                    if batch is not None and created:
+                        release_feedback(batch)
+                    row["result"] = "dispatch_failed"
+                    summary["queued"].append(row)
+                    continue
                 row.update(batch=batch.pk, result="queued" if created else "active")
             summary["queued"].append(row)
         if last_new is not None and not dry_run:
             cache.set(NEW_CURSOR_KEY, last_new, None)
         return _save(summary, dry_run)
     finally:
-        if not dry_run:
+        # Compare-and-delete: never release a lock another tick now holds.
+        if not dry_run and cache.get(LOCK_KEY) == token:
             cache.delete(LOCK_KEY)
 
 

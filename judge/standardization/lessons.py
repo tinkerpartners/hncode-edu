@@ -16,7 +16,6 @@ from collections import Counter, defaultdict
 from datetime import timedelta
 from decimal import Decimal
 
-from django.conf import settings
 from django.core.cache import cache
 from django.db.models import Count, Sum
 from django.utils import timezone
@@ -341,12 +340,14 @@ def cached(days=30):
 
 def sol_enabled(days=30):
     """False only when enough recent Sol retries show they rarely rescue."""
-    configured = getattr(settings, "STANDARDIZATION_AUTOPILOT", {}).get(
-        "allow_sol", "auto"
-    )
+    from judge.standardization.autopilot import config
+
+    configured = config()["allow_sol"]
     if configured != "auto":
         return bool(configured)
-    report = cached(days) or refresh_cache(days)  # beat/worker context only
+    # Worker/beat context: read the cache, or compute once here; never also
+    # queue the housekeeping task that would compute it a second time.
+    report = cache.get(CACHE_KEY.format(days=days)) or refresh_cache(days)
     funnel = report["solution_funnel"]
     rate = report["sol_rescue_rate"]
     return not (

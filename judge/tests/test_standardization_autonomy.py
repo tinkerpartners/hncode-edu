@@ -499,6 +499,7 @@ class LessonsTest(AutonomyBase):
             "solution_funnel": {"sol_attempts": 12, "sol_rescues": 0},
             "sol_rescue_rate": 0.0,
         }
+        cache.set(lessons.CACHE_KEY.format(days=30), report)
         with mock.patch.object(lessons, "cached", return_value=report):
             self.assertFalse(lessons.sol_enabled())
             with override_settings(STANDARDIZATION_AUTOPILOT={"allow_sol": True}):

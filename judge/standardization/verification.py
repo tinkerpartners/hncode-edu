@@ -325,12 +325,34 @@ NOT_A_PARTIAL_SCORE = {
 }
 
 
-def published_text(proposal):
+def subtask_test_hash(problem):
+    """Version of the tests subtask programs were judged on (always C++17)."""
+    language = Language.objects.filter(key="CPP17").first()
+    return compute_judge_hash(problem, language) if language else ""
+
+
+def subtask_checks_current(proposal, problem=None):
+    """Recorded subtask results that still describe the current tests.
+
+    Results judged on replaced tests count as missing: they are re-judged
+    and, until then, the programs are not published.
+    """
+    evidence = proposal.evidence_json or {}
+    return "subtask_checks" in evidence and evidence.get(
+        "subtask_checks_test_hash"
+    ) == subtask_test_hash(problem or proposal.problem)
+
+
+def published_text(proposal, problem=None):
     """The editorial as it will be published: the draft text plus the
-    subtask programs the judge confirmed."""
+    subtask programs the judge confirmed on the current tests."""
     from judge.standardization.steps import editorial_with_subtasks
 
-    return editorial_with_subtasks(proposal.payload_json or {}, proposal.evidence_json)
+    return editorial_with_subtasks(
+        proposal.payload_json or {},
+        proposal.evidence_json,
+        current=subtask_checks_current(proposal, problem),
+    )
 
 
 def subtask_programs(proposal):
@@ -350,13 +372,9 @@ def subtask_batches(problem, count):
 
 
 def _batch_passed(submission, position):
-    """Whether the ``position``-th batch (in test order) passed entirely."""
-    rows = list(submission.test_cases.exclude(batch__isnull=True))
-    numbers = sorted({row.batch for row in rows})
-    if position >= len(numbers):
-        return False
-    wanted = numbers[position]
-    cases = [row for row in rows if row.batch == wanted]
+    """Whether batch ``position + 1`` (judge batches are numbered from 1 in
+    test order) passed entirely. A batch with no recorded rows did not."""
+    cases = list(submission.test_cases.filter(batch=position + 1))
     return bool(cases) and all(row.status == "AC" for row in cases)
 
 
@@ -508,7 +526,9 @@ def _store_subtask_checks(proposal, started, checks, skipped=""):
             return None
         evidence = dict(current.evidence_json or {})
         evidence["subtask_checks"] = checks
+        evidence["subtask_checks_test_hash"] = subtask_test_hash(current.problem)
         evidence.pop("subtask_checks_error", None)
+        evidence.pop("subtask_checks_skipped", None)
         if skipped:
             evidence["subtask_checks_skipped"] = skipped
         current.evidence_json = evidence
@@ -676,9 +696,7 @@ def record_editorial_review(proposal, actor, *, note=""):
         raise StandardizationError(
             "Cần chấm đủ test hiện tại trước khi xác nhận nội dung lời giải."
         )
-    if subtask_programs(proposal) and "subtask_checks" not in (
-        proposal.evidence_json or {}
-    ):
+    if subtask_programs(proposal) and not subtask_checks_current(proposal):
         raise StandardizationError(
             "Code subtask đang được chấm; xác nhận sau khi chấm xong để duyệt đúng bản sẽ đăng."
         )
@@ -722,7 +740,7 @@ def record_candidate(proposal, level, details, fields, *, expected_latest_id=Non
         level == VerificationLevel.CURRENT_TESTS_PASSED
         and details.get("reason") == "full_score"
         and subtask_programs(proposal)
-        and "subtask_checks" not in (proposal.evidence_json or {})
+        and not subtask_checks_current(proposal)
     ):
         # Every judge path (in-run, Verify, late reconcile, policy) ends here,
         # so subtask programs are judged once the full program is confirmed,
