@@ -315,6 +315,16 @@ def _cond_validators(ev, policy, proposal, problem):
     th = thresholds_for(policy, group)
     payload = proposal.payload_json or {}
     evidence = proposal.evidence_json or {}
+    from judge.standardization import existing
+
+    if (
+        group in existing.PROTECTED_GROUPS
+        and existing.protect_enabled()
+        and group in existing.human_groups(problem)
+    ):
+        # Teacher-written editorial/difficulty: only a person may replace it.
+        # Tags stay additive (AI never removes a teacher's tag), so not here.
+        return ev.fail("validators", "existing human work is kept")
     if group == FieldGroup.CONTENT:
         preservation = format_v1.preservation_proof(
             problem.description or "", payload.get("description", "")
@@ -390,6 +400,10 @@ def _cond_validators(ev, policy, proposal, problem):
     elif group == FieldGroup.SOLUTION:
         if not (payload.get("cpp_code") or "").strip():
             return ev.fail("validators", "no reference code in payload")
+        from judge.standardization.verification import subtask_programs
+
+        if subtask_programs(proposal) and "subtask_checks" not in evidence:
+            return ev.fail("validators", "subtask programs not judged yet")
         if evidence.get("guided") or proposal.provider not in ("", "rules"):
             structured = payload.get("structured") or {}
             if (

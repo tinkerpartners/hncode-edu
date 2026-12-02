@@ -137,6 +137,46 @@ def allowed_submission(problem, submission_id, actor):
     return None
 
 
+def staff_submissions(problem, limit=2):
+    """Accepted full-score submissions by the problem's authors/curators or
+    site administrators, newest first. Students' code is never used: it may be
+    published in the editorial and it was not written to be shared."""
+    from django.db.models import Q
+
+    if not getattr(settings, "STANDARDIZATION_STAFF_SUBMISSION_REFERENCES", True):
+        return
+    staff = (
+        Q(user__in=problem.authors.all())
+        | Q(user__in=problem.curators.all())
+        | Q(user__user__is_superuser=True)
+    )
+    found = 0
+    for submission in (
+        Submission.objects.filter(
+            problem=problem, result="AC", language__key__in=LANGUAGES
+        )
+        .filter(staff)
+        .exclude(
+            user__user__username=getattr(
+                settings, "STANDARDIZATION_BOT_USERNAME", "standardization_bot"
+            )
+        )
+        .select_related("language", "source")
+        .order_by("-id")[:10]
+    ):
+        if found >= limit:
+            return
+        if has_full_score(submission) and hasattr(submission, "source"):
+            if submission.source.source.strip():
+                found += 1
+                yield Reference(
+                    "staff_submission",
+                    submission.pk,
+                    submission.source.source,
+                    submission.language,
+                )
+
+
 def references(problem, submission_id, actor):
     for code in (
         ProblemSolutionCode.objects.filter(
@@ -152,6 +192,47 @@ def references(problem, submission_id, actor):
     submission = allowed_submission(problem, submission_id, actor)
     if submission and submission.source.strip():
         yield submission
+    yield from staff_submissions(problem)
+
+
+FEEDBACK_GROUPS = (FieldGroup.SOLUTION, FieldGroup.TAGS, FieldGroup.POINTS)
+FEEDBACK_NOTE_CHARS = 1500
+
+
+def review_feedback(problem):
+    """Open reviewer "rework" notes on the AI-drafted groups of this problem.
+
+    Only a note on the newest draft of its group counts, so the note drops out
+    once a later run has answered it. Notes come from people holding the
+    review permission; the prompt still ranks the statement above them.
+    """
+    notes = []
+    for group in FEEDBACK_GROUPS:
+        latest = (
+            StandardizationProposal.objects.filter(problem=problem, field_group=group)
+            .order_by("-created_at", "-pk")
+            .first()
+        )
+        if (
+            latest
+            and latest.status == ProposalStatus.REWORK
+            and (latest.review_note or "").strip()
+        ):
+            notes.append(
+                f"[{group}] {latest.review_note.strip()[:FEEDBACK_NOTE_CHARS]}"
+            )
+    return "\n".join(notes)
+
+
+def with_review_feedback(feedback, review):
+    if not review:
+        return feedback
+    section = (
+        "REVIEWER FEEDBACK ON THE PREVIOUS DRAFT (from an authorised human reviewer). "
+        "Address every point unless it contradicts the statement or grading rules; "
+        "never invent rules to satisfy it:\n" + review
+    )
+    return f"{section}\n\n{feedback}" if feedback else section
 
 
 @transaction.atomic
@@ -185,6 +266,7 @@ def queue_run(
         "allow_sol": allow_sol,
         "submission_id": submission_id,
         "cf_key": codeforces.parse_source(cf_source) if cf_source else "",
+        "review_feedback": review_feedback(problem),
     }
     batch = StandardizationBatch.objects.create(
         name=f"Chuẩn hóa {problem.code}",
@@ -198,6 +280,50 @@ def queue_run(
         steps_json=[GUIDED_LUNA, *([STEP_CONTENT] if include_content else [])],
     )
     return batch, True
+
+
+def dispatch_run(batch):
+    """Start a queued run after commit; a broker failure marks it failed."""
+    from judge.tasks.standardization import run_guided
+
+    def send(run_id=batch.pk):
+        try:
+            run_guided.delay(run_id)
+        except Exception:
+            StandardizationBatch.objects.filter(
+                pk=run_id, status=BatchStatus.QUEUED
+            ).update(status=BatchStatus.FAILED)
+            raise
+
+    transaction.on_commit(send)
+
+
+def requeue_after_rework(proposal, actor):
+    """Answer a reviewer's rework note with one new budgeted run.
+
+    Opt-in (``STANDARDIZATION_REWORK_AUTORUN``). The note reaches the model
+    through ``review_feedback``; statement and configuration are left alone.
+    """
+    if not getattr(settings, "STANDARDIZATION_REWORK_AUTORUN", False):
+        return None
+    proposal.refresh_from_db()
+    if (
+        proposal.field_group not in FEEDBACK_GROUPS
+        or proposal.status != ProposalStatus.REWORK
+        or not (proposal.review_note or "").strip()
+    ):
+        return None
+    previous = proposal.batch
+    options = ((previous.counters_json or {}).get("options") or {}) if previous else {}
+    batch, created = queue_run(
+        proposal.problem,
+        actor,
+        allow_sol=options.get("allow_sol", True),
+        budget_cap=previous.budget_usd_cap if previous else None,
+    )
+    if created:
+        dispatch_run(batch)
+    return batch
 
 
 def set_progress(batch, phase, **updates):
@@ -377,6 +503,13 @@ def guide(problem, batch):
         and certificate.payload_json.get("content") == editorial.content
         and current_full_verification(certificate, problem)
     )
+    from judge.standardization import existing
+
+    human = existing.human_groups(problem) if existing.protect_enabled() else set()
+    covered = set(human) | ({FieldGroup.POINTS} if rated else set())
+    # People already wrote the editorial, tags and difficulty: keep them and
+    # do not buy a draft that could only compete with their work.
+    kept_by_people = not reuse_editorial and set(existing.HUMAN_GROUPS) <= covered
     description = problem.description or ""
     if options["content"] and format_v1.validate(description).label != "STRICT_OK":
         set_progress(batch, "content")
@@ -431,6 +564,9 @@ def guide(problem, batch):
     if reuse_editorial:
         set_progress(batch, "existing_solution", reason="editorial_and_tags_covered")
         return
+    if kept_by_people:
+        set_progress(batch, "existing_solution", reason="human_standardized")
+        return
     if not batch_is_open(batch):
         return
 
@@ -476,7 +612,15 @@ def guide(problem, batch):
         has_existing_editorial=bool(editorial and editorial.content.strip()),
     )
 
-    generate_attempts(problem, batch, classification, source_hash, reference, evidence)
+    generate_attempts(
+        problem,
+        batch,
+        classification,
+        source_hash,
+        reference,
+        evidence,
+        feedback=with_review_feedback("", options.get("review_feedback", "")),
+    )
 
 
 def generate_attempts(
@@ -577,6 +721,12 @@ def generate_attempts(
         reason = check.details_json.get("reason", "")
         accepted = check.level == VerificationLevel.CURRENT_TESTS_PASSED
         tag_outcome(result.proposals, accepted)
+        if accepted and proposal.status == ProposalStatus.PENDING_REVIEW:
+            # Subtask programs are published only after the judge confirms
+            # them; costs judge time, never a model call.
+            from judge.standardization.verification import check_subtask_programs
+
+            check_subtask_programs(proposal)
         if accepted:
             latest = {p.field_group: p for p in result.proposals}
             for item in batch.proposals.order_by("-pk"):
@@ -619,7 +769,10 @@ def generate_attempts(
         else:
             set_progress(batch, "needs_review", reason=reason, proposal_id=proposal.pk)
             return
-        feedback = failure_context(proposal, reason, check.details_json)
+        feedback = with_review_feedback(
+            failure_context(proposal, reason, check.details_json),
+            options.get("review_feedback", ""),
+        )
 
 
 def resume_after_verification(row):

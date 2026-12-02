@@ -312,6 +312,87 @@ def check_candidate(
             Submission.objects.filter(pk=submission.pk).delete()
 
 
+NOT_A_PARTIAL_SCORE = {
+    "CE",
+    "io_mismatch",
+    "timeout",
+    "judge_error",
+    "judge_unavailable",
+    "tests_changed",
+    "grading_contract_conflict",
+    "special_judge_requires_review",
+    "pending_submission_missing",
+}
+
+
+def subtask_programs(proposal):
+    structured = (proposal.payload_json or {}).get("structured") or {}
+    guides = structured.get("subtask_guides") or []
+    return [
+        (index, item)
+        for index, item in enumerate(guides[:-1])
+        if (item.get("cpp_code") or "").strip()
+    ]
+
+
+def check_subtask_programs(proposal):
+    """Judge every subtask program of a guided editorial on the real tests.
+
+    A program is kept only when it earns at least its subtask's stated share
+    (or some points when no share is stated). The editorial is re-rendered
+    without the others, so no unjudged or failing code is ever published.
+    Returns the checks, or None when there is nothing to judge.
+    """
+    programs = subtask_programs(proposal)
+    if not programs or not getattr(
+        settings, "STANDARDIZATION_VERIFY_SUBTASK_CODE", True
+    ):
+        return None
+    from judge.standardization.steps import render_guided_editorial
+
+    language = Language.objects.get(key="CPP17")
+    checks = {}
+    for index, item in programs:
+        level, details, _ = check_candidate(
+            proposal.problem, language, item["cpp_code"]
+        )
+        total = details.get("case_total") or 0
+        ratio = (details.get("case_points") or 0) / total if total else 0.0
+        need = (item.get("percent") or 0) / 100
+        reason = details.get("reason", "")
+        ok = (
+            level != VerificationLevel.UNKNOWN
+            and reason not in NOT_A_PARTIAL_SCORE
+            and ratio > 0
+            and ratio + 1e-9 >= need
+        )
+        checks[str(index)] = {
+            "ok": ok,
+            "ratio": round(ratio, 4),
+            "need": need,
+            "reason": reason,
+            "title": item.get("title", ""),
+            "source_hash": sha256(item["cpp_code"].encode()).hexdigest(),
+            "test_config_hash": details.get("judge_hash", ""),
+        }
+    payload = dict(proposal.payload_json)
+    structured = payload.get("structured") or {}
+    payload["content"] = render_guided_editorial(
+        {
+            **structured,
+            "cpp_code": payload.get("cpp_code", ""),
+            "language_key": payload.get("language_key"),
+        },
+        checks,
+    )
+    evidence = {**(proposal.evidence_json or {}), "subtask_checks": checks}
+    type(proposal).objects.filter(pk=proposal.pk).update(
+        payload_json=payload, evidence_json=evidence
+    )
+    proposal.payload_json, proposal.evidence_json = payload, evidence
+    return checks
+
+
 def verify_solution_proposal(
     proposal, *, timeout_seconds=None, keep_submission=None, reuse_only=False
 ):

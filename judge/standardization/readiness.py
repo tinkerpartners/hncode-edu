@@ -202,21 +202,77 @@ def test_data_issues(problem):
         return ["test_data_unreadable"]
 
 
+IMAGE_REFERENCE = re.compile(
+    r"\b(?:như|theo|xem|trong|ở)\s+(?:các\s+)?(?:hình|ảnh)\b"
+    r"|\b(?:see|shown in|as in)\s+(?:the\s+)?(?:figure|picture|image)\b",
+    re.I,
+)
+MOJIBAKE = re.compile(r"Ã[\x80-\xbf]|Ä[\x80-\xbf]|Æ[\x80-\xbf]|á[º»]|�")
+IMAGE_TEXT_MIN_CHARS = 300
+MOJIBAKE_MIN = 5
+
+
+RULE_LINE = re.compile(r"(?m)^[ \t]*[-=*_~#]{3,}[ \t]*$")
+HEADING_MARK = re.compile(r"(?m)^[ \t]*#+[ \t]*")
+
+
+def statement_body(text):
+    """Visible text without rule lines, heading marks or CR/LF noise."""
+    text = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    text = HEADING_MARK.sub("", RULE_LINE.sub("", text))
+    return " ".join(text.split()).strip(" -_:")
+
+
+def statement_form_issues(classification, plain):
+    """Statement forms automation must set aside rather than guess from.
+
+    * a statement that exists only as PDF text (formulas, tables and layout
+      are lost) unless ``STANDARDIZATION_PDF_TEXT_SOURCE`` allows it;
+    * a statement that lives in, or points the reader to, an image the model
+      cannot see;
+    * text with broken encoding.
+    """
+    from django.conf import settings
+
+    from judge.standardization.enums import SourceKind
+
+    issues = []
+    kinds = set(classification.source_kinds)
+    primary = classification.primary_source
+    if primary == SourceKind.PDF_TEXT and not getattr(
+        settings, "STANDARDIZATION_PDF_TEXT_SOURCE", False
+    ):
+        issues.append("pdf_statement_only")
+    if SourceKind.IMAGE in kinds and (
+        not primary
+        or (
+            primary in (SourceKind.MARKDOWN, SourceKind.LEGACY_HTML)
+            and (len(plain) < IMAGE_TEXT_MIN_CHARS or IMAGE_REFERENCE.search(plain))
+        )
+    ):
+        issues.append("statement_needs_image")
+    if len(MOJIBAKE.findall(classification.extracted_text or "")) >= MOJIBAKE_MIN:
+        issues.append("statement_unreadable")
+    return issues
+
+
 def source_readiness(
     problem, *, classification=None, require_tests=True, use_parking=True
 ):
     classification = classification or classify_problem(problem)
     contract = read_contract(problem, classification.extracted_text)
     report = Readiness(fingerprint(problem), classification, contract)
-    plain = visible_text(classification.extracted_text).strip("# -_\n")
+    plain = statement_body(visible_text(classification.extracted_text))
+    # Specific reasons first: the first issue is what people see and act on.
+    report.issues.extend(statement_form_issues(classification, plain))
+    report.issues.extend(sorted(set(classification.quality_flags) & SOURCE_FLAGS))
     if (
         classification.needs_source
         or not TITLE_ONLY.sub("", plain).strip()
         or (TITLE_ONLY.match(plain) and len(plain.split()) <= 10)
-        or plain.casefold() == visible_text(problem.name).strip().casefold()
+        or plain.casefold() == statement_body(visible_text(problem.name)).casefold()
     ):
         report.issues.append("statement_missing")
-    report.issues.extend(sorted(set(classification.quality_flags) & SOURCE_FLAGS))
     if contract.issues:
         report.issues.append("grading_contract_conflict")
     if contract.kind in ("function", "interactive", "output_only"):

@@ -693,6 +693,25 @@ STANDARDIZATION_BUDGET_USD_TOTAL = None
 STANDARDIZATION_LLM_BATCH_CHUNK = 2000
 # PR-H: proposals evaluated per policy per sweep (`standardize_policy sweep`).
 STANDARDIZATION_POLICY_SWEEP_LIMIT = 200
+# Unattended pacing of the guided pipeline (judge/standardization/autopilot.py).
+# Off by default; keys left out take the defaults in autopilot.DEFAULTS. It only
+# drafts and verifies; writes still need GUIDED_AUTO_APPLY and a scoped policy.
+STANDARDIZATION_AUTOPILOT = {"enabled": False}
+# Start one new run when a reviewer asks for rework on a solution/tags/points
+# draft; the note is passed to the model. Off by default.
+STANDARDIZATION_REWORK_AUTORUN = False
+# A statement that exists only as PDF text is set aside (formulas, tables and
+# layout are lost in extraction). True lets the model read the extracted text.
+STANDARDIZATION_PDF_TEXT_SOURCE = False
+# Editorials, tags and difficulty that people already wrote are kept: no AI
+# draft is bought to compete with them and no policy may overwrite them.
+STANDARDIZATION_KEEP_HUMAN_WORK = True
+# Judge each subtask program of a guided editorial; only programs earning their
+# subtask's share are published.
+STANDARDIZATION_VERIFY_SUBTASK_CODE = True
+# Accepted full-score submissions by the problem's authors/curators or site
+# admins may serve as the verified reference (students' code never does).
+STANDARDIZATION_STAFF_SUBMISSION_REFERENCES = True
 
 # Celery Beat schedule. Currently used by the auto-review reapers; if you
 # add a new periodic task, append it here. Note: the schedule is only active
@@ -737,6 +756,12 @@ CELERY_BEAT_SCHEDULE = {
         "task": "judge.tasks.standardization.run_auto_apply_policies",
         "schedule": 600,
     },
+    # Queue the next few guided runs (no-op unless STANDARDIZATION_AUTOPILOT
+    # is enabled; also runnable by hand with `standardize_autopilot tick`).
+    "run-standardization-autopilot": {
+        "task": "judge.tasks.standardization.autopilot_tick",
+        "schedule": 300,
+    },
 }
 
 
@@ -748,6 +773,15 @@ except IOError:
 
 if not ACE_URL:
     ACE_URL = STATIC_URL + "libs/ace/"
+
+# Guided runs hold a worker for minutes (model call + judge wait). When a
+# dedicated queue is configured, route every standardization task there so a
+# bulk run cannot starve submissions, quizzes or other site tasks.
+if STANDARDIZATION_CELERY_QUEUE:
+    CELERY_TASK_ROUTES = {
+        **(globals().get("CELERY_TASK_ROUTES") or {}),
+        "judge.tasks.standardization.*": {"queue": STANDARDIZATION_CELERY_QUEUE},
+    }
 
 # Register local_settings.py for autoreload (only affects runserver, not production)
 from django.utils import autoreload

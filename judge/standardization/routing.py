@@ -35,7 +35,12 @@ ISSUE_LABELS = {
 }
 
 
+POLICY_REASONS = {"policy_blocked", "policy_not_evaluated"}
+
+
 def issue_category(reason, group=""):
+    if reason in POLICY_REASONS:
+        return "policy"
     if reason in INFRA_REASONS or reason.startswith(
         ("provider:", "budget:", "review:")
     ):
@@ -49,6 +54,9 @@ def issue_category(reason, group=""):
         return "tests"
     if reason in (
         "statement_missing",
+        "pdf_statement_only",
+        "statement_needs_image",
+        "statement_unreadable",
         "source_clarification",
         "broken_asset",
         "unreadable",
@@ -59,6 +67,56 @@ def issue_category(reason, group=""):
     return group or "source"
 
 
+GROUP_REASONS = {
+    "content": "content_preservation_unproven",
+    "solution": "editorial_verification_required",
+    "tags": "tag_evidence_required",
+    "points": "rating_evidence_required",
+    "config": "config_unresolved",
+}
+
+# A draft nobody evaluated is waiting for a policy, not failing one. Only these
+# statuses can still be applied, so only they may be labelled that way.
+AWAITING_POLICY_STATUSES = (ProposalStatus.PENDING_REVIEW, ProposalStatus.APPROVED)
+
+
+def _recorded_blocker(proposal):
+    """True when the draft itself records why it cannot be applied as-is.
+
+    Mirrors only evidence the pipeline wrote; it never re-runs a policy gate.
+    """
+    evidence = proposal.evidence_json or {}
+    group = proposal.field_group
+    if proposal.status not in AWAITING_POLICY_STATUSES:
+        return True
+    if evidence.get("needs_clarification") is True or evidence.get("deferred_reason"):
+        return True
+    if group == FieldGroup.CONTENT:
+        validation = evidence.get("validation")
+        return bool(
+            (validation and validation != "STRICT_OK")
+            or evidence.get("warnings")
+            or evidence.get("unverified_spans")
+        )
+    if group == FieldGroup.SOLUTION:
+        from judge.standardization.verification import current_full_verification
+
+        return bool(
+            evidence.get("solution_quality_errors")
+            or not current_full_verification(proposal)
+        )
+    if group == FieldGroup.TAGS:
+        return bool(
+            evidence.get("unresolved")
+            or not (proposal.payload_json or {}).get("type_ids")
+        )
+    if group == FieldGroup.POINTS:
+        return bool(
+            evidence.get("insufficient_evidence") or evidence.get("in_range") is False
+        )
+    return False
+
+
 def _field_reason(proposal):
     evidence = proposal.evidence_json or {}
     if evidence.get("error"):
@@ -66,7 +124,7 @@ def _field_reason(proposal):
     ev = evidence.get("auto_apply") or {}
     conditions = ev.get("conditions") or {}
     # Stable grouping is based on the actual failed condition, not model text.
-    if isinstance(conditions, dict):
+    if isinstance(conditions, dict) and conditions:
         failed = {
             name
             for name, value in conditions.items()
@@ -74,13 +132,25 @@ def _field_reason(proposal):
         }
         if failed == {"policy"}:
             return "policy_blocked"
-    return {
-        "content": "content_preservation_unproven",
-        "solution": "editorial_verification_required",
-        "tags": "tag_evidence_required",
-        "points": "rating_evidence_required",
-        "config": "config_unresolved",
-    }.get(proposal.field_group, "conditions_not_met")
+    elif not _recorded_blocker(proposal):
+        # No policy has looked at this draft (auto-apply off or out of scope).
+        # Saying "preservation unproven" here would misreport a proven draft.
+        return "policy_not_evaluated"
+    return GROUP_REASONS.get(proposal.field_group, "conditions_not_met")
+
+
+def _keep_human_route(problem, group, version, batch):
+    Route.objects.update_or_create(
+        problem=problem,
+        field_group=group,
+        defaults={
+            "state": Route.State.AUTO_DONE,
+            "reason_code": "human_standardized",
+            "fingerprint": version,
+            "batch": batch,
+            "details_json": {"category": group, "evidence_kind": "existing_human_work"},
+        },
+    )
 
 
 def refresh_routes(problem, batch=None):
@@ -93,10 +163,29 @@ def refresh_routes(problem, batch=None):
     from judge.standardization.readiness import source_readiness, save_readiness
     from judge.standardization.verification import current_full_verification
 
+    from judge.standardization import existing
+
     with transaction.atomic():
         problem = Problem.objects.select_for_update().get(pk=problem.pk)
         report = source_readiness(problem)
         whole = save_readiness(problem, report, batch)
+        human = existing.human_groups(problem) if existing.protect_enabled() else set()
+        latest = {}
+        for p in StandardizationProposal.objects.filter(problem=problem).order_by(
+            "-created_at", "-pk"
+        ):
+            latest.setdefault(p.field_group, p)
+        # Teacher tags are only extended, so an open tag draft keeps its own
+        # route until it is applied or dropped.
+        human = {
+            group
+            for group in human
+            if group in existing.PROTECTED_GROUPS
+            or latest.get(group) is None
+            or latest[group].status not in AWAITING_POLICY_STATUSES
+        }
+        for group in human:
+            _keep_human_route(problem, group, report.fingerprint, batch)
         if not report.ready:
             whole.details_json = {
                 **whole.details_json,
@@ -105,11 +194,6 @@ def refresh_routes(problem, batch=None):
             }
             whole.save(update_fields=["details_json", "updated_at"])
             return whole
-        latest = {}
-        for p in StandardizationProposal.objects.filter(problem=problem).order_by(
-            "-created_at", "-pk"
-        ):
-            latest.setdefault(p.field_group, p)
         run_info = (batch.counters_json or {}) if batch else {}
         run_reason = run_info.get("reason", "")
         pending_technical = (
@@ -118,9 +202,12 @@ def refresh_routes(problem, batch=None):
         )
         completed = []
         deferred, infra, policy_waiting = [], [], []
+        completed.extend(human)
         for group, p in latest.items():
             if group not in ("content", "solution", "tags", "points", "config"):
                 continue
+            if group in human:
+                continue  # kept as people wrote it; route written above
             applied = p.status == ProposalStatus.APPLIED
             reason = _field_reason(p)
             state = Route.State.DEFERRED_VERIFICATION
@@ -184,7 +271,7 @@ def refresh_routes(problem, batch=None):
                     completed.append(group)
             elif applied and group == "solution":
                 reason = "tests_changed"
-            if reason == "policy_blocked":
+            if reason in POLICY_REASONS:
                 category = "policy"
                 policy_waiting.append(group)
             else:
@@ -212,8 +299,34 @@ def refresh_routes(problem, batch=None):
                     },
                 },
             )
-        applied_groups = list(completed)
+        applied_groups = [g for g in completed if g not in human]
         unchanged_groups = []
+        # A statement already in the strict format needs no proposal either,
+        # unless a newer draft for it is still open.
+        content = latest.get("content")
+        if (
+            "content" not in completed
+            and format_v1.validate(problem.description or "").label == "STRICT_OK"
+            and (content is None or content.status == ProposalStatus.APPLIED)
+        ):
+            completed.append("content")
+            unchanged_groups.append("content")
+            deferred = [g for g in deferred if g != "content"]
+            policy_waiting = [g for g in policy_waiting if g != "content"]
+            Route.objects.update_or_create(
+                problem=problem,
+                field_group="content",
+                defaults={
+                    "state": Route.State.AUTO_DONE,
+                    "reason_code": "already_standard",
+                    "fingerprint": report.fingerprint,
+                    "batch": batch,
+                    "details_json": {
+                        "category": "content",
+                        "evidence_kind": "format_v1_strict_ok",
+                    },
+                },
+            )
         # A configuration already satisfying the profile needs no artificial
         # write/apply proposal just to make a completion counter reach five.
         if "config" not in completed:
@@ -266,6 +379,7 @@ def refresh_routes(problem, batch=None):
             "applied_groups": applied_groups,
             "validated_unchanged_groups": unchanged_groups,
             "completed_groups": completed,
+            "human_groups": sorted(human),
             "completed_source_hash": compute_source_hash(problem),
             "review_groups": deferred,
             "infrastructure_groups": infra,

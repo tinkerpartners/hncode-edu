@@ -29,6 +29,7 @@ __all__ = (
     "verify_solution",
     "poll_llm_batches",
     "run_auto_apply_policies",
+    "autopilot_tick",
 )
 
 logger = logging.getLogger(__name__)
@@ -165,6 +166,18 @@ def verify_solution(self, proposal_id):
         pk=proposal_id
     )
     row = verify_solution_proposal(proposal)
+    from judge.standardization.enums import VerificationLevel
+    from judge.standardization.verification import (
+        check_subtask_programs,
+        subtask_programs,
+    )
+
+    if (
+        row.level == VerificationLevel.CURRENT_TESTS_PASSED
+        and subtask_programs(proposal)
+        and "subtask_checks" not in (proposal.evidence_json or {})
+    ):
+        check_subtask_programs(proposal)
     return {"proposal": proposal_id, "level": row.level, "verification": row.pk}
 
 
@@ -256,3 +269,11 @@ def run_auto_apply_policies(self, limit=None):
 
     limit = limit or getattr(settings, "STANDARDIZATION_POLICY_SWEEP_LIMIT", 200)
     return sweep_all(limit=limit)
+
+
+@shared_task
+def autopilot_tick():
+    """Beat/manual: queue the next guided runs when the autopilot is enabled."""
+    from judge.standardization.autopilot import tick
+
+    return tick()

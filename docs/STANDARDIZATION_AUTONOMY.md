@@ -1,0 +1,217 @@
+# Chuẩn hoá tự vận hành: tự chạy, tự sửa theo góp ý, tự rút kinh nghiệm
+
+Ngày: 02/12/2026. Nhánh: `codex/mrtee-hncode-standardization-v4`, dựa trên `main` tại `a6a2821`. Không có migration mới. Mọi cờ mới **mặc định tắt**: deploy code không làm thay đổi bài nào.
+
+## 1. Hiện trạng trước thay đổi (production ngày 02/12/2026)
+
+- 55 bài đã chạy guided (lượt cuối 21/11), 267 đề xuất: 196 chờ duyệt, 67 cần làm rõ, 4 thiếu nguồn, **0 đã áp dụng**.
+- Luồng chỉ chạy khi có người nhập mã bài (tối đa 25 bài/lần) hoặc chạy CLI. Không có lịch tự lấy bài tiếp theo.
+- "Yêu cầu làm lại" chỉ đổi trạng thái; góp ý của người duyệt không bao giờ đến model.
+- Không có số liệu tổng hợp nào cho biết model/bước nào hiệu quả, Sol có đáng tiền không, nhóm nào đã đủ tin cậy để mở policy.
+- Hai lỗi hiển thị: đề đã chứng minh bảo toàn (`STRICT_OK`) vẫn bị ghi "chưa chứng minh được bảo toàn"; danh sách "Bài để riêng gần đây" hiện lý do rỗng `()`.
+
+## 2. Thay đổi
+
+### 2.1 Nhãn phân luồng trung thực (`routing.py`)
+
+Khi chưa có policy nào xét một đề xuất (tự áp dụng đang tắt hoặc ngoài phạm vi), lý do mới là `policy_not_evaluated`, thuộc danh sách **"Chờ policy hoặc đến lượt xử lý"**. Lý do cụ thể theo nhóm chỉ còn dùng khi chính bằng chứng ghi nhận vướng mắc:
+
+| Nhóm | Vướng mắc được ghi nhận |
+|---|---|
+| Đề | `deferred_reason`, validation khác `STRICT_OK`, còn cảnh báo hoặc đoạn chưa xác minh |
+| Hướng dẫn | lỗi chất lượng, chưa AC đủ test trên đúng phiên bản hiện tại |
+| Tag | tag chưa ánh xạ, không có tag nào |
+| Độ khó | `insufficient_evidence`, ngoài khoảng hợp lệ |
+| Mọi nhóm | trạng thái không còn áp dụng được (cần làm rõ, thiếu nguồn, lỗi…), `needs_clarification` |
+
+Đã có kết quả xét policy thì vẫn dùng điều kiện thực sự trượt như trước. Danh sách bài để riêng hiện "Phần cần xem: Đề, Tag…" thay cho `()`.
+
+### 2.2 Tự sửa theo góp ý người duyệt
+
+- Khi bấm **Yêu cầu làm lại** có ghi chú trên Hướng dẫn/Tag/Độ khó, ghi chú được đưa vào lượt chạy kế tiếp dưới mục `REVIEWER FEEDBACK`, kể cả ở các lượt sửa sau khi chấm sai. Prompt yêu cầu không làm trái đề và quy tắc chấm.
+- Chỉ ghi chú trên **bản nháp mới nhất** của nhóm được gửi; khi lượt sau tạo bản nháp mới, ghi chú tự hết hiệu lực, không gửi lặp.
+- `STANDARDIZATION_REWORK_AUTORUN = True`: bấm Yêu cầu làm lại sẽ tự tạo **một** lượt chạy mới (giữ nguyên tùy chọn Sol và trần ngân sách của lượt cũ; không đụng đề/cấu hình). Bấm lại khi lượt đang chạy không tạo lượt trùng.
+- Bản nháp mới vẫn đi qua chấm thật và mọi cửa kiểm tra như cũ.
+
+### 2.3 Tự chạy theo lịch (`autopilot.py`)
+
+Beat 5 phút gọi `autopilot_tick`. Mỗi lượt xếp tối đa `per_tick` bài, không vượt `max_active` lượt đang chạy, dừng khi chạm bất kỳ trần ngân sách nào hoặc có reservation vượt trần. Thứ tự ưu tiên:
+
+1. `rework`: bài có góp ý làm lại chưa được trả lời.
+2. `changed`: bài đang để riêng nhưng đề/test/giới hạn **đã thay đổi** từ lúc để riêng (giáo viên đã bổ sung). Bài không đổi dữ liệu thì không bao giờ chạy lại.
+3. `retry`: lỗi máy chấm/dịch vụ, sau thời gian chờ `retry_after_seconds`.
+4. `new`: bài chưa từng chạy guided, ID tăng dần trong phạm vi.
+
+Mỗi bài tối đa `max_retries_per_day` lượt/ngày cho nhóm 2–3, chặn vòng lặp. Autopilot **chỉ tạo bản nháp và chấm**; ghi vào bài vẫn cần `STANDARDIZATION_GUIDED_AUTO_APPLY = True` cộng policy đã bật và có phạm vi.
+
+```python
+STANDARDIZATION_AUTOPILOT = {
+    "enabled": True,
+    "actor": "MrTee",            # cần quyền review_standardization và xem nguồn
+    "from_id": 1, "through_id": 2000,   # 0 = không giới hạn trên
+    "per_tick": 5, "max_active": 3,
+    "budget_per_problem": "0.10",
+    "allow_sol": "auto",         # True / False / "auto" theo số liệu thực tế
+    "include_public": True,
+    "retry_after_seconds": 3600, "max_retries_per_day": 3,
+}
+```
+
+```sh
+python manage.py standardize_autopilot status
+python manage.py standardize_autopilot tick              # chỉ liệt kê, không ghi
+python manage.py standardize_autopilot tick --execute    # xếp thật (cần enabled hoặc --force)
+```
+
+### 2.4 Rút kinh nghiệm từ kết quả đo được (`lessons.py`)
+
+Chỉ đọc dữ liệu bền: lượt chạy, đề xuất, kết quả chấm, quyết định của người duyệt, mẫu hậu kiểm, sổ chi phí. Không dùng độ tự tin của model.
+
+- **Phễu lời giải**: đạt ngay, dùng code tác giả, cứu bởi lượt sửa, cứu bởi Sol, chưa đạt; tỷ lệ đạt theo bước/model; lỗi chấm thường gặp; chi phí theo model và chi phí cho mỗi lời giải đạt.
+- **Người duyệt**: tỷ lệ chấp nhận theo nhóm, góp ý làm lại/từ chối gần đây.
+- **Khuyến nghị** có nêu căn cứ: Sol hiệu quả thấp; nhóm đủ điều kiện mở policy (≥30 lượt duyệt, ≥90% chấp nhận); nhóm cần sửa prompt (<60% chấp nhận); máy chấm lỗi nhiều; số bài thiếu nguồn; hậu kiểm phát hiện sai.
+- **Tự điều chỉnh có giới hạn**: với `allow_sol: "auto"`, khi Sol đã thử ≥10 lượt trong 30 ngày mà cứu <10%, autopilot tạm không gọi Sol. Đây là điều chỉnh duy nhất được tự động hoá vì nó chỉ giảm chi phí, không nới cửa kiểm tra.
+- **Không tự sửa prompt**: prompt đổi phải tăng `PROMPT_VERSION` để hiệu chuẩn, chống trùng và policy còn ý nghĩa. Báo cáo chỉ ra chỗ cần sửa; người quyết định phiên bản mới.
+
+Xem trên trang `/internal/standardization/` (mục "Tự vận hành và kinh nghiệm rút ra", cache 10 phút) hoặc:
+
+```sh
+python manage.py standardize_lessons --days 30
+```
+
+### 2.5 Để riêng đề không đọc được và giữ nguyên phần giáo viên đã làm
+
+**Đề cần nguồn** (không gọi AI, không tạo lượt chạy khi qua autopilot, vào danh sách "Đề bài, PDF/ảnh…"):
+
+| Lý do | Khi nào |
+|---|---|
+| `statement_missing` | Đề trống, chỉ tiêu đề (kể cả tiêu đề kẹp giữa các đường kẻ `---`, xuống dòng `
+
+`), chỉ có ví dụ |
+| `pdf_statement_only` | Đề chỉ nằm trong PDF dạng chữ. Đặt `STANDARDIZATION_PDF_TEXT_SOURCE = True` để cho AI đọc chữ trích từ PDF |
+| `ocr_uncertain`, `unreadable` | PDF scan, PDF lỗi |
+| `statement_needs_image` | Đề nằm trong ảnh; hoặc có ảnh mà phần chữ < 300 ký tự hay câu chữ trỏ tới hình ("như hình", "xem hình"…) |
+| `statement_unreadable` | Chữ lỗi mã hoá (≥5 cụm kiểu `Ã£`, `á»`, `�`) |
+
+Lý do cụ thể được xếp trước "thiếu đề" để người xử lý biết cần làm gì. Bài để riêng tự được xét lại khi đề/test đổi.
+
+**Phần giáo viên đã làm** (`existing.py`, `STANDARDIZATION_KEEP_HUMAN_WORK = True` mặc định):
+
+- Hướng dẫn: có mục thuật toán và độ phức tạp, kèm code, chấp nhận tiêu đề đánh số kiểu "3. Thuật toán", "4. Độ phức tạp", "5. Code mẫu". Bộ nhận diện cũ đòi đúng tên mục và mục "Tính đúng" nên không nhận ra hướng dẫn giáo viên viết.
+- Tag: có tag thật (không phải `chuaphanloai`).
+- Độ khó: 800–3500, bội của 100.
+- Giá trị do chính tự động hoá ghi (khớp đề xuất đã áp dụng) không tính là của người.
+
+Đủ cả ba → không gọi AI (lý do `human_standardized`), dashboard hiện các phần này "Đã được giáo viên chuẩn hoá". Thiếu một phần → vẫn tạo bản nháp, nhưng policy **không được ghi đè** hướng dẫn hay độ khó của giáo viên; tag vẫn chỉ bổ sung như thiết kế cũ. Người duyệt vẫn có thể áp dụng tay.
+
+**Khảo sát trước khi chạy** (chỉ đọc, không ghi, không gọi AI):
+
+```sh
+python manage.py standardize_autopilot survey --from-id 1 --through-id 25000 --limit 25000 --rows /tmp/survey.jsonl
+```
+
+Trên 255 bài QA: 119 để riêng (68 thiếu bộ test, 16 thiếu đề, 11 chỉ PDF, 7 mâu thuẫn hợp đồng chấm, 6 đề ảnh, 6 cần luồng chuyên biệt, 3 PDF scan, 2 PDF lỗi), 136 cần AI. Đối chiếu lịch sử: 9 bài đề chỉ ở PDF và 1 bài có hình từng được AI giải AC; với mặc định mới chúng được để riêng.
+
+### 2.6 Hướng dẫn theo mẫu của chủ dự án (`std_prompts_v6`)
+
+Luồng guided dùng mẫu 4 phần: **1. Tóm tắt đề bài** (toán học hoá + bảng subtask), **2. Đánh giá độ khó** (ước lượng thang Codeforces, kèm khoảng và lý do), **3. Phân tích thuật toán** (nhận xét, từng subtask từ đơn giản đến đầy đủ, rồi lời giải đầy đủ có Thuật toán / Tính đúng / Độ phức tạp / Trường hợp biên), **4. Mã nguồn C++** (code subtask đã chấm đạt, rồi code đầy đủ). Bước `draft_solution_v1` cũ giữ prompt cũ.
+
+Điều chỉnh so với mẫu gốc, có lý do:
+
+| Mẫu gốc | Cách làm | Lý do |
+|---|---|---|
+| Dựa vào code AC của admin / tài khoản khác | Code tác giả (`Solution Codes`), rồi bài nộp AC đủ điểm của tác giả/curator/admin (`STANDARDIZATION_STAFF_SUBMISSION_REFERENCES`); **không** dùng bài của học sinh | Code tham chiếu được gắn nguyên văn vào hướng dẫn; bài học sinh không viết để chia sẻ. Mọi tham chiếu đều được chấm lại trên bộ test hiện hành, nhãn AC cũ không đủ |
+| Code cho **từng** subtask | Chỉ viết khi thuật toán khác subtask trước và khác lời giải đầy đủ; subtask cuối dùng code đầy đủ | Tránh nhân đôi token và code trùng lặp |
+| (không có) | Mỗi code subtask được **chấm thật**, chỉ giữ nếu đạt ít nhất phần điểm của subtask đó; CE / lỗi máy chấm không tính | Không đăng code chưa kiểm chứng cho học sinh |
+| (không có mục tính đúng) | Thêm "Tính đúng" ngắn | Là căn cứ người duyệt và phản biện độc lập dùng; AC chỉ chứng minh code |
+| Bảng subtask | Chép nguyên ràng buộc và % từ đề; không có subtask thì không bịa | Đề không có subtask: trình bày ngây thơ → tối ưu trong phần thuật toán |
+| Độ khó | Hiển thị "ước lượng", ẩn khi model báo thiếu căn cứ | Không phải rating chính thức |
+| Tối ưu I/O | Giữ, cộng thêm hợp đồng I/O từ máy chấm (tên tệp chính xác) | Bài nhập xuất tệp |
+
+Policy không tự áp dụng hướng dẫn có code subtask chưa chấm. Thao tác "Kiểm chứng" thủ công cũng chấm code subtask nếu còn thiếu. Đổi prompt nên phiên bản mới là `std_prompts_v6`; policy cần thêm phiên bản này vào `prompt_versions_json`.
+
+Chạy thật trên `qa50_pfsqpairs` (Luna, 0,002 USD): bản nháp đúng 4 phần, bảng subtask 30%/70%, độ khó 1300 (1200–1400); code đầy đủ AC 50/50; code subtask 1 (duyệt cặp) đạt 15/50 = 30% (TLE phần lớn) nên được giữ.
+
+## 3. Lộ trình bật trên production (mỗi bước cần quyết định của quản trị)
+
+1. Deploy, khởi động lại web/worker/beat. Không đổi hành vi.
+2. Duyệt tay các bản nháp hiện có trên dashboard; dùng "Yêu cầu làm lại" có ghi chú cho bản chưa đạt. Bật `STANDARDIZATION_REWORK_AUTORUN` nếu muốn hệ thống tự làm lại.
+3. Bật autopilot với phạm vi ID nhỏ (ví dụ 200 bài), `per_tick` 3–5, ngân sách ngày thấp. Theo dõi mục kinh nghiệm.
+4. Khi khuyến nghị `policy_candidate` xuất hiện cho một nhóm, tạo policy có phạm vi, cap và hậu kiểm theo [STANDARDIZATION_PRODUCTION_WORKFLOW.md](STANDARDIZATION_PRODUCTION_WORKFLOW.md), rồi mới bật `STANDARDIZATION_GUIDED_AUTO_APPLY`.
+5. Mở rộng phạm vi ID theo số liệu; policy tự dừng khi hậu kiểm vượt ngưỡng sai.
+
+Phần không thể tự động: bài thiếu đề/PDF scan/ảnh, mâu thuẫn hợp đồng chấm, bài tương tác/hàm/output-only. Chúng nằm ở danh sách "Đề bài…" và "Bộ test…" chờ người bổ sung dữ liệu; autopilot tự chạy lại ngay khi dữ liệu đổi.
+
+### Hàng đợi riêng
+
+Một lượt guided giữ một slot worker trong suốt lời gọi model (tới `STANDARDIZATION_LLM_TIMEOUT` = 300 s) và thời gian chờ chấm (tới `STANDARDIZATION_JUDGE_TIMEOUT` = 90 s). Trước đây chỉ rescore đi theo `STANDARDIZATION_CELERY_QUEUE`; mọi tác vụ guided vào hàng đợi mặc định dùng chung với site. Nay khi đặt setting này, **mọi** task `judge.tasks.standardization.*` được định tuyến sang hàng đợi đó (gộp với `CELERY_TASK_ROUTES` sẵn có). Không đặt thì hành vi giữ nguyên.
+
+```python
+STANDARDIZATION_CELERY_QUEUE = "standardization"
+STANDARDIZATION_JUDGE_ID = <id judge dành riêng>   # không chiếm judge của học sinh
+```
+
+```sh
+celery -A dmoj_celery worker -Q standardization --concurrency=3 -n std@%h
+```
+
+`max_active` của autopilot nên bằng `--concurrency` của worker này.
+
+### Checklist trước khi chạy hàng loạt chính thức
+
+| # | Điều kiện | Ai quyết định |
+|---|---|---|
+| 1 | Nhánh này được review, merge, deploy; web/worker/beat khởi động lại | dev lead |
+| 2 | Worker riêng `-Q standardization` đang chạy; `STANDARDIZATION_CELERY_QUEUE` đã đặt | vận hành |
+| 3 | Judge dành riêng (`STANDARDIZATION_JUDGE_ID`) hoặc chỉ chạy giờ thấp điểm | vận hành |
+| 4 | `OPENROUTER_API_KEY` trên web + worker; `standardize_llm_probe --provider openrouter` đạt | vận hành |
+| 5 | Trần ngân sách ngày/tổng; nếu chạy nhiều worker: `STANDARDIZATION_RESERVATIONS_ENABLED` + `REQUEST_USD_CEILINGS` | chủ dự án |
+| 6 | `standardize_autopilot survey` trên production (chỉ đọc); chọn `STANDARDIZATION_PDF_TEXT_SOURCE`; rồi lô thí điểm 200–500 bài qua autopilot | chủ dự án |
+| 7 | Duyệt tay ≥30 đề xuất mỗi nhóm để hiệu chuẩn; tạo policy có phạm vi; bật `GUIDED_AUTO_APPLY` | chủ dự án |
+| 8 | Trước đợt Points: thông báo người dùng, chụp bảng xếp hạng (`standardize_points_wave`) | chủ dự án |
+| 9 | Sau đợt cấu hình làm Solution riêng tư: `recompute_contributions`; theo dõi hàng rescore | vận hành |
+
+Ước lượng từ dữ liệu QA (lời gọi guided Luna trung bình ~3,8k token vào / 2,4k token ra, 0,0017 USD; Sol phản biện 0,012 USD; ~0,011 USD cho mỗi lời giải đạt kể cả lượt sửa): bản nháp cho ~20.000 bài khoảng 100–250 USD; bật phản biện độc lập cho mọi bài cộng thêm tới ~250 USD. Số liệu QA thiên về ca khó nên chỉ là cận trên thô; lô thí điểm production sẽ cho số chính xác.
+
+## 4. Chạy thử với AI và máy chấm thật (local QA, 02/12/2026)
+
+Chỉ trên cụm QA local (`hncode_openrouter_pilot`, judge `qa-standardization-judge`), không chạm production. Tác vụ chạy trong tiến trình (broker `memory://`), không đẩy việc sang worker dùng chung. Trần thử: 0,05 USD/bài, 0,15 USD/ngày.
+
+| Bước | Kết quả |
+|---|---|
+| Đánh dấu "Yêu cầu làm lại" trên lời giải `qa50_sobenhat` với ghi chú cụ thể | `review_feedback` nhận ghi chú |
+| `autopilot.tick()` dry-run rồi chạy thật | Chọn đúng bài, lý do `rework`, tạo lượt #233 |
+| Prompt gửi Luna | Có mục `REVIEWER FEEDBACK` chứa ghi chú |
+| Bản hướng dẫn mới | Có mục "Tính đúng" và nêu dùng `long long` đúng như ghi chú |
+| Chấm code mới trên judge QA | AC, 1.0/1.0 điểm (`current_tests_passed`) |
+| Sau lượt chạy | Ghi chú tự hết hiệu lực, không gửi lại |
+| Chi phí | 0,000944 USD |
+
+Lưu ý môi trường: DB QA đang ở migration 0287 nên đường nộp bài của `main` (cần cột `library_deadline` của migration 0289) báo `judge_error` khi chạy code nhánh này trực tiếp. Bước chấm vì vậy được chạy bằng worker QA hiện có; đây là giới hạn của DB QA, không liên quan thay đổi trong nhánh.
+
+`standardize_lessons --days 60` trên lịch sử thật của cụm QA (183 lượt):
+
+| Chỉ số | Giá trị |
+|---|---|
+| Lượt sinh lời giải | 152 |
+| Đạt ngay (Luna) / dùng code tác giả | 98 / 23 |
+| Lượt sửa Luna cứu | 5/16 (31%) |
+| Sol cứu | 6/9 (67%) → chế độ `auto` **giữ** Sol |
+| Chưa đạt | 20 |
+| Tỷ lệ đạt theo bước | Luna 75,8%; sửa Luna 43,8%; code tác giả 95,8%; Sol 77,8% |
+| Lỗi chấm | WA 8, CE 6 |
+| Chi phí | 1,43 USD, ~0,011 USD cho mỗi lời giải đạt |
+| Khuyến nghị | 42 bài thiếu đề/căn cứ cần giáo viên bổ sung |
+
+Lần chạy đầu phát hiện báo cáo đếm nhầm bản ghi phản biện và lịch sử production là "lỗi chấm"; đã sửa để chỉ đếm kết quả máy chấm thật và có test hồi quy.
+
+## 5. Kiểm thử
+
+- `judge/tests/test_standardization_autonomy.py`: 32 test cho nhãn phân luồng, danh sách để riêng, vòng góp ý (prompt, hết hiệu lực sau khi trả lời, opt-in, nút trên giao diện), autopilot (tắt mặc định, dry-run, chống trùng, giới hạn đồng thời, ưu tiên, bài đổi dữ liệu, giới hạn ngày, ngân sách, quyền actor, lệnh CLI) và báo cáo kinh nghiệm (gồm chỉ đếm kết quả máy chấm thật).
+- Toàn bộ `test_standardization*.py`: 362/362 đạt trên DB kiểm thử riêng (trước thay đổi: 320/320). Đã kiểm tra chéo: cố tình làm hỏng vòng góp ý và nhãn phân luồng thì 3 test tương ứng báo lỗi.
+- `judge/tests/test_standardization_editorial.py`: 10 test cho bố cục 4 phần, chấm code subtask, cổng policy, tham chiếu của admin/tác giả (không dùng bài học sinh).
+- Black 26.3.1, Ruff 0.9.4, `git diff --check` đạt.
+
+```sh
+python manage.py test judge.tests --pattern='test_standardization*.py' --noinput
+```

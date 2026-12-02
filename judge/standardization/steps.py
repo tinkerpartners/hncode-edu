@@ -630,6 +630,8 @@ def _finalize_tags_points(prepared, payload, ledger, batch):
 
 def render_solution(payload):
     """Editorial Markdown in the owner's Solution style (### sections)."""
+    if "subtask_guides" in payload:
+        return render_guided_editorial(payload)
     out = [payload["summary"].strip(), ""]
     if payload["key_observations"]:
         out += (
@@ -676,6 +678,90 @@ def render_solution(payload):
     return "\n".join(out)
 
 
+def _percent(value):
+    return f"{value:g}%" if isinstance(value, (int, float)) else ""
+
+
+def render_guided_editorial(payload, checks=None):
+    """The owner's four-part editorial (template of 2026-12-02).
+
+    ``checks`` maps a subtask index to its judge result. Before judging every
+    subtask program is shown as unverified; afterwards only programs that
+    earned their subtask's share are kept.
+    """
+    guides = payload.get("subtask_guides") or []
+    out = []
+    rating = payload.get("rating")
+    tags = payload.get("tag_names") or []
+    if rating:
+        out.append(f"**Độ khó (ước lượng theo thang Codeforces):** {rating}")
+    if tags:
+        out.append(f"**Tags:** {', '.join(tags)}")
+    if out:
+        out.append("")
+    out += ["## 1. Tóm tắt đề bài", "", payload["summary"].strip(), ""]
+    if guides:
+        out += ["| Subtask | Ràng buộc | Điểm |", "|---|---|---:|"]
+        for item in guides:
+            limits = " ".join(item["limits"].split()).replace("|", r"\|")
+            out.append(
+                f"| {item['title'].strip()} | {limits} | {_percent(item['percent'])} |"
+            )
+        out.append("")
+    out += ["## 2. Đánh giá độ khó", ""]
+    if rating:
+        span = ""
+        if payload.get("rating_low") and payload.get("rating_high"):
+            span = f", khoảng {payload['rating_low']}–{payload['rating_high']}"
+        out.append(f"Khoảng **{rating}** theo thang Codeforces (ước lượng{span}).")
+    if (payload.get("rating_reasoning") or "").strip():
+        out.append(payload["rating_reasoning"].strip())
+    out += ["", "## 3. Phân tích thuật toán", ""]
+    if payload.get("key_observations"):
+        out += ["### Nhận xét chính"]
+        out += [f"- {x.strip()}" for x in payload["key_observations"]] + [""]
+    for item in guides[:-1] if guides else []:
+        head = item["title"].strip()
+        share = _percent(item["percent"])
+        out += [f"### {head} ({share})" if share else f"### {head}", ""]
+        if item["limits"].strip():
+            out += [f"*Ràng buộc:* {item['limits'].strip()}", ""]
+        out += [item["idea"].strip(), ""]
+        if item["complexity"].strip():
+            out += [f"*Độ phức tạp:* {item['complexity'].strip()}", ""]
+    out += ["### Lời giải đầy đủ", ""]
+    out += ["#### Thuật toán", payload["algorithm"].strip(), ""]
+    out += ["#### Tính đúng", payload["correctness"].strip(), ""]
+    out += [
+        "#### Độ phức tạp",
+        f"- Thời gian: {payload['complexity_time'].strip()}",
+        f"- Bộ nhớ: {payload['complexity_memory'].strip()}",
+        "",
+    ]
+    if payload.get("edge_cases"):
+        out += ["#### Trường hợp biên"]
+        out += [f"- {x.strip()}" for x in payload["edge_cases"]] + [""]
+    out += ["## 4. Mã nguồn C++", ""]
+    for index, item in enumerate(guides[:-1] if guides else []):
+        code = (item.get("cpp_code") or "").strip()
+        if not code:
+            continue
+        check = (checks or {}).get(str(index))
+        if checks is not None and not (check and check.get("ok")):
+            continue  # judged and not good enough: never publish it
+        note = "" if check else " — chưa chấm"
+        out += [f"### {item['title'].strip()}{note}", "```cpp", code, "```", ""]
+    lang = "C++20" if payload.get("language_key") == "CPP20" else "C++17"
+    out += [
+        f"### Lời giải đầy đủ ({lang})",
+        "```cpp",
+        payload["cpp_code"].rstrip(),
+        "```",
+        "",
+    ]
+    return "\n".join(out)
+
+
 def _finalize_solution(
     prepared, payload, ledger, batch, *, status=ProposalStatus.PENDING_REVIEW
 ):
@@ -711,10 +797,29 @@ def _finalize_solution(
     ]
 
 
+SUBTASK_GUIDE = {
+    "type": "object",
+    "properties": {
+        "title": {"type": "string"},
+        "limits": {"type": "string"},
+        "percent": {"type": ["number", "null"]},
+        "idea": {"type": "string"},
+        "complexity": {"type": "string"},
+        "cpp_code": {"type": "string"},
+    },
+    "required": ["title", "limits", "percent", "idea", "complexity", "cpp_code"],
+    "additionalProperties": False,
+}
+
 GUIDED_SCHEMA = {
     **schemas.SOLUTION_SCHEMA,
     "properties": {
-        **schemas.SOLUTION_SCHEMA["properties"],
+        **{
+            k: v
+            for k, v in schemas.SOLUTION_SCHEMA["properties"].items()
+            if k != "subtasks"
+        },
+        "subtask_guides": {"type": "array", "maxItems": 8, "items": SUBTASK_GUIDE},
         "tags": {"type": "array", "items": {"type": "string"}},
         "needs_clarification": {"type": "boolean"},
         "clarification_reason": {"type": "string"},
@@ -727,7 +832,8 @@ GUIDED_SCHEMA = {
         "insufficient_evidence": {"type": "boolean"},
     },
     "required": [
-        *schemas.SOLUTION_SCHEMA["required"],
+        *(k for k in schemas.SOLUTION_SCHEMA["required"] if k != "subtasks"),
+        "subtask_guides",
         "tags",
         "needs_clarification",
         "clarification_reason",
@@ -743,7 +849,7 @@ GUIDED_SCHEMA = {
 
 
 def guided_request(prepared, editorial):
-    system = prompts.SOLUTION_SYSTEM + (
+    system = prompts.GUIDED_SOLUTION_SYSTEM + (
         "\nSuggest 1–4 tags by exact name from the catalogue below. Base them on the decisive "
         "techniques in the solution. Set needs_clarification when source or rules are incomplete "
         "or the editorial contradicts the statement. Give the specific affected rule in clarification_reason "
@@ -781,9 +887,34 @@ def guided_request(prepared, editorial):
 def finalize_guided(prepared, payload, ledger, batch):
     output = list(prepared.existing.values())
     solution_payload = {
-        k: v for k, v in payload.items() if k in schemas.SOLUTION_SCHEMA["properties"]
+        k: v
+        for k, v in payload.items()
+        if k in schemas.SOLUTION_SCHEMA["properties"]
+        or k
+        in (
+            "subtask_guides",
+            "rating",
+            "rating_low",
+            "rating_high",
+            "rating_reasoning",
+        )
     }
     contract = read_contract(prepared.problem, prepared.classification.extracted_text)
+    if "subtask_guides" in solution_payload:
+        solution_payload["tag_names"] = resolve_tags(payload.get("tags", [])[:4])[1]
+        solution_payload["subtask_guides"] = [
+            {
+                **item,
+                "cpp_code": (
+                    adapt_cpp_file_io(item["cpp_code"], contract)[0]
+                    if item.get("cpp_code", "").strip()
+                    else ""
+                ),
+            }
+            for item in solution_payload["subtask_guides"]
+        ]
+        if payload.get("insufficient_evidence"):
+            solution_payload.pop("rating", None)  # never print an unsupported rating
     adapted = False
     quality_errors = [
         name

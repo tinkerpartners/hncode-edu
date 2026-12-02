@@ -57,6 +57,13 @@ GROUP_ORDER = [
     FieldGroup.POINTS,
     FieldGroup.CONFIG,
 ]
+GROUP_LABELS = {
+    "content": "Đề",
+    "solution": "Hướng dẫn",
+    "tags": "Tag",
+    "points": "Độ khó",
+    "config": "Cấu hình",
+}
 REVIEW_ACTIONS = {"approve", "reject", "rework"}
 OPEN_STATUSES = (
     ProposalStatus.PENDING_REVIEW,
@@ -82,13 +89,21 @@ PHASES = {
     "needs_review": "Để riêng · chưa đủ kiểm chứng",
 }
 REASONS = {
-    "already_standard": "Đã đúng cấu hình chuẩn, giữ nguyên và xác minh bằng quy tắc.",
+    "already_standard": "Đã đúng chuẩn, giữ nguyên và xác minh bằng quy tắc.",
+    "human_standardized": "Đã được giáo viên chuẩn hoá; giữ nguyên, tự động không ghi đè.",
+    "pdf_statement_only": "Đề chỉ có trong PDF; cần chuyển sang Markdown trước khi chuẩn hoá tự động.",
+    "statement_needs_image": "Đề phụ thuộc hình ảnh; AI không đọc được ảnh nên để riêng.",
+    "statement_unreadable": "Đề lỗi mã hoá hoặc không đọc được.",
+    "ocr_uncertain": "Đề là PDF scan; chưa có OCR đáng tin cậy.",
+    "unreadable": "Không đọc được tệp đề.",
+    "broken_asset": "Ảnh hoặc tệp đề bị hỏng/không tìm thấy.",
     "content_preservation_unproven": "Bản đề chưa chứng minh được bảo toàn nội dung.",
     "editorial_verification_required": "Hướng dẫn chưa đạt kiểm chứng độc lập.",
     "tag_evidence_required": "Tag chưa đủ bằng chứng hoặc chưa ánh xạ được.",
     "rating_evidence_required": "Độ khó còn chênh lệch hoặc thiếu căn cứ.",
     "config_unresolved": "Chưa giải được cấu hình theo profile.",
     "policy_blocked": "Chờ policy, hạn mức áp dụng hoặc xử lý bản mới nhất.",
+    "policy_not_evaluated": "Bản nháp có đủ bằng chứng ghi nhận; chưa có policy nào xét tự áp dụng phần này.",
     "test_manifest_missing": "Chưa có init.yml để kiểm tra bộ test đầy đủ.",
     "full_tests_missing": "Chưa có full test; pretest không đủ để xác minh.",
     "test_files_missing": "Thiếu tệp input/output được khai báo trong bộ test.",
@@ -385,6 +400,10 @@ def standardization_queue(request):
     recent_runs = list(
         StandardizationBatch.objects.filter(config_version=VERSION).order_by("-pk")[:12]
     )
+    from judge.standardization import autopilot, lessons
+
+    autopilot_cfg = autopilot.config()
+    lesson_report = lessons.cached()
     active_problems = Problem.objects.in_bulk({r.id_from for r in recent_runs})
     return _no_store(
         render(
@@ -428,7 +447,19 @@ def standardization_queue(request):
                 "counts": counts,
                 "statuses": ProposalStatus.choices,
                 "groups": FieldGroup.choices,
+                "group_labels": GROUP_LABELS,
                 "group_order": GROUP_ORDER,
+                "autopilot": {
+                    "enabled": bool(autopilot_cfg["enabled"]),
+                    "auto_apply": bool(
+                        getattr(settings, "STANDARDIZATION_GUIDED_AUTO_APPLY", False)
+                    ),
+                    "rework_autorun": bool(
+                        getattr(settings, "STANDARDIZATION_REWORK_AUTORUN", False)
+                    ),
+                    "last": autopilot.status(),
+                },
+                "lessons": lesson_report,
                 "can_review": permissions.can_review_standardization(request.user),
                 "can_see_cost": permissions.can_view_standardization_cost(request.user),
             },
@@ -482,7 +513,10 @@ def standardization_problem(request, problem_id):
 
         complete = (
             route_summary.fingerprint == fingerprint(problem)
-            and solution_ok
+            and (
+                solution_ok
+                or "solution" in route_summary.details_json.get("human_groups", [])
+            )
             and route_summary.details_json.get("completed_source_hash")
             == compute_source_hash(problem)
         )
@@ -642,6 +676,13 @@ def standardization_action(request, proposal_id, action):
             if not permissions.can_review_standardization(user):
                 return HttpResponseForbidden()
             review_proposal(proposal, user.profile, DecisionAction(action), note=note)
+            if action == "rework":
+                from judge.standardization.guided import requeue_after_rework
+
+                if requeue_after_rework(proposal, user.profile):
+                    messages.info(
+                        request, "Đã tạo lượt sửa theo góp ý; kết quả sẽ hiện ở đây."
+                    )
         elif action == "apply":
             if not permissions.can_apply_standardization(user):
                 return HttpResponseForbidden()

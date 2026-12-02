@@ -32,9 +32,34 @@
       </nav>
     {% endif %}
     {% if parked_items %}<h3>Bài để riêng gần đây</h3><ul>
-      {% for item in parked_items %}<li><a href="{{ url('internal_standardization_problem', item.problem_id) }}">{{ item.problem.code }}</a> · {{ item.get_state_display() }} · {{ reason_labels.get(item.reason_code, item.reason_code) }} <small>({{ item.reason_code }})</small></li>{% endfor %}
+      {% for item in parked_items %}<li><a href="{{ url('internal_standardization_problem', item.problem_id) }}">{{ item.problem.code }}</a> · {{ item.get_state_display() }} · {% if item.reason_code %}{{ reason_labels.get(item.reason_code, item.reason_code) }} <small>({{ item.reason_code }})</small>{% else %}{% set held = (item.details_json.get('review_groups') or []) + (item.details_json.get('infrastructure_groups') or []) %}{% if held %}Phần cần xem: {% for g in held %}{{ group_labels.get(g, g) }}{% if not loop.last %}, {% endif %}{% endfor %}{% else %}Xem chi tiết từng phần{% endif %}{% endif %}</li>{% endfor %}
     </ul>{% endif %}
   </section>
+  <details class="std-panel" id="std-lessons">
+    <summary><strong>Tự vận hành và kinh nghiệm rút ra ({{ lessons.days }} ngày)</strong></summary>
+    <p class="std-meta">
+      Tự chạy theo lịch: <strong>{{ 'bật' if autopilot.enabled else 'tắt' }}</strong> ·
+      Tự áp dụng theo policy: <strong>{{ 'bật' if autopilot.auto_apply else 'tắt' }}</strong> ·
+      Tự sửa theo góp ý "Yêu cầu làm lại": <strong>{{ 'bật' if autopilot.rework_autorun else 'tắt' }}</strong>
+      {% if autopilot.last %}<br>Lượt tự chạy gần nhất: {{ autopilot.last.get('at', '') }}
+        {% if autopilot.last.get('skipped') %}· bỏ qua ({{ autopilot.last.skipped }}){% else %}· xếp {{ autopilot.last.get('queued', [])|length }} bài{% endif %}{% endif %}
+    </p>
+    {% set funnel = lessons.solution_funnel %}
+    <p class="std-meta">
+      {{ lessons.runs }} lượt · {{ funnel.get('runs', 0) }} lượt sinh lời giải ·
+      đạt ngay {{ funnel.get('first_pass', 0) }} · dùng code tác giả {{ funnel.get('reference', 0) }} ·
+      sửa lại cứu {{ funnel.get('repair_rescues', 0) }}/{{ funnel.get('repair_attempts', 0) }} ·
+      Sol cứu {{ funnel.get('sol_rescues', 0) }}/{{ funnel.get('sol_attempts', 0) }} ·
+      chưa đạt {{ funnel.get('unresolved', 0) }}
+      {% if can_see_cost %}· chi phí {{ lessons.cost_usd }} USD{% if lessons.cost_per_verified_solution %} ({{ lessons.cost_per_verified_solution }} USD/lời giải đạt){% endif %}{% endif %}
+    </p>
+    {% if lessons.recommendations %}<ul>{% for tip in lessons.recommendations %}<li>{{ tip.text }} <small>({{ tip.code }})</small></li>{% endfor %}</ul>
+    {% else %}<p>Chưa đủ dữ liệu để rút kết luận.</p>{% endif %}
+    {% if lessons.judge_failures %}<p class="std-meta">Lỗi chấm thường gặp: {% for reason, n in lessons.judge_failures.items() %}{{ reason }} ×{{ n }}{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+    {% if can_review and lessons.recent_review_notes %}<p><strong>Góp ý gần đây của người duyệt</strong></p><ul>
+      {% for item in lessons.recent_review_notes %}<li>{{ item.problem }} · {{ group_labels.get(item.group, item.group) }} · {{ item.action }}: {{ item.note }}</li>{% endfor %}
+    </ul>{% endif %}
+  </details>
   {% if can_review %}
     <details class="std-panel">
       <summary><strong>Tạo bản nháp cho một nhóm bài</strong></summary>
