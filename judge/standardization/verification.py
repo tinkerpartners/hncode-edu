@@ -373,11 +373,10 @@ def check_subtask_programs(proposal):
 
     Returns the checks, or None when there is nothing to judge.
     """
-    from judge.standardization.steps import render_guided_editorial
-
     programs = subtask_programs(proposal)
     if not programs:
         return None
+    started_content = (proposal.payload_json or {}).get("content")
     structured = (proposal.payload_json or {}).get("structured") or {}
     guides = structured.get("subtask_guides") or []
     checks = {}
@@ -398,6 +397,7 @@ def check_subtask_programs(proposal):
                 keep_submission=bool(batches),
             )
             submission = (fields or {}).get("submission")
+            rule, need, ok, ratio = "cumulative", None, False, 0.0
             try:
                 total = details.get("case_total") or 0
                 ratio = (details.get("case_points") or 0) / total if total else 0.0
@@ -413,12 +413,14 @@ def check_subtask_programs(proposal):
                 else:
                     rule = "cumulative"
                     need = _cumulative_need(guides, index)
-                    ok = judged and ratio > 0 and (need is None or ratio + 1e-9 >= need)
+                    if need is None:
+                        # No stated share and no batch to check: the program
+                        # cannot be shown to solve its subtask, so drop it.
+                        rule, ok = "share_unknown", False
+                    else:
+                        ok = judged and ratio > 0 and ratio + 1e-9 >= need
             finally:
-                if submission is not None and not getattr(
-                    settings, "STANDARDIZATION_KEEP_VERIFICATION_SUBMISSIONS", False
-                ):
-                    Submission.objects.filter(pk=submission.pk).delete()
+                _discard_judge_run(submission, details)
             checks[str(index)] = {
                 "ok": ok,
                 "rule": rule,
@@ -429,24 +431,95 @@ def check_subtask_programs(proposal):
                 "source_hash": sha256(item["cpp_code"].encode()).hexdigest(),
                 "test_config_hash": details.get("judge_hash", ""),
             }
-    payload = dict(proposal.payload_json)
-    structured = payload.get("structured") or {}
-    payload["content"] = render_guided_editorial(
-        {
-            **structured,
-            "cpp_code": payload.get("cpp_code", ""),
-            "language_key": payload.get("language_key"),
-        },
-        checks,
-    )
-    evidence = {**(proposal.evidence_json or {}), "subtask_checks": checks}
-    if skipped:
-        evidence["subtask_checks_skipped"] = skipped
-    type(proposal).objects.filter(pk=proposal.pk).update(
-        payload_json=payload, evidence_json=evidence
-    )
+    return _store_subtask_checks(proposal, started_content, checks, skipped)
+
+
+def _discard_judge_run(submission, details):
+    """Remove a subtask judge run, including one left grading by a timeout."""
+    if getattr(settings, "STANDARDIZATION_KEEP_VERIFICATION_SUBMISSIONS", False):
+        return
+    pk = submission.pk if submission is not None else None
+    if pk is None and details.get("kept_submission"):
+        pk = details.get("submission_id")
+    if not pk:
+        return
+    pending = Submission.objects.filter(pk=pk).first()
+    if pending is None:
+        return
+    if pending.status not in ("D", "IE", "CE", "AB"):
+        try:
+            from judge.judgeapi import abort_submission
+
+            abort_submission(pending)
+        except Exception:  # noqa: BLE001 - bridge down: deleting is still right
+            logger.warning("could not abort subtask judge run %s", pk)
+    Submission.objects.filter(pk=pk).delete()
+
+
+def _store_subtask_checks(proposal, started_content, checks, skipped=""):
+    """Merge the results into the current row, or drop them if it moved on.
+
+    Judging takes minutes; meanwhile the draft may have been applied,
+    reviewed, edited or marked by a rework run. Only a still-pending draft
+    whose editorial is unchanged gets the re-rendered content; every other
+    evidence key written meanwhile is kept.
+    """
+    from judge.standardization.enums import ProposalStatus
+    from judge.standardization.steps import render_guided_editorial
+
+    with transaction.atomic():
+        current = type(proposal).objects.select_for_update().get(pk=proposal.pk)
+        payload = dict(current.payload_json or {})
+        if (
+            current.status != ProposalStatus.PENDING_REVIEW
+            or payload.get("content") != started_content
+        ):
+            logger.info(
+                "subtask checks for proposal %s discarded: draft changed", proposal.pk
+            )
+            return None
+        structured = payload.get("structured") or {}
+        payload["content"] = render_guided_editorial(
+            {
+                **structured,
+                "cpp_code": payload.get("cpp_code", ""),
+                "language_key": payload.get("language_key"),
+            },
+            checks,
+        )
+        evidence = dict(current.evidence_json or {})
+        evidence["subtask_checks"] = checks
+        evidence.pop("subtask_checks_error", None)
+        if skipped:
+            evidence["subtask_checks_skipped"] = skipped
+        current.payload_json, current.evidence_json = payload, evidence
+        current.save(update_fields=["payload_json", "evidence_json"])
     proposal.payload_json, proposal.evidence_json = payload, evidence
     return checks
+
+
+SUBTASK_CHECK_MAX_ATTEMPTS = 3
+
+
+def record_subtask_check_error(proposal, error):
+    """Count a failed attempt; after the last one drop the programs so the
+    editorial is not blocked forever (they are simply not published)."""
+    with transaction.atomic():
+        current = type(proposal).objects.select_for_update().get(pk=proposal.pk)
+        evidence = dict(current.evidence_json or {})
+        failure = dict(evidence.get("subtask_checks_error") or {})
+        failure = {
+            "attempts": int(failure.get("attempts", 0)) + 1,
+            "last": str(error)[:300],
+        }
+        evidence["subtask_checks_error"] = failure
+        current.evidence_json = evidence
+        current.save(update_fields=["evidence_json"])
+    if failure["attempts"] >= SUBTASK_CHECK_MAX_ATTEMPTS:
+        _store_subtask_checks(
+            current, (current.payload_json or {}).get("content"), {}, "judge_error"
+        )
+    return failure
 
 
 def verify_solution_proposal(

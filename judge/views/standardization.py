@@ -103,6 +103,7 @@ REASONS = {
     "rating_evidence_required": "Độ khó còn chênh lệch hoặc thiếu căn cứ.",
     "config_unresolved": "Chưa giải được cấu hình theo profile.",
     "policy_blocked": "Chờ policy, hạn mức áp dụng hoặc xử lý bản mới nhất.",
+    "subtask_programs_pending": "Code subtask đang chờ chấm; hướng dẫn chưa được xét áp dụng.",
     "policy_not_evaluated": "Bản nháp có đủ bằng chứng ghi nhận; chưa có policy nào xét tự áp dụng phần này.",
     "test_manifest_missing": "Chưa có init.yml để kiểm tra bộ test đầy đủ.",
     "full_tests_missing": "Chưa có full test; pretest không đủ để xác minh.",
@@ -152,6 +153,11 @@ def _run_view(batch, problem=None):
     info = batch.counters_json or {}
     reason = info.get("reason", "")
     notes = [info[k] for k in ("config_note", "points_note") if info.get(k)]
+    if info.get("feedback_unused"):
+        notes.append(
+            "Góp ý làm lại chưa được dùng: lượt chạy dừng trước khi gọi AI "
+            f"({REASONS.get(info['feedback_unused'], info['feedback_unused'])})."
+        )
     reference_note = {
         "verified": "Code tham chiếu đã được chấm đủ điểm.",
         "not_verified": "Đã tìm code tham chiếu nhưng chưa có code đạt kiểm chứng.",

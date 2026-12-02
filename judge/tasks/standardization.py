@@ -31,6 +31,7 @@ __all__ = (
     "run_auto_apply_policies",
     "autopilot_tick",
     "check_subtask_programs_task",
+    "standardization_housekeeping",
 )
 
 logger = logging.getLogger(__name__)
@@ -174,26 +175,76 @@ def verify_solution(self, proposal_id):
 def check_subtask_programs_task(proposal_id):
     """Judge a guided editorial's subtask programs once (judge time only)."""
     from judge.models.standardization import StandardizationProposal
+    from judge.standardization.enums import ProposalStatus
     from judge.standardization.verification import (
         check_subtask_programs,
         current_full_verification,
+        record_subtask_check_error,
+        subtask_programs,
     )
 
+    proposal = StandardizationProposal.objects.select_related("problem").get(
+        pk=proposal_id
+    )
+    if "subtask_checks" in (proposal.evidence_json or {}):
+        return {"proposal": proposal_id, "skipped": "done"}
+    if proposal.status != ProposalStatus.PENDING_REVIEW:
+        return {"proposal": proposal_id, "skipped": "not_pending"}
+    programs = subtask_programs(proposal)
+    timeout = getattr(settings, "STANDARDIZATION_SUBTASK_JUDGE_TIMEOUT", 600)
+    # Outlive the slowest possible run, so a second trigger cannot start a
+    # parallel judging of the same programs.
     lock = f"standardization:subtask-check:{proposal_id}"
-    if not cache.add(lock, 1, 3600):
+    if not cache.add(lock, 1, len(programs) * (timeout + 120) + 600):
         return {"proposal": proposal_id, "skipped": "running"}
     try:
-        proposal = StandardizationProposal.objects.select_related("problem").get(
-            pk=proposal_id
-        )
-        if "subtask_checks" in (proposal.evidence_json or {}):
-            return {"proposal": proposal_id, "skipped": "done"}
         if not current_full_verification(proposal):
             return {"proposal": proposal_id, "skipped": "full_program_not_current"}
-        checks = check_subtask_programs(proposal) or {}
+        try:
+            checks = check_subtask_programs(proposal)
+        except Exception as exc:  # noqa: BLE001 - recorded, retried by the sweep
+            logger.exception("subtask check failed for proposal %s", proposal_id)
+            failure = record_subtask_check_error(proposal, exc)
+            return {"proposal": proposal_id, "error": failure}
+        if checks is None:
+            return {"proposal": proposal_id, "skipped": "draft_changed"}
         return {"proposal": proposal_id, "kept": sum(c["ok"] for c in checks.values())}
     finally:
         cache.delete(lock)
+
+
+@shared_task
+def standardization_housekeeping(limit=50):
+    """Beat: retry subtask checks that were never recorded, and refresh the
+    lessons report off the request path."""
+    from judge.models.standardization import StandardizationProposal
+    from judge.standardization.enums import FieldGroup, ProposalStatus
+    from judge.standardization.lessons import refresh_cache
+    from judge.standardization.verification import (
+        current_full_verification,
+        subtask_programs,
+    )
+
+    queued = []
+    for proposal in (
+        StandardizationProposal.objects.filter(
+            field_group=FieldGroup.SOLUTION,
+            status=ProposalStatus.PENDING_REVIEW,
+            payload_json__structured__has_key="subtask_guides",
+        )
+        .exclude(evidence_json__has_key="subtask_checks")
+        .select_related("problem")
+        .order_by("-pk")[: limit * 4]
+    ):
+        if len(queued) >= limit:
+            break
+        if subtask_programs(proposal) and current_full_verification(proposal):
+            check_subtask_programs_task.apply_async(
+                args=[proposal.pk], **_queue_kwargs()
+            )
+            queued.append(proposal.pk)
+    refresh_cache()
+    return {"subtask_checks_queued": queued}
 
 
 @shared_task

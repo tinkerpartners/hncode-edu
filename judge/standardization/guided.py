@@ -279,6 +279,7 @@ def queue_run(
     }
     feedback = pending_feedback(problem)
     options["review_feedback"] = review_feedback(problem, feedback)
+    options["review_feedback_ids"] = [p.pk for p in feedback]
     batch = StandardizationBatch.objects.create(
         name=f"Chuẩn hóa {problem.code}",
         kind=BatchKind.AI_PIPELINE,
@@ -341,6 +342,21 @@ def requeue_after_rework(proposal, actor):
     if created:
         dispatch_run(batch)
     return batch, created
+
+
+def note_unused_feedback(batch, reason):
+    """The run consumed rework notes but stopped before any model call."""
+    ids = batch.counters_json.get("options", {}).get("review_feedback_ids") or []
+    if not ids:
+        return
+    for proposal in StandardizationProposal.objects.filter(pk__in=ids):
+        StandardizationProposal.objects.filter(pk=proposal.pk).update(
+            evidence_json={
+                **(proposal.evidence_json or {}),
+                "feedback_outcome": f"not_used:{reason}",
+            }
+        )
+    set_progress(batch, batch.counters_json.get("phase", ""), feedback_unused=reason)
 
 
 def set_progress(batch, phase, **updates):
@@ -487,6 +503,7 @@ def guide(problem, batch):
             source_readiness=readiness.as_json(),
             contract=readiness.contract.as_json(),
         )
+        note_unused_feedback(batch, readiness.reason)
         return
     prepare_metadata(problem, batch, classification, options)
     primary = getattr(settings, "STANDARDIZATION_GUIDED_MODEL", "openai/gpt-6-luna")
@@ -580,9 +597,11 @@ def guide(problem, batch):
                     held.save(update_fields=["status"])
     if reuse_editorial:
         set_progress(batch, "existing_solution", reason="editorial_and_tags_covered")
+        note_unused_feedback(batch, "editorial_and_tags_covered")
         return
     if kept_by_people:
         set_progress(batch, "existing_solution", reason="human_standardized")
+        note_unused_feedback(batch, "human_standardized")
         return
     if not batch_is_open(batch):
         return

@@ -125,7 +125,7 @@ def partial(points, total=100, reason="partial_score", level=None, fields=None):
     )
 
 
-class SubtaskJudgingTest(autonomy.AutonomyBase):
+class SubtaskDraftMixin:
     def guided_response(self, request):
         payload = json.loads(autonomy.AutonomyBase.response(self, request).text)
         payload.update(subtask_guides=GUIDES)
@@ -154,6 +154,8 @@ class SubtaskJudgingTest(autonomy.AutonomyBase):
         solution.refresh_from_db()
         return judge
 
+
+class SubtaskJudgingTest(SubtaskDraftMixin, autonomy.AutonomyBase):
     def test_draft_never_contains_unjudged_subtask_code(self):
         solution = self.draft()
         self.assertNotIn("/*brute*/", solution.payload_json["content"])

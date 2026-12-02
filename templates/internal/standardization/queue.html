@@ -36,7 +36,7 @@
     </ul>{% endif %}
   </section>
   <details class="std-panel" id="std-lessons">
-    <summary><strong>Tự vận hành và kinh nghiệm rút ra ({{ lessons.days }} ngày)</strong></summary>
+    <summary><strong>Tự vận hành và kinh nghiệm rút ra (30 ngày)</strong></summary>
     <p class="std-meta">
       Tự chạy theo lịch: <strong>{{ 'bật' if autopilot.enabled else 'tắt' }}</strong> ·
       Tự áp dụng theo policy: <strong>{{ 'bật' if autopilot.auto_apply else 'tắt' }}</strong> ·
@@ -44,6 +44,7 @@
       {% if autopilot.last %}<br>Lượt tự chạy gần nhất: {{ autopilot.last.get('at', '') }}
         {% if autopilot.last.get('skipped') %}· bỏ qua ({{ autopilot.last.skipped }}){% else %}· xếp {{ autopilot.last.get('queued', [])|length }} bài{% endif %}{% endif %}
     </p>
+    {% if not lessons %}<p>Báo cáo đang được tính ở nền; tải lại trang sau ít phút.</p>{% else %}
     {% set funnel = lessons.solution_funnel %}
     <p class="std-meta">
       {{ lessons.runs }} lượt · {{ funnel.get('runs', 0) }} lượt sinh lời giải ·
@@ -59,6 +60,7 @@
     {% if can_review and lessons.recent_review_notes %}<p><strong>Góp ý gần đây của người duyệt</strong></p><ul>
       {% for item in lessons.recent_review_notes %}<li>{{ item.problem }} · {{ group_labels.get(item.group, item.group) }} · {{ item.action }}: {{ item.note }}</li>{% endfor %}
     </ul>{% endif %}
+    {% endif %}
   </details>
   {% if can_review %}
     <details class="std-panel">

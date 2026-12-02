@@ -170,8 +170,10 @@ def human_reviews(since):
 
 def collect(days=30):
     since = timezone.now() - timedelta(days=days)
+    from judge.standardization.guided import VERSION
+
     runs = StandardizationBatch.objects.filter(
-        config_version="guided_solution_v1", created_at__gte=since
+        config_version=VERSION, created_at__gte=since
     )
     phases = Counter()
     for counters in runs.values_list("counters_json", flat=True):
@@ -310,12 +312,27 @@ def recommend(report):
     return tips
 
 
-def cached(days=30, timeout=600):
-    key = CACHE_KEY.format(days=days)
-    report = cache.get(key)
+CACHE_SECONDS = 3600
+
+
+def refresh_cache(days=30):
+    """Compute and store the report (Celery beat; never on a web request)."""
+    report = collect(days)
+    cache.set(CACHE_KEY.format(days=days), report, CACHE_SECONDS)
+    return report
+
+
+def cached(days=30):
+    """The last computed report, or None. Missing reports are computed by the
+    housekeeping task, so the dashboard request never scans proposals."""
+    report = cache.get(CACHE_KEY.format(days=days))
     if report is None:
-        report = collect(days)
-        cache.set(key, report, timeout)
+        try:
+            from judge.tasks.standardization import standardization_housekeeping
+
+            standardization_housekeeping.delay()
+        except Exception:  # noqa: BLE001 - broker down: the beat will catch up
+            pass
     return report
 
 
@@ -326,7 +343,7 @@ def sol_enabled(days=30):
     )
     if configured != "auto":
         return bool(configured)
-    report = cached(days)
+    report = cached(days) or refresh_cache(days)  # beat/worker context only
     funnel = report["solution_funnel"]
     rate = report["sol_rescue_rate"]
     return not (

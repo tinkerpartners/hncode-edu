@@ -204,9 +204,14 @@ def test_data_issues(problem):
 
 # A pointer to a figure ("như hình", "xem hình 2", "hình vẽ bên"), not
 # geometry vocabulary such as "điểm nằm trong hình chữ nhật".
+# "hình" is also the second syllable of ordinary words ("mô hình", "địa
+# hình", "hình chữ nhật"), so only explicit pointers count: a pointing verb
+# before it, "hình vẽ"/"hình minh họa", or a numbered figure caption.
 IMAGE_REFERENCE = re.compile(
-    r"\b(?:như|theo|xem)\s+(?:các\s+)?(?:hình|ảnh)\b"
-    r"|\b(?:hình|ảnh)\s+(?:vẽ|minh\s+h[oọ]a|minh\s+ho[aạ]|bên|dưới|sau|trên|\d+)\b"
+    r"(?<![\w])(?:như|theo|xem|ở|tại)\s+(?:các\s+)?(?:hình|ảnh)(?:\s+(?:vẽ|\d+))?\b"
+    r"|(?<![\w])trong\s+(?:hình|ảnh)\s+(?:vẽ|minh\s+h[oọ]a|minh\s+ho[aạ]|\d+)\b"
+    r"|(?<![\w]\s)(?<![\w])(?:hình|ảnh)\s+(?:vẽ|minh\s+h[oọ]a|minh\s+ho[aạ])\b"
+    r"|(?:^|[.!?:;]\s+)[*_]*(?:hình|ảnh|figure|fig\.)\s*\d+\s*[:.]"
     r"|\b(?:see|shown in|as in)\s+(?:the\s+)?(?:figure|picture|image)\b"
     r"|\b(?:figure|fig\.)\s*\d+\b",
     re.I,

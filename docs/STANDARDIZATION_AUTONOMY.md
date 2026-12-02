@@ -209,10 +209,23 @@ Lần chạy đầu phát hiện báo cáo đếm nhầm bản ghi phản biện
 
 10 góp ý của review tự động đều đúng và đã sửa: vòng rework tự lặp (ghi chú tiếp nhận một lần + giới hạn ngày + chỉ 3 nhóm), ngưỡng code subtask (theo nhóm test, nếu không thì cộng dồn), thời hạn chấm subtask và tách tác vụ, tắt chấm subtask, kết quả về muộn (móc vào `record_candidate`), bài READY cũ, quét xoay vòng bài để riêng, tag/độ khó in cứng, ghi chú bị mất khi đang có lượt chạy, mẫu "trong hình". Mỗi lỗi có test hồi quy; hai lỗi High đã kiểm tra chéo bằng cách khôi phục lỗi cũ.
 
+Review lần 2 (10 góp ý trên `e52949c`, đều đúng) đã sửa:
+
+- Kết quả chấm code subtask chỉ được ghi vào bản nháp còn chờ duyệt và chưa đổi nội dung, dưới khoá dòng, gộp với các khoá evidence ghi trong lúc chấm (không làm mất `feedback_run`, không sửa bản đã áp dụng).
+- Bước "bài mới" của autopilot đi theo con trỏ, nên các bài bị bỏ qua mà không có phân luồng (ví dụ actor không có quyền xem nguồn) không chặn được các bài sau.
+- Tác vụ nền `standardization_housekeeping` (10 phút) chạy lại bước chấm code subtask chưa có kết quả; lỗi được đếm, sau 3 lần thì bỏ code subtask để hướng dẫn không bị kẹt. Tác vụ này cũng tính báo cáo kinh nghiệm, trang dashboard chỉ đọc cache.
+- Không rõ % của subtask và không khớp nhóm test → bỏ code subtask đó.
+- Bài nộp chấm subtask bị timeout được huỷ và xoá.
+- Khoá của tác vụ chấm sống lâu hơn lượt chấm chậm nhất.
+- Phân luồng ghi rõ "Code subtask đang chờ chấm" thay vì "chờ policy".
+- Mẫu "hình" không bắt "mô hình", "địa hình", "hình 3 chiều".
+- Ghi chú làm lại bị bỏ qua vì lượt dừng trước khi gọi AI được ghi lại và hiện trên trang chi tiết.
+- Báo cáo dùng `guided.VERSION` thay vì chuỗi cố định.
+
 ## 6. Kiểm thử
 
 - `judge/tests/test_standardization_autonomy.py`: 37 test cho nhãn phân luồng, danh sách để riêng, vòng góp ý (prompt, hết hiệu lực sau khi trả lời, opt-in, nút trên giao diện), autopilot (tắt mặc định, dry-run, chống trùng, giới hạn đồng thời, ưu tiên, bài đổi dữ liệu, giới hạn ngày, ngân sách, quyền actor, lệnh CLI) và báo cáo kinh nghiệm (gồm chỉ đếm kết quả máy chấm thật).
-- Toàn bộ `test_standardization*.py`: 372/372 đạt trên DB kiểm thử riêng (trước thay đổi: 320/320). Đã kiểm tra chéo: cố tình làm hỏng vòng góp ý và nhãn phân luồng thì 3 test tương ứng báo lỗi.
+- Toàn bộ `test_standardization*.py`: 385/385 đạt trên DB kiểm thử riêng (trước thay đổi: 320/320). Đã kiểm tra chéo: cố tình làm hỏng vòng góp ý và nhãn phân luồng thì 3 test tương ứng báo lỗi.
 - `judge/tests/test_standardization_editorial.py`: 15 test cho bố cục 4 phần, chấm code subtask, cổng policy, tham chiếu của admin/tác giả (không dùng bài học sinh).
 - Black 26.3.1, Ruff 0.9.4, `git diff --check` đạt.
 

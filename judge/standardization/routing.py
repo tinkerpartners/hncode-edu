@@ -80,6 +80,15 @@ GROUP_REASONS = {
 AWAITING_POLICY_STATUSES = (ProposalStatus.PENDING_REVIEW, ProposalStatus.APPROVED)
 
 
+def _subtask_checks_pending(proposal):
+    from judge.standardization.verification import subtask_programs
+
+    return bool(
+        subtask_programs(proposal)
+        and "subtask_checks" not in (proposal.evidence_json or {})
+    )
+
+
 def _recorded_blocker(proposal):
     """True when the draft itself records why it cannot be applied as-is.
 
@@ -104,6 +113,7 @@ def _recorded_blocker(proposal):
         return bool(
             evidence.get("solution_quality_errors")
             or not current_full_verification(proposal)
+            or _subtask_checks_pending(proposal)
         )
     if group == FieldGroup.TAGS:
         return bool(
@@ -136,6 +146,10 @@ def _field_reason(proposal):
         # No policy has looked at this draft (auto-apply off or out of scope).
         # Saying "preservation unproven" here would misreport a proven draft.
         return "policy_not_evaluated"
+    if proposal.field_group == FieldGroup.SOLUTION and _subtask_checks_pending(
+        proposal
+    ):
+        return "subtask_programs_pending"
     return GROUP_REASONS.get(proposal.field_group, "conditions_not_met")
 
 

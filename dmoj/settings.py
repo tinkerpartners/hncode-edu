@@ -765,6 +765,12 @@ CELERY_BEAT_SCHEDULE = {
         "task": "judge.tasks.standardization.autopilot_tick",
         "schedule": 300,
     },
+    # Retry subtask-program checks that never got recorded (worker restart,
+    # judge error) and refresh the lessons report off the request path.
+    "standardization-housekeeping": {
+        "task": "judge.tasks.standardization.standardization_housekeeping",
+        "schedule": 600,
+    },
 }
 
 

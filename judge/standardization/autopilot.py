@@ -51,6 +51,7 @@ DEFAULTS = {
 }
 STATUS_KEY = "standardization:autopilot:last"
 PARKED_CURSOR_KEY = "standardization:autopilot:parked-cursor"
+NEW_CURSOR_KEY = "standardization:autopilot:new-cursor"
 FEEDBACK_GROUPS = (FieldGroup.SOLUTION, FieldGroup.TAGS, FieldGroup.POINTS)
 LOCK_KEY = "standardization:autopilot:lock"
 
@@ -197,10 +198,17 @@ def candidates(cfg, limit, *, record_cursor=False):
                 ).values("problem_id")
             )
             .exclude(pk__in=seen)
-            .order_by("pk")[: limit - len(picked)]
+            .order_by("pk")
         )
-        for problem in fresh:
+        wanted = limit - len(picked)
+        cursor = cache.get(NEW_CURSOR_KEY) or 0
+        batch = list(fresh.filter(pk__gt=cursor)[:wanted])
+        if len(batch) < wanted:
+            batch += list(fresh.filter(pk__lte=cursor)[: wanted - len(batch)])
+        for problem in batch:
             take(problem, "new")
+        if batch and record_cursor:
+            cache.set(NEW_CURSOR_KEY, batch[-1].pk, None)
     return picked
 
 
