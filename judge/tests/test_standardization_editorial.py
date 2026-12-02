@@ -334,6 +334,7 @@ class SubtaskJudgingTest(SubtaskDraftMixin, autonomy.AutonomyBase):
         self.assertEqual(check_subtask_programs_task(solution.pk)["skipped"], "done")
 
 
+@override_settings(STANDARDIZATION_STAFF_SUBMISSION_REFERENCES=True)
 class StaffReferenceTest(autonomy.AutonomyBase):
     def submit(self, profile, source):
         language = Language.objects.get(key="CPP17")

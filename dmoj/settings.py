@@ -712,9 +712,10 @@ STANDARDIZATION_KEEP_HUMAN_WORK = True
 STANDARDIZATION_VERIFY_SUBTASK_CODE = True
 # Seconds per subtask program: slow brute force is expected to TLE many cases.
 STANDARDIZATION_SUBTASK_JUDGE_TIMEOUT = 600
-# Accepted full-score submissions by the problem's authors/curators or site
-# admins may serve as the verified reference (students' code never does).
-STANDARDIZATION_STAFF_SUBMISSION_REFERENCES = True
+# Opt-in: accepted full-score submissions by the problem's authors/curators or
+# site admins (visible to the run's actor) may serve as the verified reference,
+# published verbatim in the private editorial. Students' code never does.
+STANDARDIZATION_STAFF_SUBMISSION_REFERENCES = False
 
 # Celery Beat schedule. Currently used by the auto-review reapers; if you
 # add a new periodic task, append it here. Note: the schedule is only active

@@ -123,7 +123,7 @@ Luồng guided dùng mẫu 4 phần: **1. Tóm tắt đề bài** (toán học h
 
 | Mẫu gốc | Cách làm | Lý do |
 |---|---|---|
-| Dựa vào code AC của admin / tài khoản khác | Code tác giả (`Solution Codes`), rồi bài nộp AC đủ điểm của tác giả/curator/admin (`STANDARDIZATION_STAFF_SUBMISSION_REFERENCES`); **không** dùng bài của học sinh | Code tham chiếu được gắn nguyên văn vào hướng dẫn; bài học sinh không viết để chia sẻ. Mọi tham chiếu đều được chấm lại trên bộ test hiện hành, nhãn AC cũ không đủ |
+| Dựa vào code AC của admin / tài khoản khác | Code tác giả (`Solution Codes`), rồi, nếu bật `STANDARDIZATION_STAFF_SUBMISSION_REFERENCES` (mặc định tắt), bài nộp AC đủ điểm của tác giả/curator/admin mà actor xem được; **không** dùng bài của học sinh | Code tham chiếu được gắn nguyên văn vào hướng dẫn; bài học sinh không viết để chia sẻ. Mọi tham chiếu đều được chấm lại trên bộ test hiện hành, nhãn AC cũ không đủ |
 | Code cho **từng** subtask | Chỉ viết khi thuật toán khác subtask trước và khác lời giải đầy đủ; subtask cuối dùng code đầy đủ | Tránh nhân đôi token và code trùng lặp |
 | (không có) | Mỗi code subtask được **chấm thật** sau khi code đầy đủ đạt (tác vụ riêng, thời hạn `STANDARDIZATION_SUBTASK_JUDGE_TIMEOUT` = 600 s). Nhóm test khớp 1–1 với subtask: phải qua trọn nhóm của subtask đó; không khớp: phải đạt tổng % cộng dồn từ subtask 1 tới nó. CE / lỗi máy chấm không tính. Bản nháp không bao giờ chứa code subtask chưa chấm | Không đăng code chưa kiểm chứng cho học sinh |
 | (không có mục tính đúng) | Thêm "Tính đúng" ngắn | Là căn cứ người duyệt và phản biện độc lập dùng; AC chỉ chứng minh code |
@@ -248,13 +248,13 @@ Review lần 4 (10 góp ý trên `dec03c2`) đã sửa:
 - Bộ tách mục hướng dẫn bỏ qua dòng `#` trong khối code.
 - `sol_enabled` chỉ tính báo cáo một lần, chịu được `STANDARDIZATION_AUTOPILOT = None`.
 - `standardize_autopilot survey --no-storage` chỉ kiểm tra đề (không đọc test); bản đầy đủ nên chạy trên bản sao hoặc ngoài giờ.
-- Tham chiếu từ bài nộp của admin/tác giả đi qua cùng kiểm tra quyền `is_accessible_by` như bài nộp nhập tay.
+- Tham chiếu từ bài nộp của admin/tác giả: **mặc định tắt** (chủ dự án chốt ngày 02/12/2026), khi bật thì đi qua cùng kiểm tra quyền `is_accessible_by` như bài nộp nhập tay.
 - Hướng dẫn ghi "độ khó hiện tại của bài" thay vì khẳng định giáo viên đã đặt.
 
 ## 6. Kiểm thử
 
 - `judge/tests/test_standardization_autonomy.py`: 37 test cho nhãn phân luồng, danh sách để riêng, vòng góp ý (prompt, hết hiệu lực sau khi trả lời, opt-in, nút trên giao diện), autopilot (tắt mặc định, dry-run, chống trùng, giới hạn đồng thời, ưu tiên, bài đổi dữ liệu, giới hạn ngày, ngân sách, quyền actor, lệnh CLI) và báo cáo kinh nghiệm (gồm chỉ đếm kết quả máy chấm thật).
-- Toàn bộ `test_standardization*.py`: 411/411 đạt trên DB kiểm thử riêng (trước thay đổi: 320/320). Đã kiểm tra chéo: cố tình làm hỏng vòng góp ý và nhãn phân luồng thì 3 test tương ứng báo lỗi.
+- Toàn bộ `test_standardization*.py`: 412/412 đạt trên DB kiểm thử riêng (trước thay đổi: 320/320). Đã kiểm tra chéo: cố tình làm hỏng vòng góp ý và nhãn phân luồng thì 3 test tương ứng báo lỗi.
 - `judge/tests/test_standardization_editorial.py`: 15 test cho bố cục 4 phần, chấm code subtask, cổng policy, tham chiếu của admin/tác giả (không dùng bài học sinh).
 - Black 26.3.1, Ruff 0.9.4, `git diff --check` đạt.
 

@@ -250,6 +250,13 @@ class LessonsAndSurveyTest(autonomy.AutonomyBase):
 
 
 class StaffAccessTest(autonomy.AutonomyBase):
+    def test_staff_references_are_opt_in(self):
+        self.assertFalse(list(guided.staff_submissions(self.problem, actor=self.actor)))
+        from django.conf import settings
+
+        self.assertFalse(settings.STANDARDIZATION_STAFF_SUBMISSION_REFERENCES)
+
+    @override_settings(STANDARDIZATION_STAFF_SUBMISSION_REFERENCES=True)
     def test_staff_reference_needs_access_for_the_actor(self):
         from judge.models.submission import SubmissionSource
 

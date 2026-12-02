@@ -135,7 +135,7 @@ def staff_submissions(problem, limit=2, actor=None):
     published in the editorial and it was not written to be shared."""
     from django.db.models import Q
 
-    if not getattr(settings, "STANDARDIZATION_STAFF_SUBMISSION_REFERENCES", True):
+    if not getattr(settings, "STANDARDIZATION_STAFF_SUBMISSION_REFERENCES", False):
         return
     staff = (
         Q(user__in=problem.authors.all())
