@@ -302,11 +302,19 @@ def statement_form_issues(classification, plain):
 
 
 def source_readiness(
-    problem, *, classification=None, require_tests=True, use_parking=True
+    problem,
+    *,
+    classification=None,
+    require_tests=True,
+    use_parking=True,
+    with_fingerprint=True,
 ):
     classification = classification or classify_problem(problem)
     contract = read_contract(problem, classification.extracted_text)
-    report = Readiness(fingerprint(problem), classification, contract)
+    # The fingerprint hashes the test tree; storage-free callers skip it.
+    report = Readiness(
+        fingerprint(problem) if with_fingerprint else "", classification, contract
+    )
     plain = statement_body(visible_text(classification.extracted_text))
     # Specific reasons first: the first issue is what people see and act on.
     report.issues.extend(statement_form_issues(classification, plain))

@@ -1,5 +1,6 @@
 """Draft a solution and tags using the strongest evidence available."""
 
+import logging
 import re
 from dataclasses import dataclass
 from hashlib import sha256
@@ -53,6 +54,8 @@ from judge.standardization.verification import (
     verify_solution_proposal,
 )
 from llm_service.providers import get_provider
+
+logger = logging.getLogger(__name__)
 
 VERSION = "guided_solution_v1"
 LANGUAGES = ("CPP17", "CPP20", "PY3", "PYPY3")
@@ -211,12 +214,25 @@ def pending_feedback(problem):
 def pending_feedback_qs():
     """Unconsumed rework notes on AI-drafted groups, any problem (shared by
     the run and the autopilot so both apply the same rule)."""
+    from django.db.models import Exists, OuterRef
+
+    newer = StandardizationProposal.objects.filter(
+        problem_id=OuterRef("problem_id"),
+        field_group=OuterRef("field_group"),
+        created_at__gt=OuterRef("created_at"),
+    )
     return (
         StandardizationProposal.objects.filter(
-            status=ProposalStatus.REWORK, field_group__in=FEEDBACK_GROUPS
+            status=ProposalStatus.REWORK,
+            field_group__in=FEEDBACK_GROUPS,
+            evidence_json__has_key="feedback_eligible",
         )
         .exclude(review_note="")
         .exclude(evidence_json__has_key="feedback_run")
+        # A newer draft of the group (applied, approved or pending) supersedes
+        # the note: it was answered or overtaken by other work.
+        .annotate(_newer=Exists(newer))
+        .filter(_newer=False)
     )
 
 
@@ -333,16 +349,34 @@ def requeue_after_rework(proposal, actor):
         or not (proposal.review_note or "").strip()
     ):
         return None, False
+    from judge.standardization import permissions
+    from judge.standardization.autopilot import config, runs_today
+    from judge.standardization.budget import BudgetExceeded, check_budget
+
+    problem = proposal.problem
+    if not permissions.can_view_problem_source(actor.user, problem):
+        return None, False
+    try:
+        check_budget(problem)
+    except BudgetExceeded:
+        return None, False  # the note stays pending for a later run
+    if runs_today(problem.pk) >= config()["max_retries_per_day"]:
+        return None, False
     previous = proposal.batch
     options = ((previous.counters_json or {}).get("options") or {}) if previous else {}
-    batch, created = queue_run(
-        proposal.problem,
-        actor,
-        allow_sol=options.get("allow_sol", True),
-        budget_cap=previous.budget_usd_cap if previous else None,
-    )
-    if created:
-        dispatch_run(batch)
+    try:
+        with transaction.atomic():
+            batch, created = queue_run(
+                problem,
+                actor,
+                allow_sol=options.get("allow_sol", True),
+                budget_cap=previous.budget_usd_cap if previous else None,
+            )
+            if created:
+                dispatch_run(batch)
+    except Exception:  # noqa: BLE001 - broker down: the note was given back
+        logger.exception("could not start a rework run for problem %s", problem.pk)
+        return None, False
     return batch, created
 
 

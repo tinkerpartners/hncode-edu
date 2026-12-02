@@ -97,10 +97,13 @@ class SubtaskCheckSafetyTest(editorial.SubtaskDraftMixin, autonomy.AutonomyBase)
             {},
         )
         with mock.patch("judge.judgeapi.abort_submission") as abort:
-            with self.assertRaises(verification.SubtaskJudgeUnavailable):
-                self.judge(solution, [timeout, partial(70)])
+            self.judge(solution, [timeout, partial(70)])
         abort.assert_called_once()
         self.assertFalse(Submission.objects.filter(pk=pending.pk).exists())
+        # Too slow is a final "not passed" for that program only.
+        checks = solution.evidence_json["subtask_checks"]
+        self.assertEqual((checks["0"]["rule"], checks["0"]["ok"]), ("timeout", False))
+        self.assertTrue(checks["1"]["ok"])
 
     def test_failures_are_recorded_and_stop_blocking_after_three(self):
         from judge.tasks.standardization import check_subtask_programs_task
@@ -124,11 +127,14 @@ class SubtaskCheckSafetyTest(editorial.SubtaskDraftMixin, autonomy.AutonomyBase)
             self.assertEqual(result["error"]["attempts"], attempt)
         check_subtask_programs_task(solution.pk)
         solution.refresh_from_db()
-        self.assertEqual(solution.evidence_json["subtask_checks"], {})
-        self.assertEqual(
-            solution.evidence_json["subtask_checks_skipped"], "judge_error"
-        )
-        self.assertNotIn("/*brute*/", solution.payload_json["content"])
+        # Given up for now: not stored as results, retried after a day, and
+        # the editorial may be applied without subtask code meanwhile.
+        self.assertNotIn("subtask_checks", solution.evidence_json)
+        self.assertIn("subtask_checks_gave_up", solution.evidence_json)
+        self.assertEqual(verification.subtask_checks_state(solution), "gave_up")
+        self.assertTrue(verification.subtask_checks_settled(solution))
+        self.assertFalse(verification.subtask_checks_needed(solution))
+        self.assertNotIn("/*brute*/", verification.published_text(solution))
 
     def test_lock_outlives_the_slowest_run(self):
         from judge.tasks.standardization import check_subtask_programs_task

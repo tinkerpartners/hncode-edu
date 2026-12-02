@@ -8,7 +8,7 @@ and reference/editorial text only — never user, account or test-data content.
 
 from llm_service.prompt_guidelines import get_markdown_rules_for_prompt
 
-PROMPT_VERSION = "std_prompts_v6"
+PROMPT_VERSION = "std_prompts_v7"
 
 # Owner's reference statement (hncode `amsoi26_fraction`), the canonical
 # shape of HNCode statement v1.
@@ -136,7 +136,7 @@ FIELD RULES
 - rating_reasoning: 1-3 sentences naming the core technique or observation that sets the difficulty and why the obvious simpler approach fails the limits. It is an estimate on the Codeforces scale, not an official rating.
 - key_observations: the decisive facts, invariants, DP state definition and transition formula (LaTeX) when relevant. Empty when nothing beyond the algorithm needs saying.
 - subtask_guides: only when the statement itself defines subtasks (a Scoring/Subtask section). One item per official subtask, in the statement's order. `title` like "Subtask 1"; `limits` copied from the statement; `percent` its stated score share as a number (null when not stated). `idea` explains the approach for that subtask from the simplest, with its key observation; `complexity` gives time and memory. Never invent subtasks, limits or percentages. No subtasks in the statement → subtask_guides=[] and, for a hard task, explain naive → optimised inside `algorithm`.
-- Subtask programs (`subtask_guides[i].cpp_code`): a complete standalone C++17 program solving that subtask's limits (it may be too slow for larger ones). Write one only when its algorithm differs from the previous subtask's program and from the full solution; otherwise "". The last subtask (full limits) always has "" because `cpp_code` is the full program. Each subtask program is judged on the real tests and dropped from the editorial unless it earns at least that subtask's share, so write it as carefully as the full program.
+- Subtask programs (`subtask_guides[i].cpp_code`): a complete standalone C++17 program solving that subtask's limits (it may be too slow for larger ones). Write one only when its algorithm differs from the previous subtask's program and from the full solution; otherwise "". Set `is_full=true` on exactly the subtask whose limits are the full problem (wherever it appears in the statement) and give it cpp_code="" because `cpp_code` is the full program; every other subtask has is_full=false. If no listed subtask has the full limits, all are false. Each subtask program is judged on the real tests and dropped from the editorial unless it earns at least that subtask's share, so write it as carefully as the full program.
 - algorithm / correctness / complexity_time / complexity_memory: the full solution, from the key idea to the implementation details a student needs. correctness is a short argument why the algorithm is right (not "hiển nhiên").
 - edge_cases: concrete boundary or special inputs and how the code handles them; empty when none matter.
 - Every program: C++17, `ios_base::sync_with_stdio(false); cin.tie(nullptr);`, integer types wide enough for the limits, no debug output, the exact I/O contract supplied by the server. Readable names and short comments only where the idea is not obvious.

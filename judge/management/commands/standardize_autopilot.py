@@ -24,7 +24,10 @@ def survey(problems, *, read_storage=True):
     rows = []
     for problem in problems:
         report = source_readiness(
-            problem, use_parking=False, require_tests=read_storage
+            problem,
+            use_parking=False,
+            require_tests=read_storage,
+            with_fingerprint=read_storage,
         )
         groups = sorted(existing.human_groups(problem))
         strict = format_v1.validate(problem.description or "").label == "STRICT_OK"

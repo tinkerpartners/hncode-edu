@@ -25,7 +25,10 @@ HUMAN_GROUPS = (FieldGroup.SOLUTION, FieldGroup.TAGS, FieldGroup.POINTS)
 # Groups a policy may not overwrite. Tags are excluded on purpose: guided tag
 # drafts only ever add to the teacher's tags (``apply._apply_tags``).
 PROTECTED_GROUPS = (FieldGroup.SOLUTION, FieldGroup.POINTS)
-HEADING = re.compile(r"^#{1,4}\s+(.+?)\s*#*\s*$", re.MULTILINE)
+HEADING = re.compile(
+    r"^(?:#{1,4}\s+(.+?)\s*#*|\*\*(.+?)\*\*:?|<h[1-6][^>]*>(.+?)</h[1-6]>)\s*$",
+    re.MULTILINE | re.IGNORECASE,
+)
 NUMBERING = re.compile(r"^(?:\d+|[ivxIVX]+|[a-zA-Z])[.)]\s*")
 SECTION_NAMES = {
     "algorithm": (
@@ -41,13 +44,17 @@ SECTION_NAMES = {
     ),
     "complexity": ("độ phức tạp", "complexity"),
 }
-CODE_FENCE = re.compile(
-    r"```[ \t]*(?:cpp|c\+\+|c|py|python|python3|pypy)?[ \t]*\n", re.I
-)
+CODE_FENCE = re.compile(r"^[ \t]*(?:```|~~~)[^\n]*\n|<pre[\s>]", re.I | re.M)
+# A Solution this long that automation did not write is a teacher's text,
+# whatever its format: protection must err toward keeping it.
+SUBSTANTIAL_EDITORIAL_CHARS = 400
 CF_MIN, CF_MAX = 800, 3500
 
 
 FENCE = re.compile(r"^[ \t]*(```|~~~)[^\n]*\n.*?^[ \t]*\1[ \t]*$", re.M | re.S)
+
+
+HTML_HEADING = re.compile(r"(<h[1-6][^>]*>.*?</h[1-6]>)", re.I | re.S)
 
 
 def _blank_fences(text):
@@ -59,11 +66,13 @@ def _blank_fences(text):
 def editorial_sections(markdown):
     """``{normalised title: body}`` for every heading outside code fences,
     numbering stripped."""
-    text = markdown or ""
+    # Legacy HTML often has several <hN> on one line: give each its own line.
+    text = HTML_HEADING.sub(lambda m: "\n" + m.group(1) + "\n", markdown or "")
     matches = list(HEADING.finditer(_blank_fences(text)))
     sections = {}
     for match, nxt in zip(matches, matches[1:] + [None]):
-        title = NUMBERING.sub("", match.group(1).strip().strip("*_ "))
+        raw = next(g for g in match.groups() if g is not None)
+        title = NUMBERING.sub("", re.sub(r"<[^>]+>", "", raw).strip().strip("*_ "))
         title = title.strip(" :.").casefold()
         body = text[match.end() : nxt.start() if nxt else len(text)]
         sections.setdefault(title, body)
@@ -100,6 +109,20 @@ def editorial_is_complete(content):
     return found == set(SECTION_NAMES) and bool(CODE_FENCE.search(content or ""))
 
 
+def teacher_editorial(content):
+    """Generous test used to *protect* a Solution from automated overwrites:
+    a structured editorial in any heading style (Markdown, bold lines, HTML),
+    or any substantial text, or text with a code block."""
+    if editorial_is_complete(content):
+        return True
+    from judge.standardization.classify import visible_text
+
+    text = content or ""
+    return len(visible_text(text)) >= SUBSTANTIAL_EDITORIAL_CHARS or bool(
+        CODE_FENCE.search(text) and len(visible_text(text)) >= 80
+    )
+
+
 def points_on_difficulty_scale(points):
     try:
         value = float(points)
@@ -131,7 +154,7 @@ def human_groups(problem):
         solution = problem.solution
     except Exception:  # RelatedObjectDoesNotExist
         solution = None
-    if solution and editorial_is_complete(solution.content):
+    if solution and teacher_editorial(solution.content):
         applied = _applied(problem, FieldGroup.SOLUTION)
         if not (applied and applied_text(applied) == solution.content):
             done.add(FieldGroup.SOLUTION)

@@ -698,6 +698,12 @@ def standardization_action(request, proposal_id, action):
                         request,
                         "Bài đang có lượt chạy; góp ý được giữ lại cho lượt kế tiếp.",
                     )
+                elif getattr(settings, "STANDARDIZATION_REWORK_AUTORUN", False):
+                    messages.info(
+                        request,
+                        "Chưa tạo được lượt sửa ngay (ngân sách, giới hạn lượt "
+                        "hoặc hàng đợi); góp ý được giữ lại cho lượt kế tiếp.",
+                    )
         elif action == "apply":
             if not permissions.can_apply_standardization(user):
                 return HttpResponseForbidden()

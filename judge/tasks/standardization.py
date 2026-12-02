@@ -172,6 +172,7 @@ def verify_solution(self, proposal_id):
 
 
 SUBTASK_QUEUED_KEY = "standardization:subtask-check-queued:{}"
+HOUSEKEEPING_CURSOR_KEY = "standardization:housekeeping:cursor"
 
 
 def enqueue_subtask_check(proposal_id):
@@ -193,14 +194,14 @@ def check_subtask_programs_task(proposal_id):
     from judge.models.standardization import StandardizationProposal
     from judge.standardization.verification import (
         CHECKABLE_STATUSES,
-        subtask_checks_current,
+        subtask_checks_needed,
     )
 
     try:
         proposal = StandardizationProposal.objects.select_related("problem").get(
             pk=proposal_id
         )
-        if subtask_checks_current(proposal):
+        if not subtask_checks_needed(proposal):
             return {"proposal": proposal_id, "skipped": "done"}
         if proposal.status not in CHECKABLE_STATUSES:
             return {"proposal": proposal_id, "skipped": "not_applicable"}
@@ -251,29 +252,38 @@ def standardization_housekeeping(limit=50):
     from judge.standardization.verification import (
         CHECKABLE_STATUSES,
         current_full_verification,
-        subtask_checks_current,
+        subtask_checks_needed,
         subtask_programs,
     )
 
     queued = []
-    for proposal in (
-        StandardizationProposal.objects.filter(
-            field_group=FieldGroup.SOLUTION,
-            status__in=CHECKABLE_STATUSES,
-            payload_json__structured__has_key="subtask_guides",
+    drafts = StandardizationProposal.objects.filter(
+        field_group=FieldGroup.SOLUTION,
+        status__in=CHECKABLE_STATUSES,
+        payload_json__structured__has_key="subtask_guides",
+    ).select_related("problem")
+    # Walk every checkable draft across runs (cursor by pk, wrapping), so an
+    # old draft with a lost check is reached however many newer ones exist.
+    cursor = cache.get(HOUSEKEEPING_CURSOR_KEY) or 0
+    window = list(drafts.filter(pk__gt=cursor).order_by("pk")[: limit * 4])
+    if len(window) < limit * 4:
+        window += list(
+            drafts.filter(pk__lte=cursor).order_by("pk")[: limit * 4 - len(window)]
         )
-        .select_related("problem")
-        .order_by("-pk")[: limit * 4]
-    ):
+    last = None
+    for proposal in window:
         if len(queued) >= limit:
             break
+        last = proposal.pk
         if (
             subtask_programs(proposal)
-            and not subtask_checks_current(proposal)
+            and subtask_checks_needed(proposal)
             and current_full_verification(proposal)
             and enqueue_subtask_check(proposal.pk)
         ):
             queued.append(proposal.pk)
+    if last is not None:
+        cache.set(HOUSEKEEPING_CURSOR_KEY, last, None)
     refresh_cache()
     return {"subtask_checks_queued": queued}
 

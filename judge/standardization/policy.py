@@ -401,11 +401,11 @@ def _cond_validators(ev, policy, proposal, problem):
         if not (payload.get("cpp_code") or "").strip():
             return ev.fail("validators", "no reference code in payload")
         from judge.standardization.verification import (
-            subtask_checks_current,
+            subtask_checks_settled,
             subtask_programs,
         )
 
-        if subtask_programs(proposal) and not subtask_checks_current(proposal, problem):
+        if subtask_programs(proposal) and not subtask_checks_settled(proposal, problem):
             return ev.fail("validators", "subtask programs not judged yet")
         if evidence.get("guided") or proposal.provider not in ("", "rules"):
             structured = payload.get("structured") or {}

@@ -515,8 +515,15 @@ def review_proposal(proposal, actor, action, note=""):
         proposal.reviewed_by = actor
         proposal.reviewed_at = timezone.now()
         proposal.review_note = note
-        proposal.save(
-            update_fields=["status", "reviewed_by", "reviewed_at", "review_note"]
-        )
+        fields = ["status", "reviewed_by", "reviewed_at", "review_note"]
+        if action == DecisionAction.REWORK:
+            # Marks notes made since automatic rework existed; older notes
+            # never turn into automatic paid runs.
+            proposal.evidence_json = {
+                **(proposal.evidence_json or {}),
+                "feedback_eligible": True,
+            }
+            fields.append("evidence_json")
+        proposal.save(update_fields=fields)
         _record(proposal, action, actor, note=note)
     return proposal

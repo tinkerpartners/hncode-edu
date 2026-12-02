@@ -21,6 +21,7 @@ GUIDES = [
         "idea": "Duyệt mọi cặp.",
         "complexity": "$O(n^2)$ thời gian, $O(n)$ bộ nhớ.",
         "cpp_code": "int main(){/*brute*/}",
+        "is_full": False,
     },
     {
         "title": "Subtask 2",
@@ -29,6 +30,7 @@ GUIDES = [
         "idea": "Sắp xếp rồi hai con trỏ.",
         "complexity": "$O(n \\log n)$.",
         "cpp_code": "int main(){/*sort*/}",
+        "is_full": False,
     },
     {
         "title": "Subtask 3",
@@ -37,6 +39,7 @@ GUIDES = [
         "idea": "Lời giải đầy đủ bên dưới.",
         "complexity": "$O(n)$.",
         "cpp_code": "",
+        "is_full": True,
     },
 ]
 PAYLOAD = {
@@ -109,7 +112,7 @@ class EditorialLayoutTest(SimpleTestCase):
         self.assertNotIn("### Nhận xét chính", content)
 
     def test_guided_prompt_carries_the_template(self):
-        self.assertEqual(prompts.PROMPT_VERSION, "std_prompts_v6")
+        self.assertEqual(prompts.PROMPT_VERSION, "std_prompts_v7")
         self.assertIn("EDITORIAL TEMPLATE", prompts.GUIDED_SOLUTION_SYSTEM)
         self.assertIn("cin.tie(nullptr)", prompts.GUIDED_SOLUTION_SYSTEM)
         # The legacy single-step prompt keeps its own contract.
@@ -270,8 +273,8 @@ class SubtaskJudgingTest(SubtaskDraftMixin, autonomy.AutonomyBase):
     def test_judge_outages_are_retried_not_recorded(self):
         solution = self.draft()
         for result in (
-            partial(0, reason="timeout", level=VerificationLevel.UNKNOWN),
             partial(0, reason="judge_error", level=VerificationLevel.UNKNOWN),
+            partial(0, reason="judge_unavailable", level=VerificationLevel.UNKNOWN),
             partial(0, reason="tests_changed"),
         ):
             with self.subTest(reason=result[1]["reason"]):

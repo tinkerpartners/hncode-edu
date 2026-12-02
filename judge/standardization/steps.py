@@ -712,6 +712,19 @@ def editorial_with_subtasks(payload, evidence=None, *, current=True):
     )
 
 
+def full_subtask_index(guides):
+    """Index of the full-limits subtask (explained by the full solution).
+
+    Marked with ``is_full``; drafts written before the flag existed used the
+    last guide. None when no guide claims the full limits.
+    """
+    if not guides:
+        return None
+    if any("is_full" in g for g in guides):
+        return next((i for i, g in enumerate(guides) if g.get("is_full")), None)
+    return len(guides) - 1
+
+
 def _percent(value):
     return f"{value:g}%" if isinstance(value, (int, float)) else ""
 
@@ -751,7 +764,10 @@ def render_guided_editorial(payload, checks=None):
     if payload.get("key_observations"):
         out += ["### Nhận xét chính"]
         out += [f"- {x.strip()}" for x in payload["key_observations"]] + [""]
-    for item in guides[:-1] if guides else []:
+    full = full_subtask_index(guides)
+    for index, item in enumerate(guides):
+        if index == full:
+            continue
         head = item["title"].strip()
         share = _percent(item["percent"])
         out += [f"### {head} ({share})" if share else f"### {head}", ""]
@@ -774,7 +790,9 @@ def render_guided_editorial(payload, checks=None):
         out += [f"- {x.strip()}" for x in payload["edge_cases"]] + [""]
     cpp = payload.get("language_key", "CPP17") in ("CPP17", "CPP20")
     out += ["## 4. Mã nguồn C++" if cpp else "## 4. Mã nguồn", ""]
-    for index, item in enumerate(guides[:-1] if guides else []):
+    for index, item in enumerate(guides):
+        if index == full:
+            continue
         code = (item.get("cpp_code") or "").strip()
         if not code:
             continue
@@ -837,8 +855,17 @@ SUBTASK_GUIDE = {
         "idea": {"type": "string"},
         "complexity": {"type": "string"},
         "cpp_code": {"type": "string"},
+        "is_full": {"type": "boolean"},
     },
-    "required": ["title", "limits", "percent", "idea", "complexity", "cpp_code"],
+    "required": [
+        "title",
+        "limits",
+        "percent",
+        "idea",
+        "complexity",
+        "cpp_code",
+        "is_full",
+    ],
     "additionalProperties": False,
 }
 

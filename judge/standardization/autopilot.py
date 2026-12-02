@@ -224,6 +224,11 @@ def _triage(problem, dry_run):
     return report.reason
 
 
+def runs_today(problem_id):
+    since = timezone.now() - timedelta(days=1)
+    return _runs(problem_id).filter(created_at__gte=since).count()
+
+
 def status():
     return cache.get(STATUS_KEY) or {}
 

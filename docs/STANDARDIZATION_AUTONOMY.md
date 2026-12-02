@@ -131,7 +131,7 @@ Luồng guided dùng mẫu 4 phần: **1. Tóm tắt đề bài** (toán học h
 | Độ khó | Hiển thị "ước lượng", ẩn khi model báo thiếu căn cứ | Không phải rating chính thức |
 | Tối ưu I/O | Giữ, cộng thêm hợp đồng I/O từ máy chấm (tên tệp chính xác) | Bài nhập xuất tệp |
 
-Bước chấm được móc vào `record_candidate`, nên chạy cho mọi đường kiểm chứng (trong lượt, nút "Kiểm chứng", kết quả về muộn, policy), mỗi hướng dẫn một lần. Policy chờ có kết quả chấm; tắt `STANDARDIZATION_VERIFY_SUBTASK_CODE` thì code subtask bị bỏ khỏi hướng dẫn và policy không phải chờ. Hướng dẫn không in tag và chỉ in độ khó giáo viên đã đặt khi phần độ khó được giữ. Đổi prompt nên phiên bản mới là `std_prompts_v6`; policy cần thêm phiên bản này vào `prompt_versions_json`.
+Bước chấm được móc vào `record_candidate`, nên chạy cho mọi đường kiểm chứng (trong lượt, nút "Kiểm chứng", kết quả về muộn, policy), mỗi hướng dẫn một lần. Policy chờ có kết quả chấm; tắt `STANDARDIZATION_VERIFY_SUBTASK_CODE` thì code subtask bị bỏ khỏi hướng dẫn và policy không phải chờ. Hướng dẫn không in tag và chỉ in độ khó giáo viên đã đặt khi phần độ khó được giữ. Đổi prompt nên phiên bản hiện hành là `std_prompts_v7` (v6 thêm mẫu 4 phần, v7 thêm cờ `is_full`); policy cần thêm phiên bản này vào `prompt_versions_json`.
 
 Chạy thật trên `qa50_pfsqpairs` (Luna, 0,002 USD): bản nháp đúng 4 phần, bảng subtask 30%/70%, độ khó 1300 (1200–1400); code đầy đủ AC 50/50; code subtask 1 (duyệt cặp) đạt 15/50 = 30% (TLE phần lớn) nên được giữ.
 
@@ -251,10 +251,22 @@ Review lần 4 (10 góp ý trên `dec03c2`) đã sửa:
 - Tham chiếu từ bài nộp của admin/tác giả: **mặc định tắt** (chủ dự án chốt ngày 02/12/2026), khi bật thì đi qua cùng kiểm tra quyền `is_accessible_by` như bài nộp nhập tay.
 - Hướng dẫn ghi "độ khó hiện tại của bài" thay vì khẳng định giáo viên đã đặt.
 
+Review lần 5 (9 góp ý trên `22c93b9`) đã sửa:
+
+- Phiên bản bộ test cho code subtask được cache 2 phút mỗi bài (đỡ phải duyệt cây test ở mỗi lần hiển thị/xét policy); đọc lỗi (đang tải test) thì coi là "chưa rõ": không đăng code subtask, không xếp chấm lại, không lỗi 500.
+- Code subtask chạy quá thời gian chờ là "không đạt" cho riêng chương trình đó, không còn bị coi là sự cố máy chấm. Khi máy chấm sự cố, kết quả các chương trình đã chấm trong lượt được giữ và lượt thử lại chỉ chấm phần còn thiếu.
+- Sau 3 lần sự cố, trạng thái là "tạm bỏ cuộc" (không phải kết quả hiện hành): hướng dẫn có thể áp dụng không kèm code subtask, và vòng quét nền thử lại sau 1 ngày.
+- Bấm "Yêu cầu làm lại" khi bật tự chạy: kiểm tra quyền, ngân sách, giới hạn lượt/ngày như autopilot; lỗi hàng đợi không còn thành lỗi 500, góp ý được giữ.
+- Chỉ góp ý tạo sau khi có tính năng này (`feedback_eligible`) và nằm trên bản nháp mới nhất của nhóm mới thành việc tự chạy; góp ý cũ trước deploy không tốn tiền.
+- Bảo vệ hướng dẫn giáo viên rộng hơn: nhận tiêu đề in đậm, `<hN>` HTML (kể cả nhiều tiêu đề trên một dòng), khối `~~~`, code mọi ngôn ngữ, và mọi hướng dẫn dài từ 400 ký tự hiển thị không do tự động hoá viết.
+- `survey --no-storage` không còn tính fingerprint (không đọc cây test).
+- Subtask giới hạn đầy đủ được đánh dấu `is_full` trong schema (không còn mặc định là subtask cuối); prompt lên **`std_prompts_v7`** — policy cần thêm phiên bản này vào `prompt_versions_json`.
+- Vòng quét nền đi theo con trỏ qua mọi bản nháp, không chỉ 200 bản mới nhất.
+
 ## 6. Kiểm thử
 
 - `judge/tests/test_standardization_autonomy.py`: 37 test cho nhãn phân luồng, danh sách để riêng, vòng góp ý (prompt, hết hiệu lực sau khi trả lời, opt-in, nút trên giao diện), autopilot (tắt mặc định, dry-run, chống trùng, giới hạn đồng thời, ưu tiên, bài đổi dữ liệu, giới hạn ngày, ngân sách, quyền actor, lệnh CLI) và báo cáo kinh nghiệm (gồm chỉ đếm kết quả máy chấm thật).
-- Toàn bộ `test_standardization*.py`: 412/412 đạt trên DB kiểm thử riêng (trước thay đổi: 320/320). Đã kiểm tra chéo: cố tình làm hỏng vòng góp ý và nhãn phân luồng thì 3 test tương ứng báo lỗi.
+- Toàn bộ `test_standardization*.py`: 423/423 đạt trên DB kiểm thử riêng (trước thay đổi: 320/320). Đã kiểm tra chéo: cố tình làm hỏng vòng góp ý và nhãn phân luồng thì 3 test tương ứng báo lỗi.
 - `judge/tests/test_standardization_editorial.py`: 15 test cho bố cục 4 phần, chấm code subtask, cổng policy, tham chiếu của admin/tác giả (không dùng bài học sinh).
 - Black 26.3.1, Ruff 0.9.4, `git diff --check` đạt.
 

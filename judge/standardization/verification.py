@@ -22,6 +22,7 @@ from math import isclose
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.db import transaction
+from django.utils import timezone
 
 from judge.models import Language, Profile, Submission
 from judge.models.standardization import StandardizationVerification
@@ -325,22 +326,83 @@ NOT_A_PARTIAL_SCORE = {
 }
 
 
+SUBTASK_HASH_CACHE_SECONDS = 120
+SUBTASK_GIVE_UP_RETRY = 24 * 3600
+
+
 def subtask_test_hash(problem):
-    """Version of the tests subtask programs were judged on (always C++17)."""
+    """Version of the tests subtask programs are judged on (always C++17).
+
+    Hashing walks the test tree, so the value is cached briefly per problem.
+    ``None`` means unknown (e.g. tests being uploaded): callers then neither
+    publish subtask code nor queue a re-check.
+    """
+    from django.core.cache import cache
+
+    key = f"standardization:subtask-test-hash:{problem.pk}"
+    value = cache.get(key)
+    if value is not None:
+        return value
     language = Language.objects.filter(key="CPP17").first()
-    return compute_judge_hash(problem, language) if language else ""
+    try:
+        value = compute_judge_hash(problem, language) if language else ""
+    except OSError:
+        logger.info("test data of problem %s unreadable while hashing", problem.pk)
+        return None
+    cache.set(key, value, SUBTASK_HASH_CACHE_SECONDS)
+    return value
+
+
+def subtask_checks_state(proposal, problem=None):
+    """``current`` | ``stale`` | ``missing`` | ``gave_up`` | ``unknown``.
+
+    * current: results judged on the tests in place now;
+    * stale: results from replaced tests (re-judge; publish nothing);
+    * gave_up: three attempts hit judge outages; retried after a day, and
+      the editorial may meanwhile be applied without subtask code;
+    * unknown: the test version cannot be read right now.
+    """
+    evidence = proposal.evidence_json or {}
+    if "subtask_checks" in evidence:
+        current = subtask_test_hash(problem or proposal.problem)
+        if current is None:
+            return "unknown"
+        return (
+            "current"
+            if evidence.get("subtask_checks_test_hash") == current
+            else "stale"
+        )
+    if evidence.get("subtask_checks_gave_up"):
+        return "gave_up"
+    return "missing"
 
 
 def subtask_checks_current(proposal, problem=None):
-    """Recorded subtask results that still describe the current tests.
+    """Results that may be published: judged on the current tests."""
+    return subtask_checks_state(proposal, problem) == "current"
 
-    Results judged on replaced tests count as missing: they are re-judged
-    and, until then, the programs are not published.
-    """
-    evidence = proposal.evidence_json or {}
-    return "subtask_checks" in evidence and evidence.get(
-        "subtask_checks_test_hash"
-    ) == subtask_test_hash(problem or proposal.problem)
+
+def subtask_checks_settled(proposal, problem=None):
+    """Nothing to wait for: current results, or judging given up for now
+    (the editorial is then published without subtask code)."""
+    return subtask_checks_state(proposal, problem) in ("current", "gave_up")
+
+
+def subtask_checks_needed(proposal, problem=None):
+    """Whether a (re-)check should be queued now."""
+    state = subtask_checks_state(proposal, problem)
+    if state in ("missing", "stale"):
+        return True
+    if state == "gave_up":
+        from datetime import datetime
+
+        stamp = (proposal.evidence_json or {}).get("subtask_checks_gave_up")
+        try:
+            age = timezone.now() - datetime.fromisoformat(stamp)
+        except (TypeError, ValueError):
+            return True
+        return age.total_seconds() >= SUBTASK_GIVE_UP_RETRY
+    return False
 
 
 def published_text(proposal, problem=None):
@@ -356,12 +418,15 @@ def published_text(proposal, problem=None):
 
 
 def subtask_programs(proposal):
+    from judge.standardization.steps import full_subtask_index
+
     structured = (proposal.payload_json or {}).get("structured") or {}
     guides = structured.get("subtask_guides") or []
+    full = full_subtask_index(guides)
     return [
         (index, item)
-        for index, item in enumerate(guides[:-1])
-        if (item.get("cpp_code") or "").strip()
+        for index, item in enumerate(guides)
+        if index != full and (item.get("cpp_code") or "").strip()
     ]
 
 
@@ -391,7 +456,6 @@ class SubtaskJudgeUnavailable(Exception):
 
 # Reasons that say nothing about the program, only about the judge.
 JUDGE_INFRA_REASONS = {
-    "timeout",
     "judge_error",
     "judge_unavailable",
     "tests_changed",
@@ -421,8 +485,10 @@ def check_subtask_programs(proposal):
       every case of batch ``i`` (right for nested and independent subtasks).
     * Otherwise it must earn the cumulative share of subtasks ``1..i``; with
       no stated share it is dropped.
-    * A judge outage raises ``SubtaskJudgeUnavailable`` (retried by the
-      housekeeping task); only real verdicts are final.
+    * A program still grading when our wait runs out (slow brute force) is a
+      final "not passed" for that program only.
+    * A judge outage raises ``SubtaskJudgeUnavailable``; results of programs
+      already judged in that attempt are kept and reused by the retry.
 
     Returns the checks, or None when there is nothing to judge or the draft
     changed meanwhile.
@@ -439,10 +505,25 @@ def check_subtask_programs(proposal):
         skipped = "disabled"
     else:
         problem = proposal.problem
+        tests = subtask_test_hash(problem)
+        if tests is None:
+            raise SubtaskJudgeUnavailable("test_data_unreadable")
+        partial = {
+            key: value
+            for key, value in (
+                (proposal.evidence_json or {}).get("subtask_checks_partial") or {}
+            ).items()
+            if value.get("tests") == tests
+        }
         language = Language.objects.get(key="CPP17")
         batches = subtask_batches(problem, len(guides))
         timeout = getattr(settings, "STANDARDIZATION_SUBTASK_JUDGE_TIMEOUT", 600)
         for index, item in programs:
+            source_hash = sha256(item["cpp_code"].encode()).hexdigest()
+            reused = partial.get(str(index))
+            if reused and reused.get("source_hash") == source_hash:
+                checks[str(index)] = reused
+                continue
             level, details, fields = check_candidate(
                 problem,
                 language,
@@ -452,24 +533,33 @@ def check_subtask_programs(proposal):
             )
             submission = (fields or {}).get("submission")
             reason = details.get("reason", "")
+            ratio, need = 0.0, None
             try:
-                if level == VerificationLevel.UNKNOWN or reason in JUDGE_INFRA_REASONS:
+                if reason == "timeout":
+                    # Still grading after the wait: too slow to show as a
+                    # working program for its subtask. Final for this one.
+                    rule, ok = "timeout", False
+                elif (
+                    level == VerificationLevel.UNKNOWN or reason in JUDGE_INFRA_REASONS
+                ):
+                    _keep_partial(proposal, checks, tests)
                     raise SubtaskJudgeUnavailable(reason or str(level))
-                total = details.get("case_total") or 0
-                ratio = (details.get("case_points") or 0) / total if total else 0.0
-                judged = reason not in NOT_A_PARTIAL_SCORE and total > 0
-                if batches and submission is not None:
-                    rule, need = "batch", None
-                    ok = judged and _batch_passed(submission, index)
                 else:
-                    need = _cumulative_need(guides, index)
-                    if need is None:
-                        # No stated share and no batch to check: the program
-                        # cannot be shown to solve its subtask, so drop it.
-                        rule, ok = "share_unknown", False
+                    total = details.get("case_total") or 0
+                    ratio = (details.get("case_points") or 0) / total if total else 0.0
+                    judged = reason not in NOT_A_PARTIAL_SCORE and total > 0
+                    if batches and submission is not None:
+                        rule = "batch"
+                        ok = judged and _batch_passed(submission, index)
                     else:
-                        rule = "cumulative"
-                        ok = judged and ratio > 0 and ratio + 1e-9 >= need
+                        need = _cumulative_need(guides, index)
+                        if need is None:
+                            # No stated share and no batch to check: the
+                            # program cannot be shown to solve its subtask.
+                            rule, ok = "share_unknown", False
+                        else:
+                            rule = "cumulative"
+                            ok = judged and ratio > 0 and ratio + 1e-9 >= need
             finally:
                 _discard_judge_run(submission, details)
             checks[str(index)] = {
@@ -479,10 +569,24 @@ def check_subtask_programs(proposal):
                 "need": need,
                 "reason": reason,
                 "title": item.get("title", ""),
-                "source_hash": sha256(item["cpp_code"].encode()).hexdigest(),
-                "test_config_hash": details.get("judge_hash", ""),
+                "source_hash": source_hash,
+                "tests": tests,
             }
     return _store_subtask_checks(proposal, started, checks, skipped)
+
+
+def _keep_partial(proposal, checks, tests):
+    """Save the programs judged so far, so a retry does not redo them."""
+    if not checks:
+        return
+    with transaction.atomic():
+        current = type(proposal).objects.select_for_update().get(pk=proposal.pk)
+        evidence = dict(current.evidence_json or {})
+        kept = dict(evidence.get("subtask_checks_partial") or {})
+        kept.update({key: {**value, "tests": tests} for key, value in checks.items()})
+        evidence["subtask_checks_partial"] = kept
+        current.evidence_json = evidence
+        current.save(update_fields=["evidence_json"])
 
 
 def _discard_judge_run(submission, details):
@@ -524,11 +628,19 @@ def _store_subtask_checks(proposal, started, checks, skipped=""):
                 "subtask checks for proposal %s discarded: draft moved on", proposal.pk
             )
             return None
+        tests = subtask_test_hash(current.problem)
+        if tests is None:
+            return None  # tests are changing right now; the sweep retries
         evidence = dict(current.evidence_json or {})
         evidence["subtask_checks"] = checks
-        evidence["subtask_checks_test_hash"] = subtask_test_hash(current.problem)
-        evidence.pop("subtask_checks_error", None)
-        evidence.pop("subtask_checks_skipped", None)
+        evidence["subtask_checks_test_hash"] = tests
+        for key in (
+            "subtask_checks_error",
+            "subtask_checks_skipped",
+            "subtask_checks_partial",
+            "subtask_checks_gave_up",
+        ):
+            evidence.pop(key, None)
         if skipped:
             evidence["subtask_checks_skipped"] = skipped
         current.evidence_json = evidence
@@ -541,8 +653,9 @@ SUBTASK_CHECK_MAX_ATTEMPTS = 3
 
 
 def record_subtask_check_error(proposal, error):
-    """Count a failed attempt; after the last one drop the programs so the
-    editorial is not blocked forever (they are simply not published)."""
+    """Count a failed attempt. After the last one, mark the check as given up:
+    the editorial may be applied without subtask code meanwhile, and the
+    housekeeping task tries again after a day. Nothing is stored as results."""
     with transaction.atomic():
         current = type(proposal).objects.select_for_update().get(pk=proposal.pk)
         evidence = dict(current.evidence_json or {})
@@ -551,11 +664,11 @@ def record_subtask_check_error(proposal, error):
             "attempts": int(failure.get("attempts", 0)) + 1,
             "last": str(error)[:300],
         }
+        if failure["attempts"] >= SUBTASK_CHECK_MAX_ATTEMPTS:
+            evidence["subtask_checks_gave_up"] = timezone.now().isoformat()
         evidence["subtask_checks_error"] = failure
         current.evidence_json = evidence
         current.save(update_fields=["evidence_json"])
-    if failure["attempts"] >= SUBTASK_CHECK_MAX_ATTEMPTS:
-        _store_subtask_checks(current, subtask_fingerprint(current), {}, "judge_error")
     return failure
 
 
@@ -696,7 +809,7 @@ def record_editorial_review(proposal, actor, *, note=""):
         raise StandardizationError(
             "Cần chấm đủ test hiện tại trước khi xác nhận nội dung lời giải."
         )
-    if subtask_programs(proposal) and not subtask_checks_current(proposal):
+    if subtask_programs(proposal) and not subtask_checks_settled(proposal):
         raise StandardizationError(
             "Code subtask đang được chấm; xác nhận sau khi chấm xong để duyệt đúng bản sẽ đăng."
         )
@@ -740,7 +853,7 @@ def record_candidate(proposal, level, details, fields, *, expected_latest_id=Non
         level == VerificationLevel.CURRENT_TESTS_PASSED
         and details.get("reason") == "full_score"
         and subtask_programs(proposal)
-        and not subtask_checks_current(proposal)
+        and subtask_checks_needed(proposal)
     ):
         # Every judge path (in-run, Verify, late reconcile, policy) ends here,
         # so subtask programs are judged once the full program is confirmed,
