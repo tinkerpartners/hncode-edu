@@ -685,20 +685,15 @@ def _percent(value):
 def render_guided_editorial(payload, checks=None):
     """The owner's four-part editorial (template of 2026-12-02).
 
-    ``checks`` maps a subtask index to its judge result. Before judging every
-    subtask program is shown as unverified; afterwards only programs that
-    earned their subtask's share are kept.
+    ``checks`` maps a subtask index to its judge result. Only programs the
+    judge confirmed are printed; before judging the section has the full
+    program alone.
     """
     guides = payload.get("subtask_guides") or []
+    # Tags and the problem's Points are shown by the site itself; printing
+    # them here would go stale when a reviewer keeps different values.
     out = []
     rating = payload.get("rating")
-    tags = payload.get("tag_names") or []
-    if rating:
-        out.append(f"**Độ khó (ước lượng theo thang Codeforces):** {rating}")
-    if tags:
-        out.append(f"**Tags:** {', '.join(tags)}")
-    if out:
-        out.append("")
     out += ["## 1. Tóm tắt đề bài", "", payload["summary"].strip(), ""]
     if guides:
         out += ["| Subtask | Ràng buộc | Điểm |", "|---|---|---:|"]
@@ -709,7 +704,9 @@ def render_guided_editorial(payload, checks=None):
             )
         out.append("")
     out += ["## 2. Đánh giá độ khó", ""]
-    if rating:
+    if rating and payload.get("rating_source") == "teacher":
+        out.append(f"**{rating:g}** theo thang Codeforces (độ khó giáo viên đã đặt).")
+    elif rating:
         span = ""
         if payload.get("rating_low") and payload.get("rating_high"):
             span = f", khoảng {payload['rating_low']}–{payload['rating_high']}"
@@ -747,10 +744,9 @@ def render_guided_editorial(payload, checks=None):
         if not code:
             continue
         check = (checks or {}).get(str(index))
-        if checks is not None and not (check and check.get("ok")):
-            continue  # judged and not good enough: never publish it
-        note = "" if check else " — chưa chấm"
-        out += [f"### {item['title'].strip()}{note}", "```cpp", code, "```", ""]
+        if not (check and check.get("ok")):
+            continue  # not judged yet, or judged and not good enough
+        out += [f"### {item['title'].strip()}", "```cpp", code, "```", ""]
     lang = "C++20" if payload.get("language_key") == "CPP20" else "C++17"
     out += [
         f"### Lời giải đầy đủ ({lang})",
@@ -901,7 +897,20 @@ def finalize_guided(prepared, payload, ledger, batch):
     }
     contract = read_contract(prepared.problem, prepared.classification.extracted_text)
     if "subtask_guides" in solution_payload:
-        solution_payload["tag_names"] = resolve_tags(payload.get("tags", [])[:4])[1]
+        from judge.standardization import existing
+
+        if existing.protect_enabled() and FieldGroup.POINTS in existing.human_groups(
+            prepared.problem
+        ):
+            # The teacher's difficulty is kept, so the editorial states it.
+            solution_payload.update(
+                rating=float(prepared.problem.points),
+                rating_source="teacher",
+                rating_low=None,
+                rating_high=None,
+            )
+        elif payload.get("insufficient_evidence"):
+            solution_payload.pop("rating", None)  # never print an unsupported rating
         solution_payload["subtask_guides"] = [
             {
                 **item,
@@ -913,8 +922,6 @@ def finalize_guided(prepared, payload, ledger, batch):
             }
             for item in solution_payload["subtask_guides"]
         ]
-        if payload.get("insufficient_evidence"):
-            solution_payload.pop("rating", None)  # never print an unsupported rating
     adapted = False
     quality_errors = [
         name

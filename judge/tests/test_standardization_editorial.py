@@ -10,7 +10,7 @@ from django.test import SimpleTestCase, override_settings
 from judge.models import Language, Problem
 from judge.models.submission import Submission, SubmissionSource
 from judge.standardization import existing, guided, prompts, steps, verification
-from judge.standardization.enums import FieldGroup, ProposalStatus, VerificationLevel
+from judge.standardization.enums import FieldGroup, VerificationLevel
 from judge.tests import test_standardization_autonomy as autonomy
 
 GUIDES = [
@@ -77,7 +77,11 @@ class EditorialLayoutTest(SimpleTestCase):
         self.assertEqual(positions, sorted(positions))
         # The full-limit subtask points to the full solution, never its own code.
         self.assertNotIn("### Subtask 3 (40%)", content)
-        self.assertIn("### Subtask 1 — chưa chấm", content)
+        # Unjudged subtask programs are never printed; AI tags/rating headers
+        # are not baked in either (the site shows the live values).
+        self.assertNotIn("/*brute*/", content)
+        self.assertNotIn("**Tags:**", content)
+        self.assertNotIn("Độ khó (ước lượng", content)
         self.assertTrue(guided.complete_editorial(SimpleNamespace(content=content)))
         self.assertTrue(existing.editorial_is_complete(content))
 
@@ -88,6 +92,14 @@ class EditorialLayoutTest(SimpleTestCase):
         self.assertNotIn("/*sort*/", content)
         self.assertNotIn("chưa chấm", content)
         self.assertIn("/*full*/", content)
+
+    def test_teacher_difficulty_is_stated_when_kept(self):
+        payload = {**PAYLOAD, "rating": 1500.0, "rating_source": "teacher"}
+        content = steps.render_guided_editorial(payload)
+        self.assertIn(
+            "**1500** theo thang Codeforces (độ khó giáo viên đã đặt).", content
+        )
+        self.assertNotIn("ước lượng, khoảng", content)
 
     def test_easy_task_without_subtasks_has_one_program(self):
         payload = {**PAYLOAD, "subtask_guides": [], "key_observations": []}
@@ -105,6 +117,14 @@ class EditorialLayoutTest(SimpleTestCase):
         self.assertIn("TEACHING STYLE", prompts.SOLUTION_SYSTEM)
 
 
+def partial(points, total=100, reason="partial_score", level=None, fields=None):
+    return (
+        level or VerificationLevel.FAILED,
+        {"reason": reason, "case_points": points, "case_total": total},
+        fields or {},
+    )
+
+
 class SubtaskJudgingTest(autonomy.AutonomyBase):
     def guided_response(self, request):
         payload = json.loads(autonomy.AutonomyBase.response(self, request).text)
@@ -113,7 +133,7 @@ class SubtaskJudgingTest(autonomy.AutonomyBase):
         response.text = json.dumps(payload)
         return response
 
-    def run_with_subtasks(self, subtask_results):
+    def draft(self):
         provider = self.provider()
         provider.complete.side_effect = self.guided_response
         passed = mock.Mock(
@@ -123,89 +143,179 @@ class SubtaskJudgingTest(autonomy.AutonomyBase):
         batch, _ = guided.queue_run(self.problem, self.actor)
         with mock.patch.object(guided, "get_provider", return_value=provider):
             with mock.patch.object(guided, "judge_attempt", return_value=passed):
-                with mock.patch.object(
-                    verification, "check_candidate", side_effect=subtask_results
-                ) as judge:
-                    guided.run_queued(batch.pk)
-        return batch, judge
+                guided.run_queued(batch.pk)
+        return batch.proposals.get(field_group=FieldGroup.SOLUTION)
 
-    def test_only_programs_earning_their_share_are_published(self):
-        partial = VerificationLevel.FAILED
-        batch, judge = self.run_with_subtasks(
-            [
-                (
-                    partial,
-                    {"reason": "partial_score", "case_points": 35, "case_total": 100},
-                    {},
-                ),
-                (
-                    partial,
-                    {"reason": "partial_score", "case_points": 20, "case_total": 100},
-                    {},
-                ),
-            ]
-        )
+    def judge(self, solution, results):
+        with mock.patch.object(
+            verification, "check_candidate", side_effect=results
+        ) as judge:
+            verification.check_subtask_programs(solution)
+        solution.refresh_from_db()
+        return judge
+
+    def test_draft_never_contains_unjudged_subtask_code(self):
+        solution = self.draft()
+        self.assertNotIn("/*brute*/", solution.payload_json["content"])
+        self.assertNotIn("subtask_checks", solution.evidence_json)
+
+    def test_cumulative_share_is_required_without_matching_batches(self):
+        # Subtask 2 is worth 30% but its program must also cover subtask 1:
+        # 30% overall means it only solved subtask 1's tests.
+        solution = self.draft()
+        judge = self.judge(solution, [partial(35), partial(30)])
         self.assertEqual(judge.call_count, 2)  # the full-limit subtask is not judged
-        solution = batch.proposals.get(field_group=FieldGroup.SOLUTION)
+        self.assertEqual(judge.call_args.kwargs["timeout_seconds"], 600)
         checks = solution.evidence_json["subtask_checks"]
-        self.assertTrue(checks["0"]["ok"])
-        self.assertFalse(checks["1"]["ok"])  # 20% < its stated 30%
+        self.assertEqual((checks["0"]["ok"], checks["0"]["need"]), (True, 0.3))
+        self.assertEqual((checks["1"]["ok"], checks["1"]["need"]), (False, 0.6))
         content = solution.payload_json["content"]
         self.assertIn("/*brute*/", content)
         self.assertNotIn("/*sort*/", content)
-        self.assertEqual(solution.status, ProposalStatus.PENDING_REVIEW)
+
+    def test_matching_batches_check_each_subtask_exactly(self):
+        from judge.models import ProblemTestCase
+        from judge.models.submission import SubmissionTestCase
+
+        for order in range(3):
+            ProblemTestCase.objects.create(
+                dataset=self.problem, order=order, type="S", is_pretest=False
+            )
+
+        def submission(passing):
+            sub = Submission.objects.create(
+                problem=self.problem,
+                user=self.actor,
+                language=Language.objects.get(key="CPP17"),
+                status="D",
+                result="WA",
+            )
+            for batch in (1, 2, 3):
+                SubmissionTestCase.objects.create(
+                    submission=sub,
+                    case=batch,
+                    batch=batch,
+                    status="AC" if batch in passing else "WA",
+                    points=1,
+                    total=1,
+                )
+            return {"submission": sub}
+
+        # An independent subtask 2 program passes batch 2 only (33% overall),
+        # which the cumulative rule would reject.
+        solution = self.draft()
+        self.judge(
+            solution,
+            [
+                partial(33, fields=submission({1})),
+                partial(33, fields=submission({2})),
+            ],
+        )
+        checks = solution.evidence_json["subtask_checks"]
+        self.assertEqual(
+            [(checks[i]["rule"], checks[i]["ok"]) for i in ("0", "1")],
+            [("batch", True), ("batch", True)],
+        )
+        self.assertFalse(Submission.objects.exists())  # judge runs cleaned up
+
+    def test_wrong_batch_fails_even_with_enough_points(self):
+        from judge.models import ProblemTestCase
+        from judge.models.submission import SubmissionTestCase
+
+        for order in range(3):
+            ProblemTestCase.objects.create(
+                dataset=self.problem, order=order, type="S", is_pretest=False
+            )
+        sub = Submission.objects.create(
+            problem=self.problem,
+            user=self.actor,
+            language=Language.objects.get(key="CPP17"),
+            status="D",
+            result="WA",
+        )
+        for batch in (1, 2, 3):
+            SubmissionTestCase.objects.create(
+                submission=sub,
+                case=batch,
+                batch=batch,
+                status="AC" if batch == 3 else "WA",
+                points=1,
+                total=1,
+            )
+        solution = self.draft()
+        self.judge(solution, [partial(40, fields={"submission": sub}), partial(0)])
+        self.assertFalse(solution.evidence_json["subtask_checks"]["0"]["ok"])
 
     def test_compile_errors_and_judge_outages_never_count(self):
-        batch, _ = self.run_with_subtasks(
+        solution = self.draft()
+        self.judge(
+            solution,
             [
-                (VerificationLevel.FAILED, {"reason": "CE"}, {}),
-                (VerificationLevel.UNKNOWN, {"reason": "timeout"}, {}),
-            ]
+                partial(0, reason="CE"),
+                partial(0, reason="timeout", level=VerificationLevel.UNKNOWN),
+            ],
         )
-        solution = batch.proposals.get(field_group=FieldGroup.SOLUTION)
         self.assertEqual(
             {k: v["ok"] for k, v in solution.evidence_json["subtask_checks"].items()},
             {"0": False, "1": False},
         )
         self.assertNotIn("/*brute*/", solution.payload_json["content"])
 
-    def test_policy_waits_for_subtask_judging(self):
+    def test_policy_waits_for_subtask_judging_unless_disabled(self):
         from judge.standardization import policy
 
-        batch, _ = self.run_with_subtasks(
-            [
-                (
-                    VerificationLevel.FAILED,
-                    {"reason": "partial_score", "case_points": 40, "case_total": 100},
-                    {},
-                ),
-                (
-                    VerificationLevel.FAILED,
-                    {"reason": "partial_score", "case_points": 60, "case_total": 100},
-                    {},
-                ),
-            ]
-        )
-        solution = batch.proposals.get(field_group=FieldGroup.SOLUTION)
-        evidence = dict(solution.evidence_json)
-        evidence.pop("subtask_checks")
-        type(solution).objects.filter(pk=solution.pk).update(evidence_json=evidence)
-        solution.refresh_from_db()
+        solution = self.draft()
         self.enterContext(mock.patch.object(policy, "thresholds_for", return_value={}))
         ev = policy.Evaluation("v", solution.pk, solution.field_group)
         policy._cond_validators(ev, mock.Mock(), solution, self.problem)
         self.assertEqual(
             ev.conditions["validators"], (False, "subtask programs not judged yet")
         )
-
-    def test_disabled_judging_leaves_programs_marked_unjudged(self):
         with override_settings(STANDARDIZATION_VERIFY_SUBTASK_CODE=False):
-            batch, judge = self.run_with_subtasks([])
+            judge = self.judge(solution, [])
         judge.assert_not_called()
-        content = batch.proposals.get(field_group=FieldGroup.SOLUTION).payload_json[
-            "content"
-        ]
-        self.assertIn("— chưa chấm", content)
+        self.assertEqual(solution.evidence_json["subtask_checks"], {})
+        self.assertEqual(solution.evidence_json["subtask_checks_skipped"], "disabled")
+        self.assertNotIn("/*brute*/", solution.payload_json["content"])
+        ev = policy.Evaluation("v", solution.pk, solution.field_group)
+        policy._cond_validators(ev, mock.Mock(), solution, self.problem)
+        self.assertNotEqual(
+            ev.conditions.get("validators"), (False, "subtask programs not judged yet")
+        )
+
+    def test_any_full_score_record_schedules_the_subtask_check_once(self):
+        solution = self.draft()
+        full = {"reason": "full_score", "case_points": 1, "case_total": 1}
+        with mock.patch(
+            "judge.tasks.standardization.check_subtask_programs_task.delay"
+        ) as delay:
+            with self.captureOnCommitCallbacks(execute=True):
+                verification.record_candidate(
+                    solution, VerificationLevel.CURRENT_TESTS_PASSED, full, {}
+                )
+            delay.assert_called_once_with(solution.pk)
+            self.judge(solution, [partial(35), partial(70)])
+            with self.captureOnCommitCallbacks(execute=True):
+                verification.record_candidate(
+                    solution, VerificationLevel.CURRENT_TESTS_PASSED, full, {}
+                )
+            delay.assert_called_once()  # already checked: not scheduled again
+
+    def test_task_skips_when_full_program_is_not_current(self):
+        from judge.tasks.standardization import check_subtask_programs_task
+
+        solution = self.draft()
+        result = check_subtask_programs_task(solution.pk)
+        self.assertEqual(result["skipped"], "full_program_not_current")
+        with mock.patch(
+            "judge.standardization.verification.current_full_verification",
+            return_value=True,
+        ), mock.patch.object(
+            verification, "check_candidate", side_effect=[partial(35), partial(70)]
+        ):
+            result = check_subtask_programs_task(solution.pk)
+        self.assertEqual(result["kept"], 2)
+        self.assertEqual(check_subtask_programs_task(solution.pk)["skipped"], "done")
 
 
 class StaffReferenceTest(autonomy.AutonomyBase):

@@ -202,9 +202,13 @@ def test_data_issues(problem):
         return ["test_data_unreadable"]
 
 
+# A pointer to a figure ("như hình", "xem hình 2", "hình vẽ bên"), not
+# geometry vocabulary such as "điểm nằm trong hình chữ nhật".
 IMAGE_REFERENCE = re.compile(
-    r"\b(?:như|theo|xem|trong|ở)\s+(?:các\s+)?(?:hình|ảnh)\b"
-    r"|\b(?:see|shown in|as in)\s+(?:the\s+)?(?:figure|picture|image)\b",
+    r"\b(?:như|theo|xem)\s+(?:các\s+)?(?:hình|ảnh)\b"
+    r"|\b(?:hình|ảnh)\s+(?:vẽ|minh\s+h[oọ]a|minh\s+ho[aạ]|bên|dưới|sau|trên|\d+)\b"
+    r"|\b(?:see|shown in|as in)\s+(?:the\s+)?(?:figure|picture|image)\b"
+    r"|\b(?:figure|fig\.)\s*\d+\b",
     re.I,
 )
 MOJIBAKE = re.compile(r"Ã[\x80-\xbf]|Ä[\x80-\xbf]|Æ[\x80-\xbf]|á[º»]|�")

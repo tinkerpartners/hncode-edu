@@ -29,7 +29,7 @@ Khi chưa có policy nào xét một đề xuất (tự áp dụng đang tắt h
 ### 2.2 Tự sửa theo góp ý người duyệt
 
 - Khi bấm **Yêu cầu làm lại** có ghi chú trên Hướng dẫn/Tag/Độ khó, ghi chú được đưa vào lượt chạy kế tiếp dưới mục `REVIEWER FEEDBACK`, kể cả ở các lượt sửa sau khi chấm sai. Prompt yêu cầu không làm trái đề và quy tắc chấm.
-- Chỉ ghi chú trên **bản nháp mới nhất** của nhóm được gửi; khi lượt sau tạo bản nháp mới, ghi chú tự hết hiệu lực, không gửi lặp.
+- Chỉ ghi chú trên Hướng dẫn/Tag/Độ khó được dùng. Mỗi ghi chú được **tiếp nhận một lần**: khi một lượt chạy được xếp cho nó (đánh dấu `feedback_run`), nó không kích hoạt thêm lượt nào, dù lượt đó kết thúc thế nào. Bài đang có lượt chạy thì ghi chú được giữ cho lượt kế tiếp.
 - `STANDARDIZATION_REWORK_AUTORUN = True`: bấm Yêu cầu làm lại sẽ tự tạo **một** lượt chạy mới (giữ nguyên tùy chọn Sol và trần ngân sách của lượt cũ; không đụng đề/cấu hình). Bấm lại khi lượt đang chạy không tạo lượt trùng.
 - Bản nháp mới vẫn đi qua chấm thật và mọi cửa kiểm tra như cũ.
 
@@ -42,7 +42,7 @@ Beat 5 phút gọi `autopilot_tick`. Mỗi lượt xếp tối đa `per_tick` b�
 3. `retry`: lỗi máy chấm/dịch vụ, sau thời gian chờ `retry_after_seconds`.
 4. `new`: bài chưa từng chạy guided, ID tăng dần trong phạm vi.
 
-Mỗi bài tối đa `max_retries_per_day` lượt/ngày cho nhóm 2–3, chặn vòng lặp. Autopilot **chỉ tạo bản nháp và chấm**; ghi vào bài vẫn cần `STANDARDIZATION_GUIDED_AUTO_APPLY = True` cộng policy đã bật và có phạm vi.
+Mỗi bài tối đa `max_retries_per_day` lượt/ngày cho nhóm 1–3, chặn vòng lặp. Danh sách bài để riêng được quét xoay vòng bằng con trỏ (`recheck_parked` bài mỗi lượt), nên sửa ở bài nào cũng được nhận ra. Bài có phân luồng READY từ kiểm tra cũ nhưng chưa từng chạy guided vẫn được coi là bài mới. Autopilot **chỉ tạo bản nháp và chấm**; ghi vào bài vẫn cần `STANDARDIZATION_GUIDED_AUTO_APPLY = True` cộng policy đã bật và có phạm vi.
 
 ```python
 STANDARDIZATION_AUTOPILOT = {
@@ -90,7 +90,7 @@ python manage.py standardize_lessons --days 30
 `), chỉ có ví dụ |
 | `pdf_statement_only` | Đề chỉ nằm trong PDF dạng chữ. Đặt `STANDARDIZATION_PDF_TEXT_SOURCE = True` để cho AI đọc chữ trích từ PDF |
 | `ocr_uncertain`, `unreadable` | PDF scan, PDF lỗi |
-| `statement_needs_image` | Đề nằm trong ảnh; hoặc có ảnh mà phần chữ < 300 ký tự hay câu chữ trỏ tới hình ("như hình", "xem hình"…) |
+| `statement_needs_image` | Đề nằm trong ảnh; hoặc có ảnh mà phần chữ < 300 ký tự hay câu chữ trỏ tới hình ("như hình", "xem hình 2", "hình vẽ bên", "figure 1"…; không tính "trong hình chữ nhật") |
 | `statement_unreadable` | Chữ lỗi mã hoá (≥5 cụm kiểu `Ã£`, `á»`, `�`) |
 
 Lý do cụ thể được xếp trước "thiếu đề" để người xử lý biết cần làm gì. Bài để riêng tự được xét lại khi đề/test đổi.
@@ -122,13 +122,13 @@ Luồng guided dùng mẫu 4 phần: **1. Tóm tắt đề bài** (toán học h
 |---|---|---|
 | Dựa vào code AC của admin / tài khoản khác | Code tác giả (`Solution Codes`), rồi bài nộp AC đủ điểm của tác giả/curator/admin (`STANDARDIZATION_STAFF_SUBMISSION_REFERENCES`); **không** dùng bài của học sinh | Code tham chiếu được gắn nguyên văn vào hướng dẫn; bài học sinh không viết để chia sẻ. Mọi tham chiếu đều được chấm lại trên bộ test hiện hành, nhãn AC cũ không đủ |
 | Code cho **từng** subtask | Chỉ viết khi thuật toán khác subtask trước và khác lời giải đầy đủ; subtask cuối dùng code đầy đủ | Tránh nhân đôi token và code trùng lặp |
-| (không có) | Mỗi code subtask được **chấm thật**, chỉ giữ nếu đạt ít nhất phần điểm của subtask đó; CE / lỗi máy chấm không tính | Không đăng code chưa kiểm chứng cho học sinh |
+| (không có) | Mỗi code subtask được **chấm thật** sau khi code đầy đủ đạt (tác vụ riêng, thời hạn `STANDARDIZATION_SUBTASK_JUDGE_TIMEOUT` = 600 s). Nhóm test khớp 1–1 với subtask: phải qua trọn nhóm của subtask đó; không khớp: phải đạt tổng % cộng dồn từ subtask 1 tới nó. CE / lỗi máy chấm không tính. Bản nháp không bao giờ chứa code subtask chưa chấm | Không đăng code chưa kiểm chứng cho học sinh |
 | (không có mục tính đúng) | Thêm "Tính đúng" ngắn | Là căn cứ người duyệt và phản biện độc lập dùng; AC chỉ chứng minh code |
 | Bảng subtask | Chép nguyên ràng buộc và % từ đề; không có subtask thì không bịa | Đề không có subtask: trình bày ngây thơ → tối ưu trong phần thuật toán |
 | Độ khó | Hiển thị "ước lượng", ẩn khi model báo thiếu căn cứ | Không phải rating chính thức |
 | Tối ưu I/O | Giữ, cộng thêm hợp đồng I/O từ máy chấm (tên tệp chính xác) | Bài nhập xuất tệp |
 
-Policy không tự áp dụng hướng dẫn có code subtask chưa chấm. Thao tác "Kiểm chứng" thủ công cũng chấm code subtask nếu còn thiếu. Đổi prompt nên phiên bản mới là `std_prompts_v6`; policy cần thêm phiên bản này vào `prompt_versions_json`.
+Bước chấm được móc vào `record_candidate`, nên chạy cho mọi đường kiểm chứng (trong lượt, nút "Kiểm chứng", kết quả về muộn, policy), mỗi hướng dẫn một lần. Policy chờ có kết quả chấm; tắt `STANDARDIZATION_VERIFY_SUBTASK_CODE` thì code subtask bị bỏ khỏi hướng dẫn và policy không phải chờ. Hướng dẫn không in tag và chỉ in độ khó giáo viên đã đặt khi phần độ khó được giữ. Đổi prompt nên phiên bản mới là `std_prompts_v6`; policy cần thêm phiên bản này vào `prompt_versions_json`.
 
 Chạy thật trên `qa50_pfsqpairs` (Luna, 0,002 USD): bản nháp đúng 4 phần, bảng subtask 30%/70%, độ khó 1300 (1200–1400); code đầy đủ AC 50/50; code subtask 1 (duyệt cặp) đạt 15/50 = 30% (TLE phần lớn) nên được giữ.
 
@@ -205,11 +205,15 @@ Lưu ý môi trường: DB QA đang ở migration 0287 nên đường nộp bài
 
 Lần chạy đầu phát hiện báo cáo đếm nhầm bản ghi phản biện và lịch sử production là "lỗi chấm"; đã sửa để chỉ đếm kết quả máy chấm thật và có test hồi quy.
 
-## 5. Kiểm thử
+## 5. Xử lý review PR #206
 
-- `judge/tests/test_standardization_autonomy.py`: 32 test cho nhãn phân luồng, danh sách để riêng, vòng góp ý (prompt, hết hiệu lực sau khi trả lời, opt-in, nút trên giao diện), autopilot (tắt mặc định, dry-run, chống trùng, giới hạn đồng thời, ưu tiên, bài đổi dữ liệu, giới hạn ngày, ngân sách, quyền actor, lệnh CLI) và báo cáo kinh nghiệm (gồm chỉ đếm kết quả máy chấm thật).
-- Toàn bộ `test_standardization*.py`: 362/362 đạt trên DB kiểm thử riêng (trước thay đổi: 320/320). Đã kiểm tra chéo: cố tình làm hỏng vòng góp ý và nhãn phân luồng thì 3 test tương ứng báo lỗi.
-- `judge/tests/test_standardization_editorial.py`: 10 test cho bố cục 4 phần, chấm code subtask, cổng policy, tham chiếu của admin/tác giả (không dùng bài học sinh).
+10 góp ý của review tự động đều đúng và đã sửa: vòng rework tự lặp (ghi chú tiếp nhận một lần + giới hạn ngày + chỉ 3 nhóm), ngưỡng code subtask (theo nhóm test, nếu không thì cộng dồn), thời hạn chấm subtask và tách tác vụ, tắt chấm subtask, kết quả về muộn (móc vào `record_candidate`), bài READY cũ, quét xoay vòng bài để riêng, tag/độ khó in cứng, ghi chú bị mất khi đang có lượt chạy, mẫu "trong hình". Mỗi lỗi có test hồi quy; hai lỗi High đã kiểm tra chéo bằng cách khôi phục lỗi cũ.
+
+## 6. Kiểm thử
+
+- `judge/tests/test_standardization_autonomy.py`: 37 test cho nhãn phân luồng, danh sách để riêng, vòng góp ý (prompt, hết hiệu lực sau khi trả lời, opt-in, nút trên giao diện), autopilot (tắt mặc định, dry-run, chống trùng, giới hạn đồng thời, ưu tiên, bài đổi dữ liệu, giới hạn ngày, ngân sách, quyền actor, lệnh CLI) và báo cáo kinh nghiệm (gồm chỉ đếm kết quả máy chấm thật).
+- Toàn bộ `test_standardization*.py`: 372/372 đạt trên DB kiểm thử riêng (trước thay đổi: 320/320). Đã kiểm tra chéo: cố tình làm hỏng vòng góp ý và nhãn phân luồng thì 3 test tương ứng báo lỗi.
+- `judge/tests/test_standardization_editorial.py`: 15 test cho bố cục 4 phần, chấm code subtask, cổng policy, tham chiếu của admin/tác giả (không dùng bài học sinh).
 - Black 26.3.1, Ruff 0.9.4, `git diff --check` đạt.
 
 ```sh

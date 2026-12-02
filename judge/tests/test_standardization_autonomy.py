@@ -124,19 +124,69 @@ class ReviewFeedbackTest(AutonomyBase):
         first, _ = self.run_once()
         solution = first.proposals.get(field_group=FieldGroup.SOLUTION)
         review_proposal(solution, self.actor, DecisionAction.REWORK, note="Sai biên.")
-        self.assertIsNone(guided.requeue_after_rework(solution, self.actor))
+        self.assertEqual(
+            guided.requeue_after_rework(solution, self.actor), (None, False)
+        )
         with override_settings(STANDARDIZATION_REWORK_AUTORUN=True):
             with mock.patch("judge.tasks.standardization.run_guided.delay") as delay:
                 with self.captureOnCommitCallbacks(execute=True):
-                    batch = guided.requeue_after_rework(solution, self.actor)
+                    batch, created = guided.requeue_after_rework(solution, self.actor)
                 with self.captureOnCommitCallbacks(execute=True):
-                    again = guided.requeue_after_rework(solution, self.actor)
+                    again, again_created = guided.requeue_after_rework(
+                        solution, self.actor
+                    )
+        self.assertTrue(created)
         delay.assert_called_once_with(batch.pk)
-        self.assertEqual(again.pk, batch.pk)
+        self.assertEqual((again.pk, again_created), (batch.pk, False))
         options = batch.counters_json["options"]
         self.assertIn("Sai biên.", options["review_feedback"])
         self.assertFalse(options["content"])
         self.assertFalse(options["config"])
+        # Queuing consumed the note: no second paid run for it.
+        self.assertEqual(guided.review_feedback(self.problem), "")
+
+    def test_note_given_while_a_run_is_active_waits_for_the_next_run(self):
+        first, _ = self.run_once()
+        solution = first.proposals.get(field_group=FieldGroup.SOLUTION)
+        active, _ = guided.queue_run(self.problem, self.actor)
+        self.client.force_login(self.user)
+        url = reverse("internal_standardization_action", args=[solution.pk, "rework"])
+        with override_settings(STANDARDIZATION_REWORK_AUTORUN=True):
+            response = self.client.post(url, {"note": "Sai biên."})
+        from django.contrib.messages import get_messages
+
+        self.assertIn(
+            "góp ý được giữ lại cho lượt kế tiếp",
+            " ".join(str(m) for m in get_messages(response.wsgi_request)),
+        )
+        self.assertIn("Sai biên.", guided.review_feedback(self.problem))
+        StandardizationBatch.objects.filter(pk=active.pk).update(
+            status=BatchStatus.FINISHED
+        )
+        nxt, created = guided.queue_run(self.problem, self.actor)
+        self.assertTrue(created)
+        self.assertIn("Sai biên.", nxt.counters_json["options"]["review_feedback"])
+
+    def test_statement_and_config_notes_never_queue_runs(self):
+        batch, _ = guided.queue_run(self.problem, self.actor)
+        content = guided.rule_proposal(
+            self.problem,
+            batch,
+            classify_problem(self.problem),
+            FieldGroup.CONTENT,
+            "rules",
+            {"description": "x"},
+            {},
+            {},
+        )
+        StandardizationBatch.objects.filter(pk=batch.pk).update(
+            status=BatchStatus.FINISHED
+        )
+        review_proposal(content, self.actor, DecisionAction.REWORK, note="Sửa đề.")
+        self.assertEqual(guided.review_feedback(self.problem), "")
+        with override_settings(STANDARDIZATION_AUTOPILOT=AUTOPILOT_ON):
+            reasons = [c.reason for c in autopilot.candidates(autopilot.config(), 5)]
+        self.assertNotIn("rework", reasons)
 
     def test_rework_button_starts_run_only_when_enabled(self):
         first, _ = self.run_once()
@@ -315,6 +365,56 @@ class AutopilotTest(AutonomyBase):
         self.assertEqual(
             [(c.problem.pk, c.reason) for c in picked], [(self.problem.pk, "rework")]
         )
+
+    def test_rework_respects_the_daily_limit(self):
+        batch, _ = self.run_once()
+        solution = batch.proposals.get(field_group=FieldGroup.SOLUTION)
+        review_proposal(solution, self.actor, DecisionAction.REWORK, note="Thêm ví dụ.")
+        with override_settings(
+            STANDARDIZATION_AUTOPILOT={**AUTOPILOT_ON, "max_retries_per_day": 1}
+        ):
+            self.assertEqual(autopilot.candidates(autopilot.config(), 5), [])
+
+    def test_ready_route_without_a_run_is_still_new(self):
+        Route.objects.create(
+            problem=self.problem,
+            field_group="",
+            state=Route.State.READY,
+            fingerprint="a" * 64,
+        )
+        picked = autopilot.candidates(autopilot.config(), 5)
+        self.assertEqual(
+            [(c.problem.pk, c.reason) for c in picked], [(self.problem.pk, "new")]
+        )
+
+    def test_parked_recheck_walks_the_whole_list(self):
+        from judge.standardization.readiness import fingerprint
+
+        problems = [self.problem] + [self.make_problem(f"parked_{i}") for i in range(4)]
+        for problem in problems:
+            StandardizationBatch.objects.create(
+                name="old",
+                kind="ai_pipeline",
+                config_version=guided.VERSION,
+                id_from=problem.pk,
+                id_through=problem.pk,
+                status=BatchStatus.FINISHED,
+            )
+            Route.objects.create(
+                problem=problem,
+                field_group="",
+                state=Route.State.DEFERRED_SOURCE,
+                fingerprint=fingerprint(problem),
+            )
+        last = problems[-1]
+        Route.objects.filter(problem=last).update(fingerprint="0" * 64)
+        cfg = {**autopilot.config(), "recheck_parked": 2}
+        seen = []
+        for _ in range(3):
+            seen += [
+                c.problem.pk for c in autopilot.candidates(cfg, 5, record_cursor=True)
+            ]
+        self.assertIn(last.pk, seen)
 
     def test_budget_and_actor_guards(self):
         with mock.patch(
@@ -589,6 +689,14 @@ class StatementFormTest(AutonomyBase):
             ["statement_needs_image"],
         )
         self.assertEqual(self.form("MARKDOWN", ("MARKDOWN", "IMAGE"), long_text), [])
+        geometry = long_text + " Đếm số điểm nằm trong hình chữ nhật đã cho."
+        self.assertEqual(self.form("MARKDOWN", ("MARKDOWN", "IMAGE"), geometry), [])
+        for pointer in ("Xem hình 2.", "Đồ thị ở hình vẽ bên.", "See figure 1."):
+            with self.subTest(pointer=pointer):
+                self.assertEqual(
+                    self.form("MARKDOWN", ("MARKDOWN", "IMAGE"), long_text + pointer),
+                    ["statement_needs_image"],
+                )
 
     def test_garbled_encoding_is_unreadable(self):
         garbled = "Cho dÃ£y sá»‘ nguyÃªn, tÃ­nh tá»•ng cÃ¡c pháº§n tá»­. " * 6

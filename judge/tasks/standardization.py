@@ -30,6 +30,7 @@ __all__ = (
     "poll_llm_batches",
     "run_auto_apply_policies",
     "autopilot_tick",
+    "check_subtask_programs_task",
 )
 
 logger = logging.getLogger(__name__)
@@ -166,19 +167,33 @@ def verify_solution(self, proposal_id):
         pk=proposal_id
     )
     row = verify_solution_proposal(proposal)
-    from judge.standardization.enums import VerificationLevel
+    return {"proposal": proposal_id, "level": row.level, "verification": row.pk}
+
+
+@shared_task
+def check_subtask_programs_task(proposal_id):
+    """Judge a guided editorial's subtask programs once (judge time only)."""
+    from judge.models.standardization import StandardizationProposal
     from judge.standardization.verification import (
         check_subtask_programs,
-        subtask_programs,
+        current_full_verification,
     )
 
-    if (
-        row.level == VerificationLevel.CURRENT_TESTS_PASSED
-        and subtask_programs(proposal)
-        and "subtask_checks" not in (proposal.evidence_json or {})
-    ):
-        check_subtask_programs(proposal)
-    return {"proposal": proposal_id, "level": row.level, "verification": row.pk}
+    lock = f"standardization:subtask-check:{proposal_id}"
+    if not cache.add(lock, 1, 3600):
+        return {"proposal": proposal_id, "skipped": "running"}
+    try:
+        proposal = StandardizationProposal.objects.select_related("problem").get(
+            pk=proposal_id
+        )
+        if "subtask_checks" in (proposal.evidence_json or {}):
+            return {"proposal": proposal_id, "skipped": "done"}
+        if not current_full_verification(proposal):
+            return {"proposal": proposal_id, "skipped": "full_program_not_current"}
+        checks = check_subtask_programs(proposal) or {}
+        return {"proposal": proposal_id, "kept": sum(c["ok"] for c in checks.values())}
+    finally:
+        cache.delete(lock)
 
 
 @shared_task

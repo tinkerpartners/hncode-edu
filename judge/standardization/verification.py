@@ -335,46 +335,100 @@ def subtask_programs(proposal):
     ]
 
 
+def subtask_batches(problem, count):
+    """True when the problem's test batches (``S`` markers) match the subtasks
+    one-to-one, so subtask ``i`` can be checked against batch ``i``."""
+    return count > 0 and problem.cases.filter(type="S").count() == count
+
+
+def _batch_passed(submission, position):
+    """Whether the ``position``-th batch (in test order) passed entirely."""
+    rows = list(submission.test_cases.exclude(batch__isnull=True))
+    numbers = sorted({row.batch for row in rows})
+    if position >= len(numbers):
+        return False
+    wanted = numbers[position]
+    cases = [row for row in rows if row.batch == wanted]
+    return bool(cases) and all(row.status == "AC" for row in cases)
+
+
+def _cumulative_need(guides, index):
+    shares = [g.get("percent") for g in guides[: index + 1]]
+    if any(share is None for share in shares):
+        return None
+    return sum(shares) / 100
+
+
 def check_subtask_programs(proposal):
     """Judge every subtask program of a guided editorial on the real tests.
 
-    A program is kept only when it earns at least its subtask's stated share
-    (or some points when no share is stated). The editorial is re-rendered
-    without the others, so no unjudged or failing code is ever published.
+    The editorial never contains an unjudged subtask program: it is rendered
+    without them, and this check adds back only the programs that pass.
+
+    * When the test batches line up with the subtasks, program ``i`` must pass
+      every case of batch ``i`` (right for nested and independent subtasks).
+    * Otherwise it must earn the cumulative share of subtasks ``1..i`` (a
+      program for subtask 2 normally solves subtask 1 too); independent
+      subtasks may then be dropped, which only ever removes code.
+
     Returns the checks, or None when there is nothing to judge.
     """
-    programs = subtask_programs(proposal)
-    if not programs or not getattr(
-        settings, "STANDARDIZATION_VERIFY_SUBTASK_CODE", True
-    ):
-        return None
     from judge.standardization.steps import render_guided_editorial
 
-    language = Language.objects.get(key="CPP17")
+    programs = subtask_programs(proposal)
+    if not programs:
+        return None
+    structured = (proposal.payload_json or {}).get("structured") or {}
+    guides = structured.get("subtask_guides") or []
     checks = {}
-    for index, item in programs:
-        level, details, _ = check_candidate(
-            proposal.problem, language, item["cpp_code"]
-        )
-        total = details.get("case_total") or 0
-        ratio = (details.get("case_points") or 0) / total if total else 0.0
-        need = (item.get("percent") or 0) / 100
-        reason = details.get("reason", "")
-        ok = (
-            level != VerificationLevel.UNKNOWN
-            and reason not in NOT_A_PARTIAL_SCORE
-            and ratio > 0
-            and ratio + 1e-9 >= need
-        )
-        checks[str(index)] = {
-            "ok": ok,
-            "ratio": round(ratio, 4),
-            "need": need,
-            "reason": reason,
-            "title": item.get("title", ""),
-            "source_hash": sha256(item["cpp_code"].encode()).hexdigest(),
-            "test_config_hash": details.get("judge_hash", ""),
-        }
+    skipped = ""
+    if not getattr(settings, "STANDARDIZATION_VERIFY_SUBTASK_CODE", True):
+        skipped = "disabled"
+    else:
+        problem = proposal.problem
+        language = Language.objects.get(key="CPP17")
+        batches = subtask_batches(problem, len(guides))
+        timeout = getattr(settings, "STANDARDIZATION_SUBTASK_JUDGE_TIMEOUT", 600)
+        for index, item in programs:
+            level, details, fields = check_candidate(
+                problem,
+                language,
+                item["cpp_code"],
+                timeout_seconds=timeout,
+                keep_submission=bool(batches),
+            )
+            submission = (fields or {}).get("submission")
+            try:
+                total = details.get("case_total") or 0
+                ratio = (details.get("case_points") or 0) / total if total else 0.0
+                reason = details.get("reason", "")
+                judged = (
+                    level != VerificationLevel.UNKNOWN
+                    and reason not in NOT_A_PARTIAL_SCORE
+                    and total > 0
+                )
+                if batches and submission is not None:
+                    rule, need = "batch", None
+                    ok = judged and _batch_passed(submission, index)
+                else:
+                    rule = "cumulative"
+                    need = _cumulative_need(guides, index)
+                    ok = judged and ratio > 0 and (need is None or ratio + 1e-9 >= need)
+            finally:
+                if submission is not None and not getattr(
+                    settings, "STANDARDIZATION_KEEP_VERIFICATION_SUBMISSIONS", False
+                ):
+                    Submission.objects.filter(pk=submission.pk).delete()
+            checks[str(index)] = {
+                "ok": ok,
+                "rule": rule,
+                "ratio": round(ratio, 4),
+                "need": need,
+                "reason": reason,
+                "title": item.get("title", ""),
+                "source_hash": sha256(item["cpp_code"].encode()).hexdigest(),
+                "test_config_hash": details.get("judge_hash", ""),
+            }
     payload = dict(proposal.payload_json)
     structured = payload.get("structured") or {}
     payload["content"] = render_guided_editorial(
@@ -386,6 +440,8 @@ def check_subtask_programs(proposal):
         checks,
     )
     evidence = {**(proposal.evidence_json or {}), "subtask_checks": checks}
+    if skipped:
+        evidence["subtask_checks_skipped"] = skipped
     type(proposal).objects.filter(pk=proposal.pk).update(
         payload_json=payload, evidence_json=evidence
     )
@@ -568,6 +624,18 @@ def record_candidate(proposal, level, details, fields, *, expected_latest_id=Non
     from judge.standardization.reconciliation import reconcile_verification
 
     reconcile_verification(row)
+    if (
+        level == VerificationLevel.CURRENT_TESTS_PASSED
+        and details.get("reason") == "full_score"
+        and subtask_programs(proposal)
+        and "subtask_checks" not in (proposal.evidence_json or {})
+    ):
+        # Every judge path (in-run, Verify, late reconcile, policy) ends here,
+        # so subtask programs are judged once the full program is confirmed,
+        # on their own task with a longer timeout.
+        from judge.tasks.standardization import check_subtask_programs_task
+
+        transaction.on_commit(lambda: check_subtask_programs_task.delay(proposal.pk))
     if level == VerificationLevel.FAILED and (proposal.evidence_json or {}).get(
         "guided"
     ):

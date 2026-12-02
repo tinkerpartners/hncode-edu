@@ -679,9 +679,15 @@ def standardization_action(request, proposal_id, action):
             if action == "rework":
                 from judge.standardization.guided import requeue_after_rework
 
-                if requeue_after_rework(proposal, user.profile):
+                run, created = requeue_after_rework(proposal, user.profile)
+                if created:
                     messages.info(
                         request, "Đã tạo lượt sửa theo góp ý; kết quả sẽ hiện ở đây."
+                    )
+                elif run:
+                    messages.info(
+                        request,
+                        "Bài đang có lượt chạy; góp ý được giữ lại cho lượt kế tiếp.",
                     )
         elif action == "apply":
             if not permissions.can_apply_standardization(user):

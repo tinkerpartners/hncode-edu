@@ -22,7 +22,6 @@ from decimal import Decimal
 from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
-from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
 from judge.models import Problem, Profile
@@ -33,7 +32,7 @@ from judge.models.standardization import (
 )
 from judge.standardization import permissions
 from judge.standardization.budget import BudgetExceeded, check_budget
-from judge.standardization.enums import ProposalStatus
+from judge.standardization.enums import FieldGroup, ProposalStatus
 
 DEFAULTS = {
     "enabled": False,
@@ -51,6 +50,8 @@ DEFAULTS = {
     "triage_per_tick": 50,  # extra candidates checked (and parked) per tick
 }
 STATUS_KEY = "standardization:autopilot:last"
+PARKED_CURSOR_KEY = "standardization:autopilot:parked-cursor"
+FEEDBACK_GROUPS = (FieldGroup.SOLUTION, FieldGroup.TAGS, FieldGroup.POINTS)
 LOCK_KEY = "standardization:autopilot:lock"
 
 
@@ -92,7 +93,7 @@ def _runs(problem_id=None):
     return runs.filter(id_from=problem_id) if problem_id is not None else runs
 
 
-def candidates(cfg, limit):
+def candidates(cfg, limit, *, record_cursor=False):
     from judge.standardization.guided import ACTIVE
     from judge.standardization.readiness import fingerprint
 
@@ -107,28 +108,34 @@ def candidates(cfg, limit):
             seen.add(problem.pk)
             picked.append(Candidate(problem, reason))
 
-    # 1. Rework notes on the newest draft of a group, not answered by a later run.
-    newer = StandardizationProposal.objects.filter(
-        problem_id=OuterRef("problem_id"),
-        field_group=OuterRef("field_group"),
-        created_at__gt=OuterRef("created_at"),
-    )
+    now = timezone.now()
+
+    def under_daily_limit(problem_id):
+        recent = _runs(problem_id).filter(created_at__gte=now - timedelta(days=1))
+        return recent.count() < cfg["max_retries_per_day"]
+
+    # 1. Rework notes on AI drafts that no run has taken up. Queuing the run
+    # consumes the note, so a note buys at most one run.
     rework_ids = (
         StandardizationProposal.objects.filter(
-            status=ProposalStatus.REWORK, problem__in=scope
+            status=ProposalStatus.REWORK,
+            field_group__in=FEEDBACK_GROUPS,
+            problem__in=scope,
         )
         .exclude(review_note="")
+        .exclude(evidence_json__has_key="feedback_run")
         .exclude(problem_id__in=active)
-        .annotate(_newer=Exists(newer))
-        .filter(_newer=False)
         .values_list("problem_id", flat=True)
         .distinct()
     )
-    for problem in scope.filter(pk__in=list(rework_ids)[:limit]).order_by("pk"):
-        take(problem, "rework")
+    for problem in scope.filter(pk__in=list(rework_ids)[: limit * 2]).order_by("pk"):
+        if under_daily_limit(problem.pk):
+            take(problem, "rework")
 
     # 2. Parked problems whose judge-relevant data changed since parking.
-    parked = (
+    # A cursor walks the whole parked list across ticks, so a fix to any
+    # parked problem is noticed, not only to the oldest few.
+    parked_qs = (
         Route.objects.filter(
             field_group="",
             state__in=(Route.State.DEFERRED_SOURCE, Route.State.DEFERRED_VERIFICATION),
@@ -136,17 +143,19 @@ def candidates(cfg, limit):
         )
         .exclude(problem_id__in=active)
         .select_related("problem")
-        .order_by("updated_at")[: cfg["recheck_parked"]]
+        .order_by("pk")
     )
-    now = timezone.now()
-
-    def under_daily_limit(problem_id):
-        recent = _runs(problem_id).filter(created_at__gte=now - timedelta(days=1))
-        return recent.count() < cfg["max_retries_per_day"]
-
+    cursor = cache.get(PARKED_CURSOR_KEY) or 0
+    parked = list(parked_qs.filter(pk__gt=cursor)[: cfg["recheck_parked"]])
+    if len(parked) < cfg["recheck_parked"]:
+        parked += list(
+            parked_qs.filter(pk__lte=cursor)[: cfg["recheck_parked"] - len(parked)]
+        )
+    last_checked = None
     for route in parked:
         if len(picked) >= limit:
             break
+        last_checked = route.pk
         try:
             changed = fingerprint(route.problem) != route.fingerprint
         except ValueError:
@@ -155,6 +164,8 @@ def candidates(cfg, limit):
         # fingerprint without the route being refreshed.
         if changed and under_daily_limit(route.problem_id):
             take(route.problem, "changed")
+    if last_checked is not None and record_cursor:
+        cache.set(PARKED_CURSOR_KEY, last_checked, None)
 
     # 3. Infrastructure failures after a cool-down, bounded per day.
     retry = (
@@ -174,11 +185,17 @@ def candidates(cfg, limit):
 
     # 4. Never processed by this workflow version, lowest id first.
     if len(picked) < limit:
-        # A problem set aside at triage already has a route; it comes back
-        # through step 2 once its statement or tests change.
+        # A problem set aside at triage comes back through step 2 once its
+        # statement or tests change.
+        # Only routes parked at triage are skipped here; READY routes written
+        # by readiness checks or older pipelines still need their first run.
         fresh = (
             scope.exclude(pk__in=_runs().values("id_from"))
-            .exclude(pk__in=Route.objects.filter(field_group="").values("problem_id"))
+            .exclude(
+                pk__in=Route.objects.filter(
+                    field_group="", state=Route.State.DEFERRED_SOURCE
+                ).values("problem_id")
+            )
             .exclude(pk__in=seen)
             .order_by("pk")[: limit - len(picked)]
         )
@@ -238,7 +255,7 @@ def tick(*, dry_run=False, force=False):
         cap = Decimal(str(cfg["budget_per_problem"]))
         queued = 0
         triage = int(cfg["triage_per_tick"])
-        for candidate in candidates(cfg, slots + triage):
+        for candidate in candidates(cfg, slots + triage, record_cursor=not dry_run):
             if queued >= slots:
                 break
             problem = candidate.problem

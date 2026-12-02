@@ -199,28 +199,38 @@ FEEDBACK_GROUPS = (FieldGroup.SOLUTION, FieldGroup.TAGS, FieldGroup.POINTS)
 FEEDBACK_NOTE_CHARS = 1500
 
 
-def review_feedback(problem):
-    """Open reviewer "rework" notes on the AI-drafted groups of this problem.
+def pending_feedback(problem):
+    """Rework notes on AI-drafted groups that no run has taken up yet.
 
-    Only a note on the newest draft of its group counts, so the note drops out
-    once a later run has answered it. Notes come from people holding the
-    review permission; the prompt still ranks the statement above them.
+    A note is consumed when a run is queued for it (``feedback_run`` on the
+    reviewed draft), whatever that run's outcome, so one note buys at most
+    one run. Only solution/tags/points notes count: statement and
+    configuration drafts are made by rules, which a note cannot steer.
     """
-    notes = []
-    for group in FEEDBACK_GROUPS:
-        latest = (
-            StandardizationProposal.objects.filter(problem=problem, field_group=group)
-            .order_by("-created_at", "-pk")
-            .first()
+    return list(
+        StandardizationProposal.objects.filter(
+            problem=problem,
+            status=ProposalStatus.REWORK,
+            field_group__in=FEEDBACK_GROUPS,
         )
-        if (
-            latest
-            and latest.status == ProposalStatus.REWORK
-            and (latest.review_note or "").strip()
-        ):
-            notes.append(
-                f"[{group}] {latest.review_note.strip()[:FEEDBACK_NOTE_CHARS]}"
-            )
+        .exclude(review_note="")
+        .exclude(evidence_json__has_key="feedback_run")
+        .order_by("field_group", "-reviewed_at", "-pk")
+    )
+
+
+def review_feedback(problem, proposals=None):
+    """The newest pending note per group, as prompt text."""
+    proposals = pending_feedback(problem) if proposals is None else proposals
+    notes, seen = [], set()
+    for proposal in proposals:
+        if proposal.field_group in seen:
+            continue
+        seen.add(proposal.field_group)
+        notes.append(
+            f"[{proposal.field_group}] "
+            f"{proposal.review_note.strip()[:FEEDBACK_NOTE_CHARS]}"
+        )
     return "\n".join(notes)
 
 
@@ -266,8 +276,9 @@ def queue_run(
         "allow_sol": allow_sol,
         "submission_id": submission_id,
         "cf_key": codeforces.parse_source(cf_source) if cf_source else "",
-        "review_feedback": review_feedback(problem),
     }
+    feedback = pending_feedback(problem)
+    options["review_feedback"] = review_feedback(problem, feedback)
     batch = StandardizationBatch.objects.create(
         name=f"Chuẩn hóa {problem.code}",
         kind=BatchKind.AI_PIPELINE,
@@ -279,6 +290,10 @@ def queue_run(
         counters_json={"options": options},
         steps_json=[GUIDED_LUNA, *([STEP_CONTENT] if include_content else [])],
     )
+    for proposal in feedback:
+        StandardizationProposal.objects.filter(pk=proposal.pk).update(
+            evidence_json={**(proposal.evidence_json or {}), "feedback_run": batch.pk}
+        )
     return batch, True
 
 
@@ -303,16 +318,18 @@ def requeue_after_rework(proposal, actor):
 
     Opt-in (``STANDARDIZATION_REWORK_AUTORUN``). The note reaches the model
     through ``review_feedback``; statement and configuration are left alone.
+    Returns ``(batch, created)``. When a run is already active the note stays
+    pending (not consumed) and is taken up by the next run.
     """
     if not getattr(settings, "STANDARDIZATION_REWORK_AUTORUN", False):
-        return None
+        return None, False
     proposal.refresh_from_db()
     if (
         proposal.field_group not in FEEDBACK_GROUPS
         or proposal.status != ProposalStatus.REWORK
         or not (proposal.review_note or "").strip()
     ):
-        return None
+        return None, False
     previous = proposal.batch
     options = ((previous.counters_json or {}).get("options") or {}) if previous else {}
     batch, created = queue_run(
@@ -323,7 +340,7 @@ def requeue_after_rework(proposal, actor):
     )
     if created:
         dispatch_run(batch)
-    return batch
+    return batch, created
 
 
 def set_progress(batch, phase, **updates):
@@ -721,12 +738,6 @@ def generate_attempts(
         reason = check.details_json.get("reason", "")
         accepted = check.level == VerificationLevel.CURRENT_TESTS_PASSED
         tag_outcome(result.proposals, accepted)
-        if accepted and proposal.status == ProposalStatus.PENDING_REVIEW:
-            # Subtask programs are published only after the judge confirms
-            # them; costs judge time, never a model call.
-            from judge.standardization.verification import check_subtask_programs
-
-            check_subtask_programs(proposal)
         if accepted:
             latest = {p.field_group: p for p in result.proposals}
             for item in batch.proposals.order_by("-pk"):

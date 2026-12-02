@@ -706,9 +706,12 @@ STANDARDIZATION_PDF_TEXT_SOURCE = False
 # Editorials, tags and difficulty that people already wrote are kept: no AI
 # draft is bought to compete with them and no policy may overwrite them.
 STANDARDIZATION_KEEP_HUMAN_WORK = True
-# Judge each subtask program of a guided editorial; only programs earning their
-# subtask's share are published.
+# Judge each subtask program of a guided editorial (own task, after the full
+# program passes); only programs that pass their subtask are published. When
+# False the programs are left out of the editorial altogether.
 STANDARDIZATION_VERIFY_SUBTASK_CODE = True
+# Seconds per subtask program: slow brute force is expected to TLE many cases.
+STANDARDIZATION_SUBTASK_JUDGE_TIMEOUT = 600
 # Accepted full-score submissions by the problem's authors/curators or site
 # admins may serve as the verified reference (students' code never does).
 STANDARDIZATION_STAFF_SUBMISSION_REFERENCES = True
