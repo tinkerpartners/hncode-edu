@@ -208,7 +208,8 @@ def test_data_issues(problem):
 # hình", "hình chữ nhật"), so only explicit pointers count: a pointing verb
 # before it, "hình vẽ"/"hình minh họa", or a numbered figure caption.
 IMAGE_REFERENCE = re.compile(
-    r"(?<![\w])(?:như|theo|xem|ở|tại)\s+(?:các\s+)?(?:hình|ảnh)(?:\s+(?:vẽ|\d+))?\b"
+    r"(?<![\w])(?:như|theo|xem|ở|tại)\s+(?:các\s+)?(?:hình|ảnh)"
+    r"(?=\s*(?:$|[.,;:!?)]|vẽ\b|minh\s+h|\d|bên\b|dưới\b|sau\b|trên\b|này\b|đây\b))"
     r"|(?<![\w])trong\s+(?:hình|ảnh)\s+(?:vẽ|minh\s+h[oọ]a|minh\s+ho[aạ]|\d+)\b"
     r"|(?<![\w]\s)(?<![\w])(?:hình|ảnh)\s+(?:vẽ|minh\s+h[oọ]a|minh\s+ho[aạ])\b"
     r"|(?:^|[.!?:;]\s+)[*_]*(?:hình|ảnh|figure|fig\.)\s*\d+\s*[:.]"
@@ -223,6 +224,18 @@ MOJIBAKE_MIN = 5
 
 RULE_LINE = re.compile(r"(?m)^[ \t]*[-=*_~#]{3,}[ \t]*$")
 HEADING_MARK = re.compile(r"(?m)^[ \t]*#+[ \t]*")
+
+
+# Bump when readiness rules change: parked problems are then re-triaged
+# instead of keeping a verdict made by the old rules.
+READINESS_VERSION = "readiness_v3"
+
+
+def readiness_version():
+    from django.conf import settings
+
+    pdf = bool(getattr(settings, "STANDARDIZATION_PDF_TEXT_SOURCE", False))
+    return f"{READINESS_VERSION}|pdf_text={int(pdf)}"
 
 
 def statement_body(text):
@@ -252,11 +265,17 @@ def statement_form_issues(classification, plain):
         settings, "STANDARDIZATION_PDF_TEXT_SOURCE", False
     ):
         issues.append("pdf_statement_only")
+    headings = (classification.inventory or {}).get("headings") or {}
+    # A short statement with an illustration is fine when it still states its
+    # input and output; without them the task is probably in the picture.
+    short_without_io = len(plain) < IMAGE_TEXT_MIN_CHARS and not (
+        headings.get("input") and headings.get("output")
+    )
     if SourceKind.IMAGE in kinds and (
         not primary
         or (
             primary in (SourceKind.MARKDOWN, SourceKind.LEGACY_HTML)
-            and (len(plain) < IMAGE_TEXT_MIN_CHARS or IMAGE_REFERENCE.search(plain))
+            and (short_without_io or IMAGE_REFERENCE.search(plain))
         )
     ):
         issues.append("statement_needs_image")
@@ -327,7 +346,11 @@ def source_readiness(
             fingerprint=report.fingerprint,
             state=Route.State.DEFERRED_SOURCE,
         ).first()
-        if parked:
+        if (
+            parked
+            and (parked.details_json or {}).get("readiness_version")
+            == readiness_version()
+        ):
             report.issues = [parked.reason_code]
             report.reused_parking = True
     return report
@@ -357,6 +380,7 @@ def save_readiness(problem, report, batch=None):
             "details_json": {
                 **report.as_json(),
                 "category": issue_category(report.reason) if report.reason else "",
+                "readiness_version": readiness_version(),
             },
             "batch": batch,
         },

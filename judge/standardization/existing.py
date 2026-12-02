@@ -47,16 +47,40 @@ CODE_FENCE = re.compile(
 CF_MIN, CF_MAX = 800, 3500
 
 
+def editorial_sections(markdown):
+    """``{normalised title: body}`` for every heading, numbering stripped."""
+    text = markdown or ""
+    matches = list(HEADING.finditer(text))
+    sections = {}
+    for match, nxt in zip(matches, matches[1:] + [None]):
+        title = NUMBERING.sub("", match.group(1).strip().strip("*_ "))
+        title = title.strip(" :.").casefold()
+        body = text[match.end() : nxt.start() if nxt else len(text)]
+        sections.setdefault(title, body)
+    return sections
+
+
 def _sections(markdown):
-    titles = set()
-    for title in HEADING.findall(markdown or ""):
-        title = NUMBERING.sub("", title.strip().strip("*_ ")).strip(" :.").casefold()
-        titles.add(title)
-    return titles
+    return set(editorial_sections(markdown))
+
+
+def reusable_editorial(content):
+    """Strict: may an *applied machine* editorial stand in for a new AI run?
+
+    Needs non-trivial Thuật toán, Tính đúng and Độ phức tạp sections, the
+    shape automation writes. Deliberately stricter than
+    ``editorial_is_complete``: protecting a teacher's text from overwrites
+    should be generous, skipping verification should not.
+    """
+    sections = editorial_sections(content)
+    needed = ("thuật toán", "tính đúng", "độ phức tạp")
+    return all(len((sections.get(name) or "").split()) >= 3 for name in needed)
 
 
 def editorial_is_complete(content):
-    """Algorithm and complexity sections plus a code block, any heading style."""
+    """Generous: does this look like a finished *teacher* editorial that
+    automation must not overwrite? Algorithm and complexity sections (any
+    heading style or numbering) plus a code block."""
     titles = _sections(content)
     found = {
         key
@@ -72,6 +96,12 @@ def points_on_difficulty_scale(points):
     except (TypeError, ValueError):
         return False
     return CF_MIN <= value <= CF_MAX and value % 100 == 0
+
+
+def applied_text(proposal):
+    """The Solution text an applied proposal wrote (may include subtask code)."""
+    after = proposal.after_json or {}
+    return after.get("content", (proposal.payload_json or {}).get("content"))
 
 
 def _applied(problem, group):
@@ -93,7 +123,7 @@ def human_groups(problem):
         solution = None
     if solution and editorial_is_complete(solution.content):
         applied = _applied(problem, FieldGroup.SOLUTION)
-        if not (applied and applied.payload_json.get("content") == solution.content):
+        if not (applied and applied_text(applied) == solution.content):
             done.add(FieldGroup.SOLUTION)
     names = set(problem.types.values_list("name", flat=True))
     if names - {UNCLASSIFIED} and not _applied(problem, FieldGroup.TAGS):

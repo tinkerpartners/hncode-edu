@@ -313,12 +313,14 @@ def recommend(report):
 
 
 CACHE_SECONDS = 3600
+REFRESH_FLIGHT_KEY = "standardization:lessons:refreshing"
 
 
 def refresh_cache(days=30):
     """Compute and store the report (Celery beat; never on a web request)."""
     report = collect(days)
     cache.set(CACHE_KEY.format(days=days), report, CACHE_SECONDS)
+    cache.delete(REFRESH_FLIGHT_KEY)
     return report
 
 
@@ -326,7 +328,8 @@ def cached(days=30):
     """The last computed report, or None. Missing reports are computed by the
     housekeeping task, so the dashboard request never scans proposals."""
     report = cache.get(CACHE_KEY.format(days=days))
-    if report is None:
+    # Single flight: one refresh per cold cache, not one per page view.
+    if report is None and cache.add(REFRESH_FLIGHT_KEY, 1, 600):
         try:
             from judge.tasks.standardization import standardization_housekeeping
 

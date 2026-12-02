@@ -171,9 +171,14 @@ class SubtaskJudgingTest(SubtaskDraftMixin, autonomy.AutonomyBase):
         checks = solution.evidence_json["subtask_checks"]
         self.assertEqual((checks["0"]["ok"], checks["0"]["need"]), (True, 0.3))
         self.assertEqual((checks["1"]["ok"], checks["1"]["need"]), (False, 0.6))
-        content = solution.payload_json["content"]
-        self.assertIn("/*brute*/", content)
-        self.assertNotIn("/*sort*/", content)
+        # The draft text is never rewritten; the published text adds the
+        # passing program.
+        self.assertNotIn("/*brute*/", solution.payload_json["content"])
+        published = steps.editorial_with_subtasks(
+            solution.payload_json, solution.evidence_json
+        )
+        self.assertIn("/*brute*/", published)
+        self.assertNotIn("/*sort*/", published)
 
     def test_matching_batches_check_each_subtask_exactly(self):
         from judge.models import ProblemTestCase
@@ -248,20 +253,31 @@ class SubtaskJudgingTest(SubtaskDraftMixin, autonomy.AutonomyBase):
         self.judge(solution, [partial(40, fields={"submission": sub}), partial(0)])
         self.assertFalse(solution.evidence_json["subtask_checks"]["0"]["ok"])
 
-    def test_compile_errors_and_judge_outages_never_count(self):
+    def test_compile_errors_are_final_failures(self):
         solution = self.draft()
-        self.judge(
-            solution,
-            [
-                partial(0, reason="CE"),
-                partial(0, reason="timeout", level=VerificationLevel.UNKNOWN),
-            ],
-        )
+        self.judge(solution, [partial(0, reason="CE"), partial(0, reason="CE")])
         self.assertEqual(
             {k: v["ok"] for k, v in solution.evidence_json["subtask_checks"].items()},
             {"0": False, "1": False},
         )
-        self.assertNotIn("/*brute*/", solution.payload_json["content"])
+        self.assertNotIn(
+            "/*brute*/",
+            steps.editorial_with_subtasks(
+                solution.payload_json, solution.evidence_json
+            ),
+        )
+
+    def test_judge_outages_are_retried_not_recorded(self):
+        solution = self.draft()
+        for result in (
+            partial(0, reason="timeout", level=VerificationLevel.UNKNOWN),
+            partial(0, reason="judge_error", level=VerificationLevel.UNKNOWN),
+            partial(0, reason="tests_changed"),
+        ):
+            with self.subTest(reason=result[1]["reason"]):
+                with self.assertRaises(verification.SubtaskJudgeUnavailable):
+                    self.judge(solution, [result])
+                self.assertNotIn("subtask_checks", solution.evidence_json)
 
     def test_policy_waits_for_subtask_judging_unless_disabled(self):
         from judge.standardization import policy
@@ -288,9 +304,7 @@ class SubtaskJudgingTest(SubtaskDraftMixin, autonomy.AutonomyBase):
     def test_any_full_score_record_schedules_the_subtask_check_once(self):
         solution = self.draft()
         full = {"reason": "full_score", "case_points": 1, "case_total": 1}
-        with mock.patch(
-            "judge.tasks.standardization.check_subtask_programs_task.delay"
-        ) as delay:
+        with mock.patch("judge.tasks.standardization.enqueue_subtask_check") as delay:
             with self.captureOnCommitCallbacks(execute=True):
                 verification.record_candidate(
                     solution, VerificationLevel.CURRENT_TESTS_PASSED, full, {}

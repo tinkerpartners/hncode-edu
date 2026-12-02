@@ -28,11 +28,9 @@ from judge.models import Problem, Profile
 from judge.models.standardization import (
     StandardizationBatch,
     StandardizationDisposition as Route,
-    StandardizationProposal,
 )
 from judge.standardization import permissions
 from judge.standardization.budget import BudgetExceeded, check_budget
-from judge.standardization.enums import FieldGroup, ProposalStatus
 
 DEFAULTS = {
     "enabled": False,
@@ -52,7 +50,6 @@ DEFAULTS = {
 STATUS_KEY = "standardization:autopilot:last"
 PARKED_CURSOR_KEY = "standardization:autopilot:parked-cursor"
 NEW_CURSOR_KEY = "standardization:autopilot:new-cursor"
-FEEDBACK_GROUPS = (FieldGroup.SOLUTION, FieldGroup.TAGS, FieldGroup.POINTS)
 LOCK_KEY = "standardization:autopilot:lock"
 
 
@@ -96,7 +93,8 @@ def _runs(problem_id=None):
 
 def candidates(cfg, limit, *, record_cursor=False):
     from judge.standardization.guided import ACTIVE
-    from judge.standardization.readiness import fingerprint
+    from judge.standardization.guided import pending_feedback_qs
+    from judge.standardization.readiness import fingerprint, readiness_version
 
     if limit <= 0:
         return []
@@ -118,13 +116,8 @@ def candidates(cfg, limit, *, record_cursor=False):
     # 1. Rework notes on AI drafts that no run has taken up. Queuing the run
     # consumes the note, so a note buys at most one run.
     rework_ids = (
-        StandardizationProposal.objects.filter(
-            status=ProposalStatus.REWORK,
-            field_group__in=FEEDBACK_GROUPS,
-            problem__in=scope,
-        )
-        .exclude(review_note="")
-        .exclude(evidence_json__has_key="feedback_run")
+        pending_feedback_qs()
+        .filter(problem__in=scope)
         .exclude(problem_id__in=active)
         .values_list("problem_id", flat=True)
         .distinct()
@@ -158,7 +151,10 @@ def candidates(cfg, limit, *, record_cursor=False):
             break
         last_checked = route.pk
         try:
-            changed = fingerprint(route.problem) != route.fingerprint
+            changed = fingerprint(route.problem) != route.fingerprint or (
+                (route.details_json or {}).get("readiness_version")
+                != readiness_version()
+            )
         except ValueError:
             changed = False
         # The daily bound also stops a loop if an apply ever changed the
@@ -207,8 +203,6 @@ def candidates(cfg, limit, *, record_cursor=False):
             batch += list(fresh.filter(pk__lte=cursor)[: wanted - len(batch)])
         for problem in batch:
             take(problem, "new")
-        if batch and record_cursor:
-            cache.set(NEW_CURSOR_KEY, batch[-1].pk, None)
     return picked
 
 
@@ -262,11 +256,15 @@ def tick(*, dry_run=False, force=False):
         summary["allow_sol"] = allow_sol
         cap = Decimal(str(cfg["budget_per_problem"]))
         queued = 0
+        last_new = None
         triage = int(cfg["triage_per_tick"])
         for candidate in candidates(cfg, slots + triage, record_cursor=not dry_run):
             if queued >= slots:
                 break
             problem = candidate.problem
+            if candidate.reason == "new":
+                # The cursor only moves past problems actually looked at.
+                last_new = problem.pk
             row = {"id": problem.pk, "code": problem.code, "reason": candidate.reason}
             if not permissions.can_view_problem_source(actor.user, problem):
                 row["result"] = "actor_cannot_view_source"
@@ -299,6 +297,8 @@ def tick(*, dry_run=False, force=False):
                         dispatch_run(batch)
                 row.update(batch=batch.pk, result="queued" if created else "active")
             summary["queued"].append(row)
+        if last_new is not None and not dry_run:
+            cache.set(NEW_CURSOR_KEY, last_new, None)
         return _save(summary, dry_run)
     finally:
         if not dry_run:

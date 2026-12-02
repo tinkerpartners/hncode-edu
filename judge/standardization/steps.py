@@ -678,6 +678,38 @@ def render_solution(payload):
     return "\n".join(out)
 
 
+LANGUAGE_LABELS = {
+    "CPP17": ("C++17", "cpp"),
+    "CPP20": ("C++20", "cpp"),
+    "PY3": ("Python 3", "python"),
+    "PYPY3": ("PyPy 3", "python"),
+}
+
+
+def editorial_with_subtasks(payload, evidence=None):
+    """Draft text plus the judge-confirmed subtask programs.
+
+    The draft itself never contains subtask programs; this is the single
+    place that adds them, used by the review page, the editorial certificate
+    and ``apply``, so all three see the same text.
+    """
+    content = (payload or {}).get("content") or ""
+    structured = (payload or {}).get("structured") or {}
+    checks = (evidence or {}).get("subtask_checks") or {}
+    if "subtask_guides" not in structured or not any(
+        c.get("ok") for c in checks.values()
+    ):
+        return content
+    return render_guided_editorial(
+        {
+            **structured,
+            "cpp_code": payload.get("cpp_code", ""),
+            "language_key": payload.get("language_key"),
+        },
+        checks,
+    )
+
+
 def _percent(value):
     return f"{value:g}%" if isinstance(value, (int, float)) else ""
 
@@ -738,7 +770,8 @@ def render_guided_editorial(payload, checks=None):
     if payload.get("edge_cases"):
         out += ["#### Trường hợp biên"]
         out += [f"- {x.strip()}" for x in payload["edge_cases"]] + [""]
-    out += ["## 4. Mã nguồn C++", ""]
+    cpp = payload.get("language_key", "CPP17") in ("CPP17", "CPP20")
+    out += ["## 4. Mã nguồn C++" if cpp else "## 4. Mã nguồn", ""]
     for index, item in enumerate(guides[:-1] if guides else []):
         code = (item.get("cpp_code") or "").strip()
         if not code:
@@ -747,10 +780,10 @@ def render_guided_editorial(payload, checks=None):
         if not (check and check.get("ok")):
             continue  # not judged yet, or judged and not good enough
         out += [f"### {item['title'].strip()}", "```cpp", code, "```", ""]
-    lang = "C++20" if payload.get("language_key") == "CPP20" else "C++17"
+    lang, fence = LANGUAGE_LABELS.get(payload.get("language_key"), ("C++17", "cpp"))
     out += [
         f"### Lời giải đầy đủ ({lang})",
-        "```cpp",
+        f"```{fence}",
         payload["cpp_code"].rstrip(),
         "```",
         "",

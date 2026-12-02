@@ -97,7 +97,8 @@ class SubtaskCheckSafetyTest(editorial.SubtaskDraftMixin, autonomy.AutonomyBase)
             {},
         )
         with mock.patch("judge.judgeapi.abort_submission") as abort:
-            self.judge(solution, [timeout, partial(70)])
+            with self.assertRaises(verification.SubtaskJudgeUnavailable):
+                self.judge(solution, [timeout, partial(70)])
         abort.assert_called_once()
         self.assertFalse(Submission.objects.filter(pk=pending.pk).exists())
 
@@ -174,7 +175,21 @@ class SubtaskCheckSafetyTest(editorial.SubtaskDraftMixin, autonomy.AutonomyBase)
                 routing._field_reason(solution), "subtask_programs_pending"
             )
             self.judge(solution, [partial(35), partial(70)])
-            self.assertEqual(routing._field_reason(solution), "policy_not_evaluated")
+            # Judged, but the prose still has no certificate.
+            self.assertEqual(
+                routing._field_reason(solution), "editorial_verification_required"
+            )
+            with mock.patch(
+                "judge.standardization.verification.editorial_review_passes",
+                return_value=True,
+            ):
+                self.assertEqual(
+                    routing._field_reason(solution), "policy_not_evaluated"
+                )
+            with override_settings(STANDARDIZATION_INDEPENDENT_REVIEW=True):
+                self.assertEqual(
+                    routing._field_reason(solution), "policy_not_evaluated"
+                )
 
 
 @override_settings(

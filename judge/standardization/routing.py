@@ -6,7 +6,7 @@ from judge.models.standardization import (
     StandardizationProposal,
 )
 from judge.standardization.enums import FieldGroup, ProposalStatus
-from judge.standardization.readiness import fingerprint
+from judge.standardization.readiness import fingerprint, readiness_version
 from judge.standardization import format_v1
 
 INFRA_REASONS = {
@@ -80,6 +80,21 @@ GROUP_REASONS = {
 AWAITING_POLICY_STATUSES = (ProposalStatus.PENDING_REVIEW, ProposalStatus.APPROVED)
 
 
+def _editorial_uncertified(proposal):
+    """AC verifies code, not prose: without a reviewer's certificate a guided
+    editorial needs one, unless independent review can supply it under a
+    policy (then the policy sweep is what is missing)."""
+    from django.conf import settings
+
+    from judge.standardization.verification import editorial_review_passes
+
+    return bool(
+        (proposal.evidence_json or {}).get("guided")
+        and not getattr(settings, "STANDARDIZATION_INDEPENDENT_REVIEW", False)
+        and not editorial_review_passes(proposal)
+    )
+
+
 def _subtask_checks_pending(proposal):
     from judge.standardization.verification import subtask_programs
 
@@ -114,6 +129,7 @@ def _recorded_blocker(proposal):
             evidence.get("solution_quality_errors")
             or not current_full_verification(proposal)
             or _subtask_checks_pending(proposal)
+            or _editorial_uncertified(proposal)
         )
     if group == FieldGroup.TAGS:
         return bool(
@@ -395,6 +411,7 @@ def refresh_routes(problem, batch=None):
             "completed_groups": completed,
             "human_groups": sorted(human),
             "completed_source_hash": compute_source_hash(problem),
+            "readiness_version": readiness_version(),
             "review_groups": deferred,
             "infrastructure_groups": infra,
             "policy_groups": policy_waiting,
@@ -427,6 +444,7 @@ def record_run_outcome(batch):
                 "details_json": {
                     **info.get("source_readiness", {}),
                     "phase": phase,
+                    "readiness_version": readiness_version(),
                     "batch_id": batch.pk,
                 },
                 "batch": batch,
@@ -444,7 +462,10 @@ def record_run_outcome(batch):
                 ),
                 "reason_code": reason,
                 "fingerprint": version,
-                "details_json": {"phase": phase},
+                "details_json": {
+                    "phase": phase,
+                    "readiness_version": readiness_version(),
+                },
                 "batch": batch,
             },
         )
@@ -527,7 +548,10 @@ def save_field_outcome(proposal, evaluation, *, applied=False):
                 "state": state,
                 "reason_code": "",
                 "fingerprint": fingerprint(problem),
-                "details_json": {"applied_groups": sorted(completed)},
+                "details_json": {
+                    "applied_groups": sorted(completed),
+                    "readiness_version": readiness_version(),
+                },
                 "batch_id": proposal.batch_id,
             },
         )

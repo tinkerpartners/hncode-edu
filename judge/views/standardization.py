@@ -253,7 +253,12 @@ def _group_view(problem, proposal, can_see_source):
                 view["before_text"] = problem.solution.content
             except Exception:  # noqa: BLE001
                 view["before_text"] = ""
-            view["after_text"] = payload.get("content", "")
+            from judge.standardization.steps import editorial_with_subtasks
+
+            # Reviewers see exactly what apply will publish.
+            view["after_text"] = editorial_with_subtasks(
+                payload, proposal.evidence_json
+            )
             view["diff_html"] = _html_diff(view["before_text"], view["after_text"])
             view["code"] = payload.get("cpp_code", "")
         view["reference"] = (proposal.evidence_json or {}).get("reference")

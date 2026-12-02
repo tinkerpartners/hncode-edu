@@ -171,11 +171,42 @@ def verify_solution(self, proposal_id):
     return {"proposal": proposal_id, "level": row.level, "verification": row.pk}
 
 
+SUBTASK_QUEUED_KEY = "standardization:subtask-check-queued:{}"
+
+
+def enqueue_subtask_check(proposal_id):
+    """Queue the subtask check unless one is already queued or running."""
+    timeout = getattr(settings, "STANDARDIZATION_SUBTASK_JUDGE_TIMEOUT", 600)
+    if not cache.add(SUBTASK_QUEUED_KEY.format(proposal_id), 1, 8 * (timeout + 120)):
+        return False
+    try:
+        check_subtask_programs_task.apply_async(args=[proposal_id], **_queue_kwargs())
+    except Exception:
+        cache.delete(SUBTASK_QUEUED_KEY.format(proposal_id))
+        raise
+    return True
+
+
 @shared_task
 def check_subtask_programs_task(proposal_id):
     """Judge a guided editorial's subtask programs once (judge time only)."""
     from judge.models.standardization import StandardizationProposal
-    from judge.standardization.enums import ProposalStatus
+    from judge.standardization.verification import CHECKABLE_STATUSES
+
+    try:
+        proposal = StandardizationProposal.objects.select_related("problem").get(
+            pk=proposal_id
+        )
+        if "subtask_checks" in (proposal.evidence_json or {}):
+            return {"proposal": proposal_id, "skipped": "done"}
+        if proposal.status not in CHECKABLE_STATUSES:
+            return {"proposal": proposal_id, "skipped": "not_applicable"}
+        return _check_subtasks(proposal)
+    finally:
+        cache.delete(SUBTASK_QUEUED_KEY.format(proposal_id))
+
+
+def _check_subtasks(proposal):
     from judge.standardization.verification import (
         check_subtask_programs,
         current_full_verification,
@@ -183,13 +214,7 @@ def check_subtask_programs_task(proposal_id):
         subtask_programs,
     )
 
-    proposal = StandardizationProposal.objects.select_related("problem").get(
-        pk=proposal_id
-    )
-    if "subtask_checks" in (proposal.evidence_json or {}):
-        return {"proposal": proposal_id, "skipped": "done"}
-    if proposal.status != ProposalStatus.PENDING_REVIEW:
-        return {"proposal": proposal_id, "skipped": "not_pending"}
+    proposal_id = proposal.pk
     programs = subtask_programs(proposal)
     timeout = getattr(settings, "STANDARDIZATION_SUBTASK_JUDGE_TIMEOUT", 600)
     # Outlive the slowest possible run, so a second trigger cannot start a
@@ -218,9 +243,10 @@ def standardization_housekeeping(limit=50):
     """Beat: retry subtask checks that were never recorded, and refresh the
     lessons report off the request path."""
     from judge.models.standardization import StandardizationProposal
-    from judge.standardization.enums import FieldGroup, ProposalStatus
+    from judge.standardization.enums import FieldGroup
     from judge.standardization.lessons import refresh_cache
     from judge.standardization.verification import (
+        CHECKABLE_STATUSES,
         current_full_verification,
         subtask_programs,
     )
@@ -229,7 +255,7 @@ def standardization_housekeeping(limit=50):
     for proposal in (
         StandardizationProposal.objects.filter(
             field_group=FieldGroup.SOLUTION,
-            status=ProposalStatus.PENDING_REVIEW,
+            status__in=CHECKABLE_STATUSES,
             payload_json__structured__has_key="subtask_guides",
         )
         .exclude(evidence_json__has_key="subtask_checks")
@@ -238,10 +264,11 @@ def standardization_housekeeping(limit=50):
     ):
         if len(queued) >= limit:
             break
-        if subtask_programs(proposal) and current_full_verification(proposal):
-            check_subtask_programs_task.apply_async(
-                args=[proposal.pk], **_queue_kwargs()
-            )
+        if (
+            subtask_programs(proposal)
+            and current_full_verification(proposal)
+            and enqueue_subtask_check(proposal.pk)
+        ):
             queued.append(proposal.pk)
     refresh_cache()
     return {"subtask_checks_queued": queued}

@@ -16,7 +16,7 @@ from judge.models.standardization import (
     StandardizationBatch,
     StandardizationProposal,
 )
-from judge.standardization import codeforces, config_profile, format_v1
+from judge.standardization import codeforces, config_profile, existing, format_v1
 from judge.standardization.budget import batch_is_open
 from judge.standardization.classify import classify_problem
 from judge.standardization.contracts import read_contract
@@ -75,7 +75,6 @@ REPAIRABLE = {
     "OLE",
     "io_mismatch",
 }
-EDITORIAL_SECTIONS = re.compile(r"^#{2,4}\s+(.+)$", re.MULTILINE)
 TITLE_ONLY = re.compile(r"^(?:bài\s*\d+\s*[:.]\s*|đề bài\s*[:.]\s*)", re.IGNORECASE)
 
 
@@ -100,15 +99,8 @@ class Reference:
 
 
 def complete_editorial(editorial):
-    if not editorial:
-        return False
-    chunks = EDITORIAL_SECTIONS.split(editorial.content or "")
-    sections = {
-        title.strip().casefold()
-        for title, text in zip(chunks[1::2], chunks[2::2])
-        if len(text.strip().split()) >= 3
-    }
-    return {"thuật toán", "tính đúng", "độ phức tạp"} <= sections
+    """See ``existing.reusable_editorial`` (one shared section parser)."""
+    return bool(editorial) and existing.reusable_editorial(editorial.content)
 
 
 def allowed_submission(problem, submission_id, actor):
@@ -208,14 +200,21 @@ def pending_feedback(problem):
     configuration drafts are made by rules, which a note cannot steer.
     """
     return list(
+        pending_feedback_qs()
+        .filter(problem=problem)
+        .order_by("field_group", "-reviewed_at", "-pk")
+    )
+
+
+def pending_feedback_qs():
+    """Unconsumed rework notes on AI-drafted groups, any problem (shared by
+    the run and the autopilot so both apply the same rule)."""
+    return (
         StandardizationProposal.objects.filter(
-            problem=problem,
-            status=ProposalStatus.REWORK,
-            field_group__in=FEEDBACK_GROUPS,
+            status=ProposalStatus.REWORK, field_group__in=FEEDBACK_GROUPS
         )
         .exclude(review_note="")
         .exclude(evidence_json__has_key="feedback_run")
-        .order_by("field_group", "-reviewed_at", "-pk")
     )
 
 
@@ -534,11 +533,9 @@ def guide(problem, batch):
         and rated
         and certificate
         and certificate.status == ProposalStatus.APPLIED
-        and certificate.payload_json.get("content") == editorial.content
+        and existing.applied_text(certificate) == editorial.content
         and current_full_verification(certificate, problem)
     )
-    from judge.standardization import existing
-
     human = existing.human_groups(problem) if existing.protect_enabled() else set()
     covered = set(human) | ({FieldGroup.POINTS} if rated else set())
     # People already wrote the editorial, tags and difficulty: keep them and
