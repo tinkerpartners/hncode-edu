@@ -131,7 +131,7 @@ Luồng guided dùng mẫu 4 phần: **1. Tóm tắt đề bài** (toán học h
 | Độ khó | Hiển thị "ước lượng", ẩn khi model báo thiếu căn cứ | Không phải rating chính thức |
 | Tối ưu I/O | Giữ, cộng thêm hợp đồng I/O từ máy chấm (tên tệp chính xác) | Bài nhập xuất tệp |
 
-Bước chấm được móc vào `record_candidate`, nên chạy cho mọi đường kiểm chứng (trong lượt, nút "Kiểm chứng", kết quả về muộn, policy), mỗi hướng dẫn một lần. Policy chờ có kết quả chấm; tắt `STANDARDIZATION_VERIFY_SUBTASK_CODE` thì code subtask bị bỏ khỏi hướng dẫn và policy không phải chờ. Hướng dẫn không in tag và chỉ in độ khó giáo viên đã đặt khi phần độ khó được giữ. Đổi prompt nên phiên bản hiện hành là `std_prompts_v7` (v6 thêm mẫu 4 phần, v7 thêm cờ `is_full`); policy cần thêm phiên bản này vào `prompt_versions_json`.
+Bước chấm được móc vào `record_candidate`, nên chạy cho mọi đường kiểm chứng (trong lượt, nút "Kiểm chứng", kết quả về muộn, policy), mỗi hướng dẫn một lần. Policy chờ có kết quả chấm; tắt `STANDARDIZATION_VERIFY_SUBTASK_CODE` thì code subtask bị bỏ khỏi hướng dẫn và policy không phải chờ. Hướng dẫn không in tag; khi Points của bài được giữ, hướng dẫn ghi "độ khó hiện tại của bài" thay cho ước lượng của AI. Đổi prompt nên phiên bản hiện hành là `std_prompts_v7` (v6 thêm mẫu 4 phần, v7 thêm cờ `is_full`); policy cần thêm phiên bản này vào `prompt_versions_json`.
 
 Chạy thật trên `qa50_pfsqpairs` (Luna, 0,002 USD): bản nháp đúng 4 phần, bảng subtask 30%/70%, độ khó 1300 (1200–1400); code đầy đủ AC 50/50; code subtask 1 (duyệt cặp) đạt 15/50 = 30% (TLE phần lớn) nên được giữ.
 
