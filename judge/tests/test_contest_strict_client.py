@@ -60,3 +60,12 @@ class StrictClockTest(SimpleTestCase):
         )
         self.assertIn("trigger('hn:countdown-ended')", common)
         self.assertIn("$(document).on('hn:countdown-ended'", read("contest-strict.js"))
+
+
+class StrictBackLinkScriptTest(SimpleTestCase):
+    def test_the_ide_is_remembered_and_the_link_pointed_at_it(self):
+        code = read("contest-strict.js")
+        self.assertIn("'hn-strict:last-ide:' + config.key", code)
+        self.assertIn("document.getElementById('strict-back-ide')", code)
+        # Refreshed after every in-page screen change, not only on load.
+        self.assertGreaterEqual(code.count("refreshBackLink();"), 2)

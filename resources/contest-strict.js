@@ -853,6 +853,36 @@
         }
     }
 
+    /*
+     * "Back to my problem" on the contest tabs. The IDE remembers which problem
+     * was open (per contest, for this tab only); the other contest screens point
+     * the link there, or at the first problem before any was opened.
+     */
+    var lastIDEKey = 'hn-strict:last-ide:' + config.key;
+
+    function rememberIDE() {
+        if (!onIDEPage()) return;
+        try {
+            window.sessionStorage.setItem(lastIDEKey, window.location.pathname);
+        } catch (e) { /* storage unavailable: fall back to the first problem */ }
+    }
+
+    function refreshBackLink() {
+        var link = document.getElementById('strict-back-ide');
+        if (!link || state.teardown) return;
+        var target = null;
+        try {
+            target = window.sessionStorage.getItem(lastIDEKey);
+        } catch (e) { /* ignore */ }
+        if (!target || !isIDEUrl(target) || !isAllowedUrl(target)) {
+            var first = (config.problemCodes || [])[0];
+            target = first ? idePrefix + encodeURIComponent(first) : null;
+        }
+        if (!target) return;
+        link.setAttribute('href', target);
+        link.style.display = '';
+    }
+
     var screenGeneration = 0;
     var screenUrl = window.location.href;
 
@@ -868,6 +898,7 @@
                 if (!applied || generation !== screenGeneration) return;
                 window.history.replaceState(null, '', href);
                 screenUrl = window.location.href;
+                rememberIDE();
             }).catch(failed);
             return;
         }
@@ -875,7 +906,11 @@
             fromHistory: fromHistory,
             accepts: acceptContestScreen,
             onError: failed,
-            onReady: function () { screenUrl = window.location.href; }
+            onReady: function () {
+                screenUrl = window.location.href;
+                rememberIDE();
+                refreshBackLink();
+            }
         });
     }
 
@@ -913,6 +948,8 @@
         }
 
         bindEvents();
+        rememberIDE();
+        refreshBackLink();
 
         if (fullscreenElement()) {
             if (state.armed) {
