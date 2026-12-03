@@ -468,7 +468,11 @@ def edit_profile(request):
     profile = request.profile
     profile_info, created = ProfileInfo.objects.get_or_create(profile=profile)
     if request.method == "POST":
-        form_user = UserForm(request.POST, instance=request.user)
+        form_user = UserForm(
+            request.POST,
+            instance=request.user,
+            lock_display_name=profile.lock_display_name,
+        )
         form = ProfileForm(
             request.POST, request.FILES, instance=profile, profile=request.profile
         )
@@ -482,7 +486,9 @@ def edit_profile(request):
                 revisions.set_comment(_("Updated on site"))
             return HttpResponseRedirect(request.path)
     else:
-        form_user = UserForm(instance=request.user)
+        form_user = UserForm(
+            instance=request.user, lock_display_name=profile.lock_display_name
+        )
         form = ProfileForm(instance=profile, profile=request.profile)
         form_info = ProfileInfoForm(instance=profile_info)
 
@@ -628,13 +634,19 @@ class ImportUsersView(TitleMixin, TemplateView):
 def import_users_post_file(request):
     if not request.user.is_superuser or request.method != "POST":
         return HttpResponseForbidden()
-    users = import_users.csv_to_dict(request.FILES["csv_file"])
+    uploaded = request.FILES.get("csv_file")
+    if uploaded is None:
+        return HttpResponseBadRequest()
+    users = import_users.file_to_dict(uploaded)
 
     if not users:
         return JsonResponse(
             {
                 "done": False,
-                "msg": "No valid row found. Make sure row containing username.",
+                "msg": _(
+                    "No valid row found. Make sure the first row is the header "
+                    "and contains a username column."
+                ),
             }
         )
 
@@ -651,13 +663,18 @@ def import_users_submit(request):
             users_data = json.loads(request.POST["user_data"])
             users = users_data.get("users", [])
             muted = users_data.get("muted", True)
+            lock_name = users_data.get("lock_display_name", False)
         else:
             body = json.loads(request.body)
             users = body["users"]
             muted = body.get("muted", True)
+            lock_name = body.get("lock_display_name", False)
 
         status = import_users.import_users.delay(
-            users, profile_id=request.profile.id, muted=muted
+            users,
+            profile_id=request.profile.id,
+            muted=bool(muted),
+            lock_display_name=bool(lock_name),
         )
         cache.delete(f"import_users_log_{request.profile.id}")
 
@@ -677,6 +694,17 @@ def sample_import_users(request):
     content = ",".join(import_users.fields) + "\n" + ",".join(import_users.descriptions)
     response = HttpResponse(content, content_type="text/plain")
     response["Content-Disposition"] = "attachment; filename={0}".format(filename)
+    return response
+
+
+def sample_import_users_xlsx(request):
+    if not request.user.is_superuser or request.method != "GET":
+        return HttpResponseForbidden()
+    response = HttpResponse(
+        import_users.sample_xlsx_bytes(),
+        content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+    response["Content-Disposition"] = "attachment; filename=import_sample.xlsx"
     return response
 
 

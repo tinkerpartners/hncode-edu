@@ -16715,3 +16715,71 @@ msgid ""
 msgstr ""
 "Chỉ hiện %(limit)d trên %(total)d khoá học. Lọc theo kỳ thi hoặc tìm kiếm "
 "để sắp xếp các khoá còn lại."
+
+#: judge/models/profile.py
+msgid "lock display name"
+msgstr "khóa tên hiển thị"
+
+#: judge/models/profile.py
+msgid "If set, the user cannot change their own full name."
+msgstr "Nếu bật, người dùng không tự sửa được họ tên của mình."
+
+#: templates/user/edit-profile.html
+msgid "Your full name was set by an administrator and cannot be changed."
+msgstr "Họ tên do quản trị viên đặt, bạn không thể tự thay đổi."
+
+#: judge/views/user.py
+msgid ""
+"No valid row found. Make sure the first row is the header and contains a "
+"username column."
+msgstr ""
+"Không có dòng hợp lệ. Hãy để dòng đầu tiên là dòng tiêu đề và có cột "
+"username."
+
+#: templates/user/import/index.html
+msgid "Download Excel sample"
+msgstr "Tải tệp mẫu Excel"
+
+#: templates/user/import/index.html
+msgid "Download CSV sample"
+msgstr "Tải tệp mẫu CSV"
+
+#: templates/user/import/index.html
+msgid ""
+"Excel (.xlsx) is recommended: Vietnamese names keep their accents. Only the "
+"first sheet is read."
+msgstr ""
+"Nên dùng tệp Excel (.xlsx) để tên tiếng Việt giữ nguyên dấu. Chỉ trang tính "
+"đầu tiên được đọc."
+
+#: templates/user/import/index.html
+msgid ""
+"First row is the header: username, password, name, school, email, "
+"organizations. Only username is required."
+msgstr ""
+"Dòng đầu là tiêu đề: username, password, name (họ tên), school (trường), "
+"email, organizations (nhóm). Chỉ username là bắt buộc."
+
+#: templates/user/import/index.html
+msgid ""
+"An existing username is updated instead of created. An empty password keeps "
+"the old one (new accounts get lqdoj)."
+msgstr ""
+"Username đã có sẽ được cập nhật thay vì tạo mới. Để trống mật khẩu thì giữ "
+"mật khẩu cũ (tài khoản mới nhận mật khẩu lqdoj)."
+
+#: templates/user/import/index.html
+msgid "organizations: group slugs from the URL, separated by &."
+msgstr "organizations: mã nhóm trong URL, nhiều nhóm nối bằng dấu &."
+
+#: templates/user/import/index.html
+msgid "CSV files must be saved as \"CSV UTF-8\"."
+msgstr "Tệp CSV cần lưu dạng \"CSV UTF-8\"."
+
+#: templates/user/import/index.html
+msgid "Lock full name"
+msgstr "Không cho đổi tên hiển thị"
+
+#: templates/user/import/index.html
+msgid "(imported users cannot change their full name in their profile)"
+msgstr "(người dùng được nhập không tự sửa họ tên trong trang hồ sơ)"
