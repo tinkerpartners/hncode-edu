@@ -572,7 +572,42 @@
             : gettext('You cannot leave the contest while it is running.'));
     }
 
+    /*
+     * window.alert() opens a native dialog, which takes focus from the page:
+     * the blur handler below then counts it as the contestant leaving. The
+     * contest itself raises alerts -- every clarification an administrator
+     * posts, form errors -- so in a proctored session they become an in-page
+     * panel instead. alert() returns nothing, so callers cannot tell.
+     */
+    var $message = null;
+
+    function showMessage(text) {
+        if (!$message) {
+            $message = $(
+                '<div id="strict-message" class="strict-blocker" role="alertdialog" aria-modal="true">' +
+                '<div class="strict-panel">' +
+                '<p class="strict-body"></p>' +
+                '<button type="button" class="strict-button"></button>' +
+                '</div></div>'
+            ).appendTo(document.body).hide();
+            $message.find('.strict-button').text(gettext('OK')).on('click', function () {
+                $message.hide();
+            });
+        }
+        var $body = $message.find('.strict-body');
+        // Two clarifications in a row: keep both rather than lose the first.
+        $body.text($message.is(':visible') && $body.text() ? $body.text() + '\n\n' + text : text);
+        $message.show();
+        $message.find('.strict-button').trigger('focus');
+    }
+
     function bindEvents() {
+        var nativeAlert = window.alert;
+        window.alert = function (message) {
+            if (state.teardown) return nativeAlert.call(window, message);
+            showMessage(message == null ? '' : String(message));
+        };
+
         // The general AJAX router only calls this when it needs a full load.
         window.hnStrictNavigate = function (url) {
             if (state.teardown) return true;
@@ -597,8 +632,11 @@
             else resumeFocus();
         });
         window.addEventListener('blur', function () {
+            // Focus moving into something embedded in this page -- an iframe,
+            // or the PDF viewer of a PDF statement (<embed>/<object>) -- blurs
+            // the window without leaving it; the page as a whole keeps focus.
             var active = document.activeElement;
-            if (active && active.tagName === 'IFRAME' && document.hasFocus()) return;
+            if (active && /^(IFRAME|EMBED|OBJECT)$/.test(active.tagName) && document.hasFocus()) return;
             reportFocusLoss('window blurred');
         });
         window.addEventListener('focus', resumeFocus);
@@ -632,6 +670,35 @@
             e.preventDefault();
             report('context_menu', '');
         }, false);
+
+        // Dragging is the other way to paste, and dropping a file loads code
+        // from it (or navigates the page to it). Only drags that started on
+        // this page -- moving a selection inside the editor -- may drop.
+        var dragFromPage = false;
+        document.addEventListener('dragstart', function () { dragFromPage = true; }, true);
+        document.addEventListener('dragend', function () { dragFromPage = false; }, true);
+        function isForeignDrag(e) {
+            var types = (e.dataTransfer && e.dataTransfer.types) || [];
+            if (Array.prototype.indexOf.call(types, 'Files') !== -1) return true;
+            return !dragFromPage && !config.allowPaste;
+        }
+        document.addEventListener('dragover', function (e) {
+            if (state.teardown || !isForeignDrag(e)) return;
+            e.preventDefault();
+            if (e.dataTransfer) e.dataTransfer.dropEffect = 'none';
+        }, true);
+        document.addEventListener('drop', function (e) {
+            if (state.teardown || !isForeignDrag(e)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            dragFromPage = false;
+            var files = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length;
+            // Logged like a paste: recorded for the proctor, never counted.
+            report('paste', files ? 'dropped a file' : 'drop', {bucket: 'clipboard'});
+            flashNotice(files
+                ? gettext('Loading code from a file is disabled in this contest.')
+                : gettext('Pasting is disabled in this contest.'));
+        }, true);
 
         document.addEventListener('keydown', onKeyDown, true);
         document.addEventListener('click', guardLinkClick, true);

@@ -234,6 +234,12 @@ msgstr "Kỳ thi này không cho phép dán."
 msgid "Copying is disabled in this contest."
 msgstr "Kỳ thi này không cho phép sao chép."
 
+msgid "Loading code from a file is disabled in this contest."
+msgstr "Kỳ thi này không cho phép mở mã từ file."
+
+msgid "OK"
+msgstr "Đồng ý"
+
 #: resources/contest-strict.js:544
 msgid "Opening other pages is disabled during this contest."
 msgstr "Không được mở trang khác trong khi thi."

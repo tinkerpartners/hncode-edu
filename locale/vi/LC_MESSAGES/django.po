@@ -15795,6 +15795,9 @@ msgstr "Bạn đã rời phiên giám sát nên bị khóa khỏi \"%(contest)s\
 msgid "Proctored session required"
 msgstr "Cần phiên giám sát"
 
+msgid "Loading code from a file is disabled in this contest."
+msgstr "Kỳ thi này không cho phép mở mã từ file."
+
 #: judge/views/contest_strict.py:136
 msgid "Unknown action"
 msgstr "Hành động không hợp lệ"

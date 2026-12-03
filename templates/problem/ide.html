@@ -15,7 +15,7 @@
   {% if show_inline_submit %}
     {{ submit_form.media.css }}
   {% endif %}
-  <link rel="stylesheet" href="{{ static('ide.css') }}?v=20261127layout">
+  <link rel="stylesheet" href="{{ static('ide.css') }}?v=20261203strict">
   {% if exam_practice_paper %}{% include "exam_library/styles.html" %}{% endif %}
   <style>
     /* The IDE owns the whole viewport under the navbar. */
@@ -88,6 +88,7 @@
           submitFirst: {{ _('Submit to see the result here.')|tojson }},
           fileOnly: {{ _('This language cannot be run here; submit it instead.')|tojson }},
           resetConfirm: {{ _('Replace your code with the starting template? Your current code for this language will be lost.')|tojson }},
+          resetOk: {{ _('Reset')|tojson }},
           stillRunning: {{ _('Still running: the judges may be busy.')|tojson }},
           runFailed: {{ _('Could not run the code.')|tojson }},
           network: {{ _('The connection dropped. Check your network and try again.')|tojson }},
@@ -99,13 +100,14 @@
         }
       };
     </script>
-    <script src="{{ static('ide.js') }}?v=20261127layout"></script>
+    <script src="{{ static('ide.js') }}?v=20261203strict"></script>
   {% endif %}
 {% endblock %}
 
 {% block body %}
+  {# Three columns by default; ide.js drops the class for a saved two-column choice. #}
   {# Single quotes: tojson escapes ' (and <, >, &), never ". #}
-  <div id="hn-ide" class="hn-ide{% if is_contest_ide %} is-contest{% endif %}"
+  <div id="hn-ide" class="hn-ide{% if is_contest_ide %} is-contest{% endif %} is-three-col"
        {% if strict_ide %} data-strict-ide="true"{% endif %}{% if ide_problem_config %} data-config='{{ ide_problem_config|tojson }}'{% endif %}>
     <header class="hn-ide-bar">
       {% if is_contest_ide %}
@@ -275,7 +277,7 @@
               </button>
               <button type="button" class="hn-icon-btn" id="ide-font-dec" title="{{ _('Smaller text') }}">A−</button>
               <button type="button" class="hn-icon-btn" id="ide-font-inc" title="{{ _('Larger text') }}">A+</button>
-              <button type="button" class="hn-icon-btn hn-layout-toggle" id="ide-layout-toggle" aria-pressed="false"
+              <button type="button" class="hn-icon-btn hn-layout-toggle" id="ide-layout-toggle" aria-pressed="true"
                       title="{{ _('Test cases in a third column') }}" aria-label="{{ _('Test cases in a third column') }}">
                 <i class="fa fa-columns" aria-hidden="true"></i>
               </button>
