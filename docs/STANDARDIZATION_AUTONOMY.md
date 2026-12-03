@@ -29,7 +29,7 @@ Khi chưa có policy nào xét một đề xuất (tự áp dụng đang tắt h
 ### 2.2 Tự sửa theo góp ý người duyệt
 
 - Khi bấm **Yêu cầu làm lại** có ghi chú trên Hướng dẫn/Tag/Độ khó, ghi chú được đưa vào lượt chạy kế tiếp dưới mục `REVIEWER FEEDBACK`, kể cả ở các lượt sửa sau khi chấm sai. Prompt yêu cầu không làm trái đề và quy tắc chấm.
-- Chỉ ghi chú trên Hướng dẫn/Tag/Độ khó được dùng. Mỗi ghi chú được **tiếp nhận một lần**: khi một lượt chạy được xếp cho nó (đánh dấu `feedback_run`), nó không kích hoạt thêm lượt nào, dù lượt đó kết thúc thế nào. Bài đang có lượt chạy thì ghi chú được giữ cho lượt kế tiếp.
+- Chỉ ghi chú trên Hướng dẫn/Tag/Độ khó được dùng. Mỗi ghi chú được **tiếp nhận một lần**: khi một lượt chạy được xếp cho nó (đánh dấu `feedback_run`), nó không kích hoạt thêm lượt nào, dù lượt đó kết thúc thế nào. Bài đang có lượt chạy thì ghi chú được giữ cho lượt kế tiếp: bản nháp do chính lượt đang chạy đó viết ra (lượt chưa thấy ghi chú) không làm ghi chú hết hiệu lực, trừ khi bản đó đã được duyệt/áp dụng. Ghi chú trên Đề/Cấu hình, hoặc yêu cầu làm lại không kèm ghi chú, được báo rõ là không gửi cho model.
 - `STANDARDIZATION_REWORK_AUTORUN = True`: bấm Yêu cầu làm lại sẽ tự tạo **một** lượt chạy mới (giữ nguyên tùy chọn Sol và trần ngân sách của lượt cũ; không đụng đề/cấu hình). Bấm lại khi lượt đang chạy không tạo lượt trùng. Cùng công tắc này quyết định autopilot có nhận các góp ý còn chờ hay không: **tắt** (mặc định) thì không lượt nào được tạo chỉ vì góp ý, kể cả khi autopilot bật; một lượt chạy vì lý do khác (dữ liệu đổi, thử lại, chạy tay) vẫn mang góp ý đang chờ tới model.
 - Bản nháp mới vẫn đi qua chấm thật và mọi cửa kiểm tra như cũ.
 
@@ -42,7 +42,9 @@ Beat 5 phút gọi `autopilot_tick`. Mỗi lượt xếp tối đa `per_tick` b�
 3. `retry`: lỗi máy chấm/dịch vụ, sau thời gian chờ `retry_after_seconds`.
 4. `new`: bài chưa từng chạy guided, ID tăng dần trong phạm vi.
 
-Mỗi bài tối đa `max_retries_per_day` lượt/ngày cho nhóm 1–3, chặn vòng lặp. Danh sách bài để riêng được quét xoay vòng bằng con trỏ (`recheck_parked` bài mỗi lượt), nên sửa ở bài nào cũng được nhận ra. Bài có phân luồng READY từ kiểm tra cũ nhưng chưa từng chạy guided vẫn được coi là bài mới. Autopilot **chỉ tạo bản nháp và chấm**; ghi vào bài vẫn cần `STANDARDIZATION_GUIDED_AUTO_APPLY = True` cộng policy đã bật và có phạm vi.
+Mỗi bài tối đa `max_retries_per_day` lượt/ngày cho nhóm 1–3, chặn vòng lặp. Danh sách bài để riêng được quét xoay vòng bằng con trỏ (`recheck_parked` bài mỗi lượt), nên sửa ở bài nào cũng được nhận ra. Việc quét tính vào thời hạn của lượt tick, và trước hết so revision của tệp test (kích thước, thời gian, inode; không đọc nội dung) cùng cấu hình chấm với lần quét trước: không đổi thì không băm lại bộ test.
+
+Lượt chạm trần ngân sách (của lượt, của bài, của ngày, tổng) **kết thúc** (FAILED, lý do `budget:<phạm vi>`), không nằm ở trạng thái tạm dừng chiếm slot autopilot: trần ngày được thử lại sau thời gian chờ (`RETRY_INFRA`), các trần khác hiện trên trang theo dõi để người quản trị nâng trần hoặc chạy tay. Lượt tạm dừng do mã cũ để lại được vòng quét nền đóng cùng cách. Bài có phân luồng READY từ kiểm tra cũ nhưng chưa từng chạy guided vẫn được coi là bài mới. Autopilot **chỉ tạo bản nháp và chấm**; ghi vào bài vẫn cần `STANDARDIZATION_GUIDED_AUTO_APPLY = True` cộng policy đã bật và có phạm vi.
 
 ```python
 STANDARDIZATION_AUTOPILOT = {
@@ -102,7 +104,7 @@ Lý do cụ thể được xếp trước "thiếu đề" để người xử l�
 - Độ khó: 800–3500, bội của 100.
 - Giá trị do chính tự động hoá ghi (khớp đề xuất đã áp dụng) không tính là của người.
 
-Đủ cả ba → không gọi AI (lý do `human_standardized`), dashboard hiện các phần này "Đã được giáo viên chuẩn hoá". Thiếu một phần → vẫn tạo bản nháp, nhưng policy **không được ghi đè** hướng dẫn hay độ khó của giáo viên; tag vẫn chỉ bổ sung như thiết kế cũ. Người duyệt vẫn có thể áp dụng tay.
+Đủ cả ba → không gọi AI (lý do `human_standardized`), dashboard hiện các phần này "Đã được giáo viên chuẩn hoá". Nếu giáo viên làm sau khi AI đã có bản nháp Hướng dẫn/Độ khó còn mở, bản nháp đó không bị ẩn: phần này hiện "Giáo viên đã làm; bản nháp AI còn mở" (`human_work_open_draft`) để người duyệt áp dụng hoặc bỏ. Thiếu một phần → vẫn tạo bản nháp, nhưng policy **không được ghi đè** hướng dẫn hay độ khó của giáo viên; tag vẫn chỉ bổ sung như thiết kế cũ. Người duyệt vẫn có thể áp dụng tay.
 
 **Khảo sát trước khi chạy** (chỉ đọc, không ghi, không gọi AI):
 
@@ -117,7 +119,7 @@ Trên 255 bài QA: 119 để riêng (68 thiếu bộ test, 16 thiếu đề, 11 
 
 ### 2.6 Hướng dẫn theo mẫu của chủ dự án (Hướng dẫn: `std_prompts_v7`)
 
-Luồng guided dùng mẫu 4 phần: **1. Tóm tắt đề bài** (toán học hoá + bảng subtask), **2. Đánh giá độ khó** (ước lượng thang Codeforces, kèm khoảng và lý do), **3. Phân tích thuật toán** (nhận xét, từng subtask từ đơn giản đến đầy đủ, rồi lời giải đầy đủ có Thuật toán / Tính đúng / Độ phức tạp / Trường hợp biên), **4. Mã nguồn C++** (code subtask đã chấm đạt, rồi code đầy đủ). Bước `draft_solution_v1` cũ giữ prompt cũ.
+Luồng guided dùng mẫu 4 phần: **1. Tóm tắt đề bài** (toán học hoá + bảng subtask), **2. Đánh giá độ khó** (nhận xét kỹ thuật quyết định độ khó; con số chỉ in khi là độ khó giáo viên đã đặt), **3. Phân tích thuật toán** (nhận xét, từng subtask từ đơn giản đến đầy đủ, rồi lời giải đầy đủ có Thuật toán / Tính đúng / Độ phức tạp / Trường hợp biên), **4. Mã nguồn C++** (code subtask đã chấm đạt, rồi code đầy đủ). Bước `draft_solution_v1` cũ giữ prompt cũ.
 
 Điều chỉnh so với mẫu gốc, có lý do:
 
@@ -128,10 +130,10 @@ Luồng guided dùng mẫu 4 phần: **1. Tóm tắt đề bài** (toán học h
 | (không có) | Mỗi code subtask được **chấm thật** sau khi code đầy đủ đạt (tác vụ riêng, thời hạn `STANDARDIZATION_SUBTASK_JUDGE_TIMEOUT` = 600 s). Nhóm test khớp 1–1 với subtask: phải qua trọn nhóm của subtask đó; không khớp: phải đạt tổng % của subtask đó cộng các subtask nó bao hàm (model khai `includes`; subtask lồng nhau bao hàm các subtask nhỏ hơn, subtask độc lập như "mọi $a_i$ bằng nhau" chỉ cần % của chính nó). CE / lỗi máy chấm không tính. Bản nháp không bao giờ chứa code subtask chưa chấm | Không đăng code chưa kiểm chứng cho học sinh |
 | (không có mục tính đúng) | Thêm "Tính đúng" ngắn | Là căn cứ người duyệt và phản biện độc lập dùng; AC chỉ chứng minh code |
 | Bảng subtask | Chép nguyên ràng buộc và % từ đề; không có subtask thì không bịa | Đề không có subtask: trình bày ngây thơ → tối ưu trong phần thuật toán |
-| Độ khó | Hiển thị "ước lượng", ẩn khi model báo thiếu căn cứ | Không phải rating chính thức |
+| Độ khó | Giữ nhận xét về độ khó; không in con số ước lượng của AI (con số đi vào bản nháp Độ khó). Bài có độ khó giáo viên đặt thì in con số đó | Người duyệt có thể giữ độ khó khác; in con số AI sẽ mâu thuẫn với trang bài (quyết định của chủ dự án, review lần 7) |
 | Tối ưu I/O | Giữ, cộng thêm hợp đồng I/O từ máy chấm (tên tệp chính xác) | Bài nhập xuất tệp |
 
-Bước chấm được móc vào `record_candidate`, nên chạy cho mọi đường kiểm chứng (trong lượt, nút "Kiểm chứng", kết quả về muộn, policy), mỗi hướng dẫn một lần. Policy chờ có kết quả chấm; tắt `STANDARDIZATION_VERIFY_SUBTASK_CODE` thì code subtask bị bỏ khỏi hướng dẫn và policy không phải chờ. Hướng dẫn không in tag; khi Points của bài được giữ, hướng dẫn ghi "độ khó hiện tại của bài" thay cho ước lượng của AI. Phiên bản prompt tính **theo nhóm**: chỉ bản nháp **Hướng dẫn** của luồng guided mang `std_prompts_v7` (v6 thêm mẫu 4 phần, v7 thêm `is_full`/`includes`); Đề, Tag, Độ khó, Cấu hình và các bước cũ giữ `std_prompts_v5` như `main`, nên policy hiện có của các nhóm đó không bị ảnh hưởng và hiệu chuẩn không bị đếm lại. Policy có nhóm Hướng dẫn cần thêm `std_prompts_v7` vào `prompt_versions_json`; nếu thiếu, trang theo dõi và `standardize_autopilot status` hiện cảnh báo (không còn tắt ngầm).
+Bước chấm được móc vào `record_candidate`, nên chạy cho mọi đường kiểm chứng (trong lượt, nút "Kiểm chứng", kết quả về muộn, policy), mỗi hướng dẫn một lần. Mỗi tác vụ Celery chấm tối đa `STANDARDIZATION_SUBTASK_PROGRAMS_PER_TASK` (mặc định 1) code rồi xếp tác vụ tiếp theo, nên một hướng dẫn giữ worker dùng chung tối đa khoảng một thời hạn chấm. **Duyệt** và **xác nhận nội dung** một hướng dẫn có code subtask đều chờ chấm xong; khi đó danh sách code subtask đang hiện được chốt lại, nên kết quả về sau (thử lại sau khi bỏ cuộc, chấm lại) chỉ có thể bớt code khỏi bản đăng, không thêm code chưa ai duyệt, và chứng nhận không bị mất hiệu lực vì kết quả về muộn. Policy chờ có kết quả chấm; tắt `STANDARDIZATION_VERIFY_SUBTASK_CODE` thì code subtask bị bỏ khỏi hướng dẫn và policy không phải chờ. Hướng dẫn không in tag, cũng không in con số độ khó AI ước lượng; khi Points của bài là độ khó giáo viên đặt, hướng dẫn ghi "độ khó hiện tại của bài". Phiên bản prompt tính **theo nhóm**: chỉ bản nháp **Hướng dẫn** của luồng guided mang `std_prompts_v7` (v6 thêm mẫu 4 phần, v7 thêm `is_full`/`includes`); Đề, Tag, Độ khó, Cấu hình và các bước cũ giữ `std_prompts_v5` như `main`, nên policy hiện có của các nhóm đó không bị ảnh hưởng và hiệu chuẩn không bị đếm lại. Policy có nhóm Hướng dẫn cần thêm `std_prompts_v7` vào `prompt_versions_json`; nếu thiếu, trang theo dõi và `standardize_autopilot status` hiện cảnh báo (không còn tắt ngầm).
 
 Chạy thật trên `qa50_pfsqpairs` (Luna, 0,002 USD): bản nháp đúng 4 phần, bảng subtask 30%/70%, độ khó 1300 (1200–1400); code đầy đủ AC 50/50; code subtask 1 (duyệt cặp) đạt 15/50 = 30% (TLE phần lớn) nên được giữ.
 
@@ -277,10 +279,22 @@ Review lần 6 (9 góp ý + 1 ngoài dòng trên `d0a23a8`) đã sửa:
 - Lượt sửa tiếp tục sau khi chấm muộn, và lượt sửa JSON lỗi, vẫn mang góp ý của người duyệt.
 - Tự rà soát thêm trước khi gửi: lượt chạy bị bỏ dở (worker bị kill, mất tác vụ) quá `STANDARDIZATION_STALE_RUN_SECONDS` (mặc định 2 giờ) được vòng quét nền đóng lại và chuyển sang thử lại, không còn chiếm slot autopilot mãi; lượt sửa tiếp tục sau chấm muộn gặp lỗi broker được đóng thay vì treo ở hàng đợi; lượt chỉ trả lời góp ý gửi hỏng thì trả góp ý lại cho bước rework, không biến thành lượt chạy đầy đủ.
 
+Review lần 7 (10 góp ý trên `8af4418`) đã sửa:
+
+- **[High]** Lượt chạm trần ngân sách kết thúc thay vì tạm dừng vĩnh viễn (trước đây 3 lượt như vậy làm autopilot đứng hẳn); trần ngày được thử lại, trần khác hiện cho người quản trị; vòng quét nền đóng các lượt tạm dừng cũ.
+- Ghi chú làm lại đưa ra khi bài đang có lượt chạy không còn bị bản nháp của chính lượt đó làm hết hiệu lực.
+- Quét lại bài để riêng: tính vào thời hạn tick và chỉ băm bộ test khi revision tệp hoặc cấu hình chấm đổi.
+- Chứng nhận nội dung và duyệt hướng dẫn chốt danh sách code subtask đã xem; duyệt chờ chấm xong như chứng nhận. Kết quả về sau không thể thêm code chưa ai duyệt, và không làm mất hiệu lực chứng nhận.
+- Bản nháp AI còn mở cho Hướng dẫn/Độ khó không bị ẩn khi giáo viên đã làm phần đó.
+- Hướng dẫn không in con số độ khó AI ước lượng (chủ dự án chọn: giữ nhận xét, bỏ con số).
+- Phân loại nguồn ở bước triage chỉ chạy một lần cho mỗi bài bị để riêng.
+- Chấm code subtask từng chương trình một tác vụ, không giữ worker dùng chung hàng chục phút.
+- Ghi chú trên Đề/Cấu hình (hoặc không có ghi chú) không còn được báo là "giữ lại cho lượt sau".
+
 ## 6. Kiểm thử
 
 - `judge/tests/test_standardization_autonomy.py`: 37 test cho nhãn phân luồng, danh sách để riêng, vòng góp ý (prompt, hết hiệu lực sau khi trả lời, opt-in, nút trên giao diện), autopilot (tắt mặc định, dry-run, chống trùng, giới hạn đồng thời, ưu tiên, bài đổi dữ liệu, giới hạn ngày, ngân sách, quyền actor, lệnh CLI) và báo cáo kinh nghiệm (gồm chỉ đếm kết quả máy chấm thật).
-- Toàn bộ `test_standardization*.py`: 423/423 đạt trên DB kiểm thử riêng (trước thay đổi: 320/320). Đã kiểm tra chéo: cố tình làm hỏng vòng góp ý và nhãn phân luồng thì 3 test tương ứng báo lỗi.
+- Toàn bộ `test_standardization*.py`: 482/482 đạt trên DB kiểm thử riêng (trước thay đổi: 320/320). Mỗi bản sửa của các vòng review được kiểm tra chéo bằng cách gỡ bản sửa: test tương ứng báo lỗi (vòng 7: 26/26). Hồi quy từng vòng nằm trong `test_standardization_review206*.py`.
 - `judge/tests/test_standardization_editorial.py`: 15 test cho bố cục 4 phần, chấm code subtask, cổng policy, tham chiếu của admin/tác giả (không dùng bài học sinh).
 - Black 26.3.1, Ruff 0.9.4, `git diff --check` đạt.
 

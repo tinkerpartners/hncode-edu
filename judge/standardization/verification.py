@@ -384,14 +384,52 @@ def subtask_checks_current(proposal, problem=None):
     return subtask_checks_state(proposal, problem) == "current"
 
 
+def reviewed_programs(proposal):
+    """Subtask programs a person saw in the text they approved or certified
+    (keys of ``subtask_checks``), or None before any such decision."""
+    reviewed = (proposal.evidence_json or {}).get("subtask_reviewed")
+    return None if reviewed is None else {str(key) for key in reviewed}
+
+
+def visible_programs(proposal, problem=None):
+    """Keys of the subtask programs the published text shows right now."""
+    evidence = proposal.evidence_json or {}
+    if not subtask_checks_current(proposal, problem):
+        return set()
+    shown = {
+        key
+        for key, check in (evidence.get("subtask_checks") or {}).items()
+        if check.get("ok")
+    }
+    reviewed = reviewed_programs(proposal)
+    return shown if reviewed is None else shown & reviewed
+
+
+def freeze_subtask_section(proposal, problem=None):
+    """Record which subtask programs the text a person is approving or
+    certifying shows. Later results can then only drop programs from the
+    published text, never add code nobody reviewed (a check that finishes
+    after approval, or a retry after judging was given up). Returns the
+    evidence to save; the caller holds the row lock."""
+    return {
+        **(proposal.evidence_json or {}),
+        "subtask_reviewed": sorted(visible_programs(proposal, problem)),
+    }
+
+
 def subtask_checks_settled(proposal, problem=None):
-    """Nothing to wait for: current results, or judging given up for now
-    (the editorial is then published without subtask code)."""
+    """Nothing to wait for: current results, judging given up for now (the
+    editorial is then published without subtask code), or a person already
+    reviewed a text without subtask code (no later result can be shown)."""
+    if reviewed_programs(proposal) == set():
+        return True
     return subtask_checks_state(proposal, problem) in ("current", "gave_up")
 
 
 def subtask_checks_needed(proposal, problem=None):
     """Whether a (re-)check should be queued now."""
+    if reviewed_programs(proposal) == set():
+        return False  # nothing judged now could join the reviewed text
     state = subtask_checks_state(proposal, problem)
     if state in ("missing", "stale"):
         return True
@@ -409,12 +447,21 @@ def subtask_checks_needed(proposal, problem=None):
 
 def published_text(proposal, problem=None):
     """The editorial as it will be published: the draft text plus the
-    subtask programs the judge confirmed on the current tests."""
+    subtask programs the judge confirmed on the current tests, limited to
+    those a person saw when approving or certifying it."""
     from judge.standardization.steps import editorial_with_subtasks
 
+    evidence = dict(proposal.evidence_json or {})
+    reviewed = reviewed_programs(proposal)
+    if reviewed is not None:
+        evidence["subtask_checks"] = {
+            key: check
+            for key, check in (evidence.get("subtask_checks") or {}).items()
+            if key in reviewed
+        }
     return editorial_with_subtasks(
         proposal.payload_json or {},
-        proposal.evidence_json,
+        evidence,
         current=subtask_checks_current(proposal, problem),
     )
 
@@ -486,6 +533,14 @@ class SubtaskJudgeUnavailable(Exception):
     """The judge gave no verdict (outage, timeout, changed tests): retry later."""
 
 
+class SubtaskChecksContinue(Exception):
+    """This task judged its share of programs; the rest go to a new task."""
+
+    def __init__(self, judged):
+        super().__init__(judged)
+        self.judged = judged
+
+
 # Reasons that say nothing about the program, only about the judge.
 JUDGE_INFRA_REASONS = {
     "judge_error",
@@ -506,7 +561,7 @@ def subtask_fingerprint(proposal):
     ).hexdigest()
 
 
-def check_subtask_programs(proposal):
+def check_subtask_programs(proposal, *, max_programs=None):
     """Judge every subtask program of a guided editorial on the real tests.
 
     Results are stored as evidence only; the draft's text is never rewritten.
@@ -523,6 +578,10 @@ def check_subtask_programs(proposal):
       final "not passed" for that program only.
     * A judge outage raises ``SubtaskJudgeUnavailable``; results of programs
       already judged in that attempt are kept and reused by the retry.
+    * ``max_programs`` bounds how many programs one call judges: after that
+      the results so far are kept the same way and ``SubtaskChecksContinue``
+      asks for a new task, so a draft with several slow programs never holds
+      one worker for long.
 
     Returns the checks, or None when there is nothing to judge or the draft
     changed meanwhile.
@@ -552,12 +611,17 @@ def check_subtask_programs(proposal):
         language = Language.objects.get(key="CPP17")
         batches = subtask_batches(problem, len(guides))
         timeout = getattr(settings, "STANDARDIZATION_SUBTASK_JUDGE_TIMEOUT", 600)
+        judged = 0
         for index, item in programs:
             source_hash = sha256(item["cpp_code"].encode()).hexdigest()
             reused = partial.get(str(index))
             if reused and reused.get("source_hash") == source_hash:
                 checks[str(index)] = reused
                 continue
+            if max_programs and judged >= max_programs:
+                _keep_partial(proposal, checks, tests)
+                raise SubtaskChecksContinue(judged)
+            judged += 1
             level, details, fields = check_candidate(
                 problem,
                 language,
@@ -859,22 +923,30 @@ def record_editorial_review(proposal, actor, *, note=""):
         raise StandardizationError(
             "Code subtask đang được chấm; xác nhận sau khi chấm xong để duyệt đúng bản sẽ đăng."
         )
-    return _record(
-        proposal,
-        VerificationLevel.ADDITIONAL_CHECKS_PASSED,
-        test_config_hash=compute_judge_hash(proposal.problem, _language_for(proposal)),
-        details={
-            "kind": "editorial_consistency",
-            "method": "human_review",
-            "reviewer_id": actor.pk,
-            "reason": "editorial_reviewed",
-            "note": note[:2000],
-            "editorial_hash": sha256(published_text(proposal).encode()).hexdigest(),
-            "source_hash": sha256(
-                (proposal.payload_json.get("cpp_code") or "").encode()
-            ).hexdigest(),
-        },
-    )
+    with transaction.atomic():
+        proposal = type(proposal).objects.select_for_update().get(pk=proposal.pk)
+        if subtask_programs(proposal):
+            # The certified text is the published text from now on.
+            proposal.evidence_json = freeze_subtask_section(proposal)
+            proposal.save(update_fields=["evidence_json"])
+        return _record(
+            proposal,
+            VerificationLevel.ADDITIONAL_CHECKS_PASSED,
+            test_config_hash=compute_judge_hash(
+                proposal.problem, _language_for(proposal)
+            ),
+            details={
+                "kind": "editorial_consistency",
+                "method": "human_review",
+                "reviewer_id": actor.pk,
+                "reason": "editorial_reviewed",
+                "note": note[:2000],
+                "editorial_hash": sha256(published_text(proposal).encode()).hexdigest(),
+                "source_hash": sha256(
+                    (proposal.payload_json.get("cpp_code") or "").encode()
+                ).hexdigest(),
+            },
+        )
 
 
 def record_candidate(proposal, level, details, fields, *, expected_latest_id=None):

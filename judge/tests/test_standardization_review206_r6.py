@@ -555,10 +555,9 @@ class StaleRunTest(autonomy.AutonomyBase):
                 self.make_problem("stale_reopened"),
                 active_since=timezone.now().isoformat(),
             ),
-            # Waits for a person.
-            self.run_left(BatchStatus.PAUSED, 30, self.make_problem("stale_paused")),
         ]
-        self.assertEqual(len({run.pk for run in runs}), 3)
+        # (Budget-paused runs are ended since review 7: see the r7 tests.)
+        self.assertEqual(len({run.pk for run in runs}), 2)
         self.assertEqual(guided.reap_stale_runs(), [])
 
     def test_dead_cancel_request_is_cancelled(self):

@@ -104,6 +104,13 @@ REASONS = {
     "config_unresolved": "Chưa giải được cấu hình theo profile.",
     "policy_blocked": "Chờ policy, hạn mức áp dụng hoặc xử lý bản mới nhất.",
     "subtask_programs_pending": "Code subtask đang chờ chấm; hướng dẫn chưa được xét áp dụng.",
+    "human_work_open_draft": "Giáo viên đã làm phần này; bản nháp AI còn mở, chỉ áp dụng nếu người duyệt chọn thay.",
+    "budget:day": "Hết ngân sách trong ngày; autopilot thử lại khi còn ngân sách.",
+    "budget:batch": "Lượt chạy chạm trần ngân sách; tăng trần hoặc chạy tay.",
+    "budget:problem": "Bài đã dùng hết ngân sách cho mỗi bài; tăng trần hoặc chạy tay.",
+    "budget:total": "Hết tổng ngân sách chuẩn hoá; cần tăng trần.",
+    "budget:reservation_overrun": "Có yêu cầu vượt mức dự trù; cần kiểm tra ngân sách.",
+    "budget:reservation_config": "Chưa cấu hình mức dự trù cho mô hình.",
     "policy_not_evaluated": "Bản nháp có đủ bằng chứng ghi nhận; chưa có policy nào xét tự áp dụng phần này.",
     "test_manifest_missing": "Chưa có init.yml để kiểm tra bộ test đầy đủ.",
     "full_tests_missing": "Chưa có full test; pretest không đủ để xác minh.",
@@ -689,10 +696,24 @@ def standardization_action(request, proposal_id, action):
                 return HttpResponseForbidden()
             review_proposal(proposal, user.profile, DecisionAction(action), note=note)
             if action == "rework":
-                from judge.standardization.guided import requeue_after_rework
+                from judge.standardization.guided import (
+                    FEEDBACK_GROUPS,
+                    requeue_after_rework,
+                )
 
                 run, created = requeue_after_rework(proposal, user.profile)
-                if created:
+                if proposal.field_group not in FEEDBACK_GROUPS:
+                    messages.info(
+                        request,
+                        "Phần này do quy tắc tạo nên góp ý không được gửi cho mô "
+                        "hình; hãy sửa trực tiếp hoặc sửa dữ liệu nguồn.",
+                    )
+                elif not note.strip():
+                    messages.info(
+                        request,
+                        "Không có ghi chú nên không có góp ý nào cho lượt sau.",
+                    )
+                elif created:
                     messages.info(
                         request, "Đã tạo lượt sửa theo góp ý; kết quả sẽ hiện ở đây."
                     )

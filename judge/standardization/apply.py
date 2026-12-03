@@ -516,6 +516,27 @@ def review_proposal(proposal, actor, action, note=""):
         proposal.reviewed_at = timezone.now()
         proposal.review_note = note
         fields = ["status", "reviewed_by", "reviewed_at", "review_note"]
+        if action == DecisionAction.APPROVE and proposal.field_group == (
+            FieldGroup.SOLUTION
+        ):
+            from judge.standardization.verification import (
+                freeze_subtask_section,
+                subtask_checks_settled,
+                subtask_programs,
+            )
+
+            if subtask_programs(proposal):
+                # Like certification: approve the text that will be published,
+                # so wait for the subtask programs to be judged. Apply then
+                # publishes the programs shown when approving, never ones
+                # judged afterwards (e.g. a retry after judging gave up).
+                if not subtask_checks_settled(proposal):
+                    raise StandardizationError(
+                        "Code subtask chưa chấm xong; duyệt sau khi chấm xong để "
+                        "bản được áp dụng đúng là bản đã duyệt."
+                    )
+                proposal.evidence_json = freeze_subtask_section(proposal)
+                fields.append("evidence_json")
         if action == DecisionAction.REWORK:
             # Marks notes made since automatic rework existed; older notes
             # never turn into automatic paid runs.

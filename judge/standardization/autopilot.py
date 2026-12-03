@@ -99,10 +99,13 @@ def _runs(problem_id=None):
     return runs.filter(id_from=problem_id) if problem_id is not None else runs
 
 
-def candidates(cfg, limit, *, record_cursor=False):
+def candidates(cfg, limit, *, record_cursor=False, deadline=None):
     from judge.standardization.guided import ACTIVE
     from judge.standardization.guided import pending_feedback_qs
-    from judge.standardization.readiness import fingerprint, parked_verdict_stale
+    from judge.standardization.readiness import (
+        parked_data_changed,
+        parked_verdict_stale,
+    )
 
     if limit <= 0:
         return []
@@ -161,11 +164,13 @@ def candidates(cfg, limit, *, record_cursor=False):
     for route in parked:
         if len(picked) >= limit:
             break
+        # Fingerprinting walks the test tree: stop at the tick's deadline and
+        # resume from the cursor next tick.
+        if deadline is not None and time.monotonic() > deadline:
+            break
         last_checked = route.pk
         try:
-            changed = fingerprint(
-                route.problem
-            ) != route.fingerprint or parked_verdict_stale(route)
+            changed = parked_data_changed(route) or parked_verdict_stale(route)
         except ValueError:
             changed = False
         # The daily bound also stops a loop if an apply ever changed the
@@ -226,7 +231,7 @@ def _triage(problem, dry_run):
     if report.ready:
         return ""
     if not dry_run:
-        refresh_routes(problem)
+        refresh_routes(problem, report=report)
     return report.reason
 
 
@@ -281,7 +286,9 @@ def tick(*, dry_run=False, force=False):
         queued = 0
         last_new = None
         triage = int(cfg["triage_per_tick"])
-        for candidate in candidates(cfg, slots + triage, record_cursor=not dry_run):
+        for candidate in candidates(
+            cfg, slots + triage, record_cursor=not dry_run, deadline=deadline
+        ):
             if queued >= slots:
                 break
             if time.monotonic() > deadline:

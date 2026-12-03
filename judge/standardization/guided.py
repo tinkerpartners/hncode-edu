@@ -214,12 +214,25 @@ def pending_feedback(problem):
 def pending_feedback_qs():
     """Unconsumed rework notes on AI-drafted groups, any problem (shared by
     the run and the autopilot so both apply the same rule)."""
-    from django.db.models import Exists, OuterRef
+    from django.db.models import Exists, OuterRef, Q
 
+    # A newer draft supersedes the note, except one written by a run that was
+    # already going when the note was given (it never saw the note) and that
+    # nobody has accepted since.
     newer = StandardizationProposal.objects.filter(
         problem_id=OuterRef("problem_id"),
         field_group=OuterRef("field_group"),
         created_at__gt=OuterRef("created_at"),
+    ).filter(
+        Q(batch__isnull=True)
+        | Q(batch__created_at__gte=OuterRef("reviewed_at"))
+        | Q(
+            status__in=(
+                ProposalStatus.APPROVED,
+                ProposalStatus.AUTO_ACCEPTED,
+                ProposalStatus.APPLIED,
+            )
+        )
     )
     return (
         StandardizationProposal.objects.filter(
@@ -365,6 +378,27 @@ def _close_failed_run(batch, reason):
         record_run_outcome(batch)
 
 
+def end_budget_stop(batch):
+    """Close a run a budget cap paused.
+
+    ``pause_batch`` parks a run at its cap, but nothing resumes a guided run
+    (a person can only cancel it), and a paused run holds an autopilot slot
+    and hides its problem from every candidate step. So the stop ends it as
+    FAILED with a ``budget:<scope>`` reason: a daily cap is retried after the
+    cool-down (``routing.record_run_outcome``), any other cap is shown for a
+    person to raise. Returns the reason."""
+    info = batch.counters_json or {}
+    reason = info.get("reason") or ""
+    if info.get("phase") != "needs_review" or not reason.startswith("budget:"):
+        scope = (info.get("paused_reason") or "").split(" ", 1)[0] or "unknown"
+        reason = f"budget:{scope}"
+        set_progress(batch, "needs_review", reason=reason)
+    StandardizationBatch.objects.filter(pk=batch.pk, status=BatchStatus.PAUSED).update(
+        status=BatchStatus.FAILED, finished_at=timezone.now()
+    )
+    return reason
+
+
 def _mark_active(batch):
     """Stamp when a run (re)entered the queue or started, for the reaper."""
     batch.counters_json = {
@@ -383,7 +417,8 @@ def reap_stale_runs():
     would stop the autopilot for good. A run counts as dead after
     ``STANDARDIZATION_STALE_RUN_SECONDS`` (default two hours, far beyond
     three model calls and their judging) since it was queued or started.
-    Paused runs wait for a person and are left alone. Returns the run ids."""
+    Runs a budget cap paused (left by older code) are ended the same way as
+    ``end_budget_stop``. Returns the run ids."""
     from datetime import datetime, timedelta
 
     limit = getattr(settings, "STANDARDIZATION_STALE_RUN_SECONDS", STALE_RUN_SECONDS)
@@ -393,6 +428,7 @@ def reap_stale_runs():
         BatchStatus.RUNNING: BatchStatus.FAILED,
         BatchStatus.PAUSING: BatchStatus.FAILED,
         BatchStatus.CANCEL_REQUESTED: BatchStatus.CANCELLED,
+        BatchStatus.PAUSED: BatchStatus.FAILED,
     }
     reaped = []
     for batch in StandardizationBatch.objects.filter(
@@ -404,6 +440,17 @@ def reap_stale_runs():
         except (TypeError, ValueError):
             since = batch.created_at
         if since > cutoff:
+            continue
+        if batch.status == BatchStatus.PAUSED:
+            from judge.standardization.routing import record_run_outcome
+
+            end_budget_stop(batch)
+            batch.refresh_from_db()
+            if batch.status != BatchStatus.FAILED:
+                continue
+            record_run_outcome(batch)
+            release_feedback(batch)
+            reaped.append(batch.pk)
             continue
         # A late worker finding the run closed simply does nothing.
         if not StandardizationBatch.objects.filter(
@@ -1110,6 +1157,9 @@ def run_queued(batch_id):
         batch.refresh_from_db()
         from judge.standardization.routing import record_run_outcome
 
+        if batch.status == BatchStatus.PAUSED:
+            end_budget_stop(batch)
+            batch.refresh_from_db()
         record_run_outcome(batch)
         settle_feedback(batch)
         amount = (

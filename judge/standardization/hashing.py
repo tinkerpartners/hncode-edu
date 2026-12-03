@@ -45,8 +45,13 @@ def compute_statement_hash(problem):
     return hashlib.sha256(json.dumps(source, ensure_ascii=False).encode()).hexdigest()
 
 
-def compute_judge_hash(problem, language):
-    """Changes to scoring metadata alone do not invalidate a judged solution."""
+def compute_judge_hash(problem, language, *, read_files=True):
+    """Changes to scoring metadata alone do not invalidate a judged solution.
+
+    ``read_files=False`` identifies every data file by its revision (size,
+    times, device, inode) instead of its contents: no file is read, and the
+    value changes whenever the full hash could (any write changes ctime), so
+    it is a cheap "nothing changed" check, though not a content identity."""
     data = ProblemData.objects.filter(problem=problem).first()
     limit = (
         problem.language_limits.filter(language=language)
@@ -102,7 +107,7 @@ def compute_judge_hash(problem, language):
         try:
             revision = file_revision(file)
             size = revision[0]
-            if size > remaining:
+            if size > remaining or not read_files:
                 # The judge reads the cases. Here a local filesystem revision
                 # invalidates previous evidence after writes or replacement.
                 checksum = ["local_file_revision_v1", revision]

@@ -755,13 +755,11 @@ def render_guided_editorial(payload, checks=None):
             )
         out.append("")
     out += ["## 2. Đánh giá độ khó", ""]
+    # Only a teacher's difficulty is printed. The model's estimate goes to the
+    # POINTS draft, which a reviewer may reject or change; printed here it
+    # would contradict the difficulty the problem page shows.
     if rating and payload.get("rating_source") == "teacher":
         out.append(f"**{rating:g}** theo thang Codeforces (độ khó hiện tại của bài).")
-    elif rating:
-        span = ""
-        if payload.get("rating_low") and payload.get("rating_high"):
-            span = f", khoảng {payload['rating_low']}–{payload['rating_high']}"
-        out.append(f"Khoảng **{rating}** theo thang Codeforces (ước lượng{span}).")
     if (payload.get("rating_reasoning") or "").strip():
         out.append(payload["rating_reasoning"].strip())
     out += ["", "## 3. Phân tích thuật toán", ""]

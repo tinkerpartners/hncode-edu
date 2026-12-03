@@ -203,7 +203,13 @@ def enqueue_subtask_check(proposal_id):
 
 @shared_task
 def check_subtask_programs_task(proposal_id):
-    """Judge a guided editorial's subtask programs once (judge time only)."""
+    """Judge a guided editorial's subtask programs (judge time only).
+
+    Each task judges at most ``STANDARDIZATION_SUBTASK_PROGRAMS_PER_TASK``
+    programs, then queues a new task for the rest: a program may wait up to
+    ``STANDARDIZATION_SUBTASK_JUDGE_TIMEOUT`` seconds, and tasks queued
+    meanwhile (submissions, quizzes) run in between instead of waiting for
+    the whole draft."""
     from judge.models.standardization import StandardizationProposal
     from judge.standardization.verification import (
         CHECKABLE_STATUSES,
@@ -218,13 +224,18 @@ def check_subtask_programs_task(proposal_id):
             return {"proposal": proposal_id, "skipped": "done"}
         if proposal.status not in CHECKABLE_STATUSES:
             return {"proposal": proposal_id, "skipped": "not_applicable"}
-        return _check_subtasks(proposal)
+        result = _check_subtasks(proposal)
     finally:
         cache.delete(SUBTASK_QUEUED_KEY.format(proposal_id))
+    if result.get("continues"):
+        # None (broker refused) leaves it to the housekeeping sweep.
+        result["requeued"] = enqueue_subtask_check(proposal_id)
+    return result
 
 
 def _check_subtasks(proposal):
     from judge.standardization.verification import (
+        SubtaskChecksContinue,
         check_subtask_programs,
         current_full_verification,
         record_subtask_check_error,
@@ -243,7 +254,14 @@ def _check_subtasks(proposal):
         if not current_full_verification(proposal):
             return {"proposal": proposal_id, "skipped": "full_program_not_current"}
         try:
-            checks = check_subtask_programs(proposal)
+            checks = check_subtask_programs(
+                proposal,
+                max_programs=getattr(
+                    settings, "STANDARDIZATION_SUBTASK_PROGRAMS_PER_TASK", 1
+                ),
+            )
+        except SubtaskChecksContinue as more:
+            return {"proposal": proposal_id, "continues": True, "judged": more.judged}
         except Exception as exc:  # noqa: BLE001 - recorded, retried by the sweep
             logger.exception("subtask check failed for proposal %s", proposal_id)
             failure = record_subtask_check_error(proposal, exc)

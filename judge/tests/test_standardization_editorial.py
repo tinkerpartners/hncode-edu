@@ -71,7 +71,7 @@ class EditorialLayoutTest(SimpleTestCase):
             "## 1. Tóm tắt đề bài",
             "| Subtask 1 | $n \\le 1000$ | 30% |",
             "## 2. Đánh giá độ khó",
-            "Khoảng **1300** theo thang Codeforces (ước lượng, khoảng 1200–1400).",
+            "Cần nhận ra đếm bổ sung",
             "## 3. Phân tích thuật toán",
             "### Subtask 1 (30%)",
             "### Lời giải đầy đủ",
@@ -88,6 +88,9 @@ class EditorialLayoutTest(SimpleTestCase):
         self.assertNotIn("/*brute*/", content)
         self.assertNotIn("**Tags:**", content)
         self.assertNotIn("Độ khó (ước lượng", content)
+        # The model's estimate is not printed: a reviewer may keep another
+        # difficulty, which the problem page then shows.
+        self.assertNotIn("1300", content)
         self.assertTrue(guided.complete_editorial(SimpleNamespace(content=content)))
         self.assertTrue(existing.editorial_is_complete(content))
 
@@ -332,6 +335,7 @@ class SubtaskJudgingTest(SubtaskDraftMixin, autonomy.AutonomyBase):
                 )
             delay.assert_called_once()  # already checked: not scheduled again
 
+    @override_settings(STANDARDIZATION_SUBTASK_PROGRAMS_PER_TASK=None)
     def test_task_skips_when_full_program_is_not_current(self):
         from judge.tasks.standardization import check_subtask_programs_task
 

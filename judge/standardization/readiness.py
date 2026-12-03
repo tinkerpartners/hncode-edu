@@ -58,13 +58,41 @@ class Readiness:
         }
 
 
-def fingerprint(problem):
-    # Tags, rating, authors and editorial edits must not retry a missing-source
-    # task. Judge identity covers the statement, limits and actual data files.
+def _fingerprint_language():
     language = Language.objects.filter(key="CPP17").first() or Language.objects.first()
     if language is None:
         raise ValueError("No verification language installed")
-    return compute_judge_hash(problem, language)
+    return language
+
+
+def fingerprint(problem):
+    # Tags, rating, authors and editorial edits must not retry a missing-source
+    # task. Judge identity covers the statement, limits and actual data files.
+    return compute_judge_hash(problem, _fingerprint_language())
+
+
+PARKED_QUICK_KEY = "standardization:parked-quick:{}"
+
+
+def parked_data_changed(route):
+    """Whether a parked problem's judge data changed since it was parked.
+
+    The autopilot asks this for many parked problems every few minutes, and
+    ``fingerprint`` reads the test files. So the file revisions and judge
+    settings (``read_files=False``) are compared first with those seen at the
+    last check that found nothing changed: equal means unchanged, without
+    reading a file. Only otherwise is the full fingerprint computed."""
+    from django.core.cache import cache
+
+    problem = route.problem
+    key = PARKED_QUICK_KEY.format(route.pk)
+    quick = compute_judge_hash(problem, _fingerprint_language(), read_files=False)
+    if cache.get(key) == (quick, route.fingerprint):
+        return False
+    changed = fingerprint(problem) != route.fingerprint
+    if not changed:
+        cache.set(key, (quick, route.fingerprint), 7 * 24 * 3600)
+    return changed
 
 
 def _safe_path(name):

@@ -715,6 +715,9 @@ STANDARDIZATION_KEEP_HUMAN_WORK = True
 STANDARDIZATION_VERIFY_SUBTASK_CODE = True
 # Seconds per subtask program: slow brute force is expected to TLE many cases.
 STANDARDIZATION_SUBTASK_JUDGE_TIMEOUT = 600
+# Subtask programs judged per Celery task; the rest go to a follow-up task,
+# so one draft holds a (shared) worker for at most about one timeout.
+STANDARDIZATION_SUBTASK_PROGRAMS_PER_TASK = 1
 # A guided run still queued/running this long after it was queued or started
 # was left by a dead worker; housekeeping closes it and routes it to a retry.
 STANDARDIZATION_STALE_RUN_SECONDS = 2 * 3600

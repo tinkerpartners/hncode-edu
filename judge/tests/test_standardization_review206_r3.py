@@ -50,11 +50,15 @@ class PublishedTextTest(editorial.SubtaskDraftMixin, autonomy.AutonomyBase):
         self.assertEqual(solution.payload_json["content"], draft_text)
         self.assertIn("/*brute*/", verification.published_text(solution))
 
-    def test_results_still_land_when_the_draft_was_approved_first(self):
+    @override_settings(STANDARDIZATION_SUBTASK_PROGRAMS_PER_TASK=None)
+    def test_results_land_and_approval_waits_for_them(self):
+        # Review 7: approval waits for the subtask checks (as certification
+        # does), so the approved text is the published one.
         from judge.tasks.standardization import check_subtask_programs_task
 
         solution = self.draft()
-        review_proposal(solution, self.actor, DecisionAction.APPROVE)
+        with self.assertRaises(apply.StandardizationError):
+            review_proposal(solution, self.actor, DecisionAction.APPROVE)
         self.current()
         with mock.patch.object(
             verification, "check_candidate", side_effect=[partial(35), partial(70)]
@@ -62,8 +66,10 @@ class PublishedTextTest(editorial.SubtaskDraftMixin, autonomy.AutonomyBase):
             result = check_subtask_programs_task(solution.pk)
         self.assertEqual(result["kept"], 2)
         solution.refresh_from_db()
+        review_proposal(solution, self.actor, DecisionAction.APPROVE)
+        solution.refresh_from_db()
         self.assertEqual(solution.status, ProposalStatus.APPROVED)
-        self.assertIn("subtask_checks", solution.evidence_json)
+        self.assertIn("/*brute*/", verification.published_text(solution))
 
     def test_apply_publishes_the_judged_programs_and_stays_machine_work(self):
         solution = self.draft()

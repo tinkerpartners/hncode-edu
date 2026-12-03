@@ -22,6 +22,10 @@ INFRA_REASONS = {
     "provider:credentials",
     "provider:rate_limit",
 }
+# Whole-run outcomes the autopilot retries after its cool-down. A daily
+# budget cap clears by itself; a per-run, per-problem or total cap needs a
+# person to raise it, so those runs are parked for review instead.
+RETRY_REASONS = INFRA_REASONS | {"budget:day"}
 
 ISSUE_LABELS = {
     "source": "Đề bài, PDF/ảnh hoặc quy tắc chưa rõ",
@@ -219,11 +223,13 @@ def _keep_human_route(problem, group, version, batch):
     )
 
 
-def refresh_routes(problem, batch=None):
+def refresh_routes(problem, batch=None, *, report=None):
     """Materialize current exceptions, including fields never eligible to sweep.
 
     Do not overwrite model drafts or turn errors into compulsory manual review.
     The problem lock serializes route summaries with ordinary apply operations.
+    ``report`` reuses a readiness report the caller just computed (triage),
+    since classifying the statement and hashing the tests is the costly part.
     """
     from django.db import transaction
     from judge.standardization.readiness import source_readiness, save_readiness
@@ -233,7 +239,7 @@ def refresh_routes(problem, batch=None):
 
     with transaction.atomic():
         problem = Problem.objects.select_for_update().get(pk=problem.pk)
-        report = source_readiness(problem)
+        report = report or source_readiness(problem)
         whole = save_readiness(problem, report, batch)
         human = existing.human_groups(problem) if existing.protect_enabled() else set()
         latest = {}
@@ -242,13 +248,26 @@ def refresh_routes(problem, batch=None):
         ):
             latest.setdefault(p.field_group, p)
         # Teacher tags are only extended, so an open tag draft keeps its own
-        # route until it is applied or dropped.
-        human = {
+        # route until it is applied or dropped. A teacher's editorial or
+        # difficulty is never replaced automatically, but an AI draft for it
+        # that is still open (e.g. written before the teacher's work) stays
+        # visible for a person to apply or drop, instead of being orphaned.
+        open_over_human = {
             group
             for group in human
             if group in existing.PROTECTED_GROUPS
-            or latest.get(group) is None
-            or latest[group].status not in AWAITING_POLICY_STATUSES
+            and latest.get(group) is not None
+            and latest[group].status in OPEN_DRAFT_STATUSES
+        }
+        human = {
+            group
+            for group in human
+            if group not in open_over_human
+            and (
+                group in existing.PROTECTED_GROUPS
+                or latest.get(group) is None
+                or latest[group].status not in AWAITING_POLICY_STATUSES
+            )
         }
         for group in human:
             _keep_human_route(problem, group, report.fingerprint, batch)
@@ -316,6 +335,8 @@ def refresh_routes(problem, batch=None):
                 )
                 if review_error and review_error.get("identity") == context(owner):
                     reason = review_error["code"]
+            if group in open_over_human:
+                reason = "human_work_open_draft"
             if applied:
                 from judge.standardization.snapshot import capture_group
 
@@ -495,7 +516,7 @@ def record_run_outcome(batch):
             defaults={
                 "state": (
                     Route.State.RETRY_INFRA
-                    if reason in INFRA_REASONS or reason.startswith("provider:")
+                    if reason in RETRY_REASONS or reason.startswith("provider:")
                     else Route.State.DEFERRED_VERIFICATION
                 ),
                 "reason_code": reason,
