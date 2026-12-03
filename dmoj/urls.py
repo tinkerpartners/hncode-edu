@@ -2154,6 +2154,11 @@ urlpatterns = [
                 re_path(
                     r"sample/$", user.sample_import_users, name="import_users_sample"
                 ),
+                re_path(
+                    r"^sample_xlsx/$",
+                    user.sample_import_users_xlsx,
+                    name="import_users_sample_xlsx",
+                ),
             ]
         ),
     ),
