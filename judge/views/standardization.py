@@ -57,6 +57,13 @@ GROUP_ORDER = [
     FieldGroup.POINTS,
     FieldGroup.CONFIG,
 ]
+GROUP_LABELS = {
+    "content": "Đề",
+    "solution": "Hướng dẫn",
+    "tags": "Tag",
+    "points": "Độ khó",
+    "config": "Cấu hình",
+}
 REVIEW_ACTIONS = {"approve", "reject", "rework"}
 OPEN_STATUSES = (
     ProposalStatus.PENDING_REVIEW,
@@ -82,13 +89,29 @@ PHASES = {
     "needs_review": "Để riêng · chưa đủ kiểm chứng",
 }
 REASONS = {
-    "already_standard": "Đã đúng cấu hình chuẩn, giữ nguyên và xác minh bằng quy tắc.",
+    "already_standard": "Đã đúng chuẩn, giữ nguyên và xác minh bằng quy tắc.",
+    "human_standardized": "Đã được giáo viên chuẩn hoá; giữ nguyên, tự động không ghi đè.",
+    "pdf_statement_only": "Đề chỉ có trong PDF; cần chuyển sang Markdown trước khi chuẩn hoá tự động.",
+    "statement_needs_image": "Đề phụ thuộc hình ảnh; AI không đọc được ảnh nên để riêng.",
+    "statement_unreadable": "Đề lỗi mã hoá hoặc không đọc được.",
+    "ocr_uncertain": "Đề là PDF scan; chưa có OCR đáng tin cậy.",
+    "unreadable": "Không đọc được tệp đề.",
+    "broken_asset": "Ảnh hoặc tệp đề bị hỏng/không tìm thấy.",
     "content_preservation_unproven": "Bản đề chưa chứng minh được bảo toàn nội dung.",
     "editorial_verification_required": "Hướng dẫn chưa đạt kiểm chứng độc lập.",
     "tag_evidence_required": "Tag chưa đủ bằng chứng hoặc chưa ánh xạ được.",
     "rating_evidence_required": "Độ khó còn chênh lệch hoặc thiếu căn cứ.",
     "config_unresolved": "Chưa giải được cấu hình theo profile.",
     "policy_blocked": "Chờ policy, hạn mức áp dụng hoặc xử lý bản mới nhất.",
+    "subtask_programs_pending": "Code subtask đang chờ chấm; hướng dẫn chưa được xét áp dụng.",
+    "human_work_open_draft": "Giáo viên đã làm phần này; bản nháp AI còn mở, chỉ áp dụng nếu người duyệt chọn thay.",
+    "budget:day": "Hết ngân sách trong ngày; autopilot thử lại khi còn ngân sách.",
+    "budget:batch": "Lượt chạy chạm trần ngân sách; tăng trần hoặc chạy tay.",
+    "budget:problem": "Bài đã dùng hết ngân sách cho mỗi bài; tăng trần hoặc chạy tay.",
+    "budget:total": "Hết tổng ngân sách chuẩn hoá; cần tăng trần.",
+    "budget:reservation_overrun": "Có yêu cầu vượt mức dự trù; cần kiểm tra ngân sách.",
+    "budget:reservation_config": "Chưa cấu hình mức dự trù cho mô hình.",
+    "policy_not_evaluated": "Bản nháp có đủ bằng chứng ghi nhận; chưa có policy nào xét tự áp dụng phần này.",
     "test_manifest_missing": "Chưa có init.yml để kiểm tra bộ test đầy đủ.",
     "full_tests_missing": "Chưa có full test; pretest không đủ để xác minh.",
     "test_files_missing": "Thiếu tệp input/output được khai báo trong bộ test.",
@@ -126,6 +149,7 @@ REASONS = {
     "missing_code": "Model chưa trả mã nguồn.",
     "io_mismatch": "Code chưa dùng đúng tên tệp vào hoặc ra.",
     "workflow_error": "Tác vụ bị lỗi. Xem nhật ký worker hoặc chạy lại.",
+    "dispatch_failed": "Không gửi được lượt chạy vào hàng đợi (broker lỗi); tự chạy lại sau thời gian chờ.",
     "CE": "Code không biên dịch được.",
     "WA": "Code sai ít nhất một test.",
     "TLE": "Code vượt thời gian chạy.",
@@ -137,6 +161,11 @@ def _run_view(batch, problem=None):
     info = batch.counters_json or {}
     reason = info.get("reason", "")
     notes = [info[k] for k in ("config_note", "points_note") if info.get(k)]
+    if info.get("feedback_unused"):
+        notes.append(
+            "Góp ý làm lại chưa được dùng: lượt chạy dừng trước khi gọi AI "
+            f"({REASONS.get(info['feedback_unused'], info['feedback_unused'])})."
+        )
     reference_note = {
         "verified": "Code tham chiếu đã được chấm đủ điểm.",
         "not_verified": "Đã tìm code tham chiếu nhưng chưa có code đạt kiểm chứng.",
@@ -232,7 +261,10 @@ def _group_view(problem, proposal, can_see_source):
                 view["before_text"] = problem.solution.content
             except Exception:  # noqa: BLE001
                 view["before_text"] = ""
-            view["after_text"] = payload.get("content", "")
+            from judge.standardization.verification import published_text
+
+            # Reviewers see exactly what apply will publish.
+            view["after_text"] = published_text(proposal, problem)
             view["diff_html"] = _html_diff(view["before_text"], view["after_text"])
             view["code"] = payload.get("cpp_code", "")
         view["reference"] = (proposal.evidence_json or {}).get("reference")
@@ -385,6 +417,11 @@ def standardization_queue(request):
     recent_runs = list(
         StandardizationBatch.objects.filter(config_version=VERSION).order_by("-pk")[:12]
     )
+    from judge.standardization import autopilot, lessons
+    from judge.standardization.policy import prompt_version_gaps
+
+    autopilot_cfg = autopilot.config()
+    lesson_report = lessons.cached()
     active_problems = Problem.objects.in_bulk({r.id_from for r in recent_runs})
     return _no_store(
         render(
@@ -428,7 +465,20 @@ def standardization_queue(request):
                 "counts": counts,
                 "statuses": ProposalStatus.choices,
                 "groups": FieldGroup.choices,
+                "group_labels": GROUP_LABELS,
                 "group_order": GROUP_ORDER,
+                "autopilot": {
+                    "enabled": bool(autopilot_cfg["enabled"]),
+                    "auto_apply": bool(
+                        getattr(settings, "STANDARDIZATION_GUIDED_AUTO_APPLY", False)
+                    ),
+                    "rework_autorun": bool(
+                        getattr(settings, "STANDARDIZATION_REWORK_AUTORUN", False)
+                    ),
+                    "last": autopilot.status(),
+                    "version_gaps": prompt_version_gaps(),
+                },
+                "lessons": lesson_report,
                 "can_review": permissions.can_review_standardization(request.user),
                 "can_see_cost": permissions.can_view_standardization_cost(request.user),
             },
@@ -482,7 +532,10 @@ def standardization_problem(request, problem_id):
 
         complete = (
             route_summary.fingerprint == fingerprint(problem)
-            and solution_ok
+            and (
+                solution_ok
+                or "solution" in route_summary.details_json.get("human_groups", [])
+            )
             and route_summary.details_json.get("completed_source_hash")
             == compute_source_hash(problem)
         )
@@ -642,6 +695,39 @@ def standardization_action(request, proposal_id, action):
             if not permissions.can_review_standardization(user):
                 return HttpResponseForbidden()
             review_proposal(proposal, user.profile, DecisionAction(action), note=note)
+            if action == "rework":
+                from judge.standardization.guided import (
+                    FEEDBACK_GROUPS,
+                    requeue_after_rework,
+                )
+
+                run, created = requeue_after_rework(proposal, user.profile)
+                if proposal.field_group not in FEEDBACK_GROUPS:
+                    messages.info(
+                        request,
+                        "Phần này do quy tắc tạo nên góp ý không được gửi cho mô "
+                        "hình; hãy sửa trực tiếp hoặc sửa dữ liệu nguồn.",
+                    )
+                elif not note.strip():
+                    messages.info(
+                        request,
+                        "Không có ghi chú nên không có góp ý nào cho lượt sau.",
+                    )
+                elif created:
+                    messages.info(
+                        request, "Đã tạo lượt sửa theo góp ý; kết quả sẽ hiện ở đây."
+                    )
+                elif run:
+                    messages.info(
+                        request,
+                        "Bài đang có lượt chạy; góp ý được giữ lại cho lượt kế tiếp.",
+                    )
+                elif getattr(settings, "STANDARDIZATION_REWORK_AUTORUN", False):
+                    messages.info(
+                        request,
+                        "Chưa tạo được lượt sửa ngay (ngân sách, giới hạn lượt "
+                        "hoặc hàng đợi); góp ý được giữ lại cho lượt kế tiếp.",
+                    )
         elif action == "apply":
             if not permissions.can_apply_standardization(user):
                 return HttpResponseForbidden()
