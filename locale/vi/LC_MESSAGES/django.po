@@ -16762,11 +16762,11 @@ msgstr ""
 
 #: templates/user/import/index.html
 msgid ""
-"An existing username is updated instead of created. An empty password keeps "
-"the old one (new accounts get lqdoj)."
+"An existing username is updated instead of created. Always fill in a "
+"password for new accounts; an empty password keeps the old one."
 msgstr ""
-"Username đã có sẽ được cập nhật thay vì tạo mới. Để trống mật khẩu thì giữ "
-"mật khẩu cũ (tài khoản mới nhận mật khẩu lqdoj)."
+"Username đã có sẽ được cập nhật thay vì tạo mới. Luôn điền mật khẩu cho tài "
+"khoản mới; để trống mật khẩu thì tài khoản cũ giữ mật khẩu cũ."
 
 #: templates/user/import/index.html
 msgid "organizations: group slugs from the URL, separated by &."
@@ -16781,5 +16781,106 @@ msgid "Lock full name"
 msgstr "Không cho đổi tên hiển thị"
 
 #: templates/user/import/index.html
-msgid "(imported users cannot change their full name in their profile)"
-msgstr "(người dùng được nhập không tự sửa họ tên trong trang hồ sơ)"
+msgid ""
+"(imported users cannot change their full name in their profile; names locked "
+"earlier stay locked when this is unchecked, unlock them in the Profile admin)"
+msgstr ""
+"(người dùng được nhập không tự sửa họ tên trong trang hồ sơ; bỏ tích thì người "
+"đã bị khóa trước đó vẫn bị khóa, mở khóa trong trang quản trị Profile)"
+
+#: templates/user/import/index.html
+msgid "At most %(limit)d users per file."
+msgstr "Tối đa %(limit)d người dùng mỗi tệp."
+
+#: judge/tasks/import_users.py
+msgid "The file cannot be read. Save it again as .xlsx (Excel) or CSV UTF-8."
+msgstr "Không đọc được tệp. Hãy lưu lại dưới dạng .xlsx (Excel) hoặc CSV UTF-8."
+
+#: judge/tasks/import_users.py
+msgid ""
+"The file has more than %(limit)d users. Split it into several files of at "
+"most %(limit)d users and import them one by one."
+msgstr ""
+"Tệp có hơn %(limit)d người dùng. Hãy chia thành nhiều tệp, mỗi tệp tối đa "
+"%(limit)d người, rồi nhập lần lượt."
+
+#: judge/tasks/import_users.py
+msgid "row %(row)d (%(column)s)"
+msgstr "dòng %(row)d (%(column)s)"
+
+#: judge/tasks/import_users.py
+msgid ""
+"Some cells hold a date or a number that Excel has changed: %(cells)s. Format "
+"these columns as Text, type the values again and re-upload."
+msgstr ""
+"Một số ô là ngày tháng hoặc số đã bị Excel tự đổi: %(cells)s. Hãy định dạng "
+"các cột này là Text (Văn bản), gõ lại giá trị rồi tải lên lại."
+
+#: judge/tasks/import_users.py
+msgid "Required"
+msgstr "Bắt buộc"
+
+#: judge/tasks/import_users.py
+msgid "Recommended"
+msgstr "Nên có"
+
+#: judge/tasks/import_users.py
+msgid "Optional"
+msgstr "Không bắt buộc"
+
+#: judge/tasks/import_users.py
+msgid ""
+"Login name: unaccented letters, digits and _. An existing username is "
+"updated instead of created."
+msgstr ""
+"Tên đăng nhập: chữ cái không dấu, số, dấu _. Nếu đã có tài khoản này thì tài "
+"khoản sẽ được cập nhật."
+
+#: judge/tasks/import_users.py
+msgid ""
+"Password, kept exactly as typed. Always fill it in for new accounts; empty "
+"keeps the password of an existing account."
+msgstr ""
+"Mật khẩu, giữ nguyên như đã gõ. Luôn điền cho tài khoản mới; để trống thì tài "
+"khoản cũ giữ mật khẩu cũ."
+
+#: judge/tasks/import_users.py
+msgid "Full name, Vietnamese with accents is fine."
+msgstr "Họ và tên hiển thị, gõ tiếng Việt có dấu bình thường."
+
+#: judge/tasks/import_users.py
+msgid "School or unit."
+msgstr "Trường/đơn vị."
+
+#: judge/tasks/import_users.py
+msgid "Email address."
+msgstr "Địa chỉ email."
+
+#: judge/tasks/import_users.py
+msgid ""
+"Group slugs from the URL, several joined by &, for example lop10tin&clb-tin."
+msgstr "Mã nhóm (slug trong URL), nhiều nhóm nối bằng dấu &, ví dụ: lop10tin&clb-tin."
+
+#: judge/tasks/import_users.py
+msgid "Guide"
+msgstr "Hướng dẫn"
+
+#: judge/tasks/import_users.py
+msgid "Column"
+msgstr "Cột"
+
+#: judge/tasks/import_users.py
+msgid "Requirement"
+msgstr "Yêu cầu"
+
+#: judge/tasks/import_users.py
+msgid "Notes"
+msgstr "Ghi chú"
+
+#: judge/tasks/import_users.py
+msgid ""
+"Only the first sheet (users) is read. Keep the header row, delete the example "
+"row and fill in from row 2. Save as .xlsx."
+msgstr ""
+"Chỉ trang tính đầu tiên (users) được đọc. Giữ nguyên dòng tiêu đề, xóa dòng "
+"ví dụ rồi điền từ dòng 2. Lưu dưới dạng .xlsx."

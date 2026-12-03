@@ -91,9 +91,10 @@
       <p>{{ _('Excel (.xlsx) is recommended: Vietnamese names keep their accents. Only the first sheet is read.') }}</p>
       <ul>
         <li>{{ _('First row is the header: username, password, name, school, email, organizations. Only username is required.') }}</li>
-        <li>{{ _('An existing username is updated instead of created. An empty password keeps the old one (new accounts get lqdoj).') }}</li>
+        <li>{{ _('An existing username is updated instead of created. Always fill in a password for new accounts; an empty password keeps the old one.') }}</li>
         <li>{{ _('organizations: group slugs from the URL, separated by &.') }}</li>
         <li>{{ _('CSV files must be saved as "CSV UTF-8".') }}</li>
+        <li>{{ _('At most %(limit)d users per file.', limit=max_rows) }}</li>
       </ul>
     </div>
 
@@ -117,7 +118,7 @@
         <label>
           <input type="checkbox" id="lock_display_name" name="lock_display_name">
           {{ _('Lock full name') }}
-          <span class="note">{{ _('(imported users cannot change their full name in their profile)') }}</span>
+          <span class="note">{{ _('(imported users cannot change their full name in their profile; names locked earlier stay locked when this is unchecked, unlock them in the Profile admin)') }}</span>
         </label>
       </div>
       <button type="submit" id="confirm_button" class="btn">{{ _('Import Users') }}</button>

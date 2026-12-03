@@ -1,12 +1,13 @@
 import csv
+import datetime
 import io
 import re
 import unicodedata
-import zipfile
 
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.cache import cache
+from django.utils.translation import gettext as _
 
 from celery import shared_task
 from openpyxl import Workbook, load_workbook
@@ -25,9 +26,16 @@ descriptions = [
     "org1&org2&org3&... (can be empty - org slug in URL)",
 ]
 
-XLSX_MAX_ROWS = 5000
+MAX_ROWS = 5000
+# Stop scanning a sheet after this many empty rows in a row: formatting that
+# reaches far down makes openpyxl walk up to ~1M blank rows otherwise.
+XLSX_MAX_EMPTY_RUN = 1000
+MAX_REPORTED_PROBLEMS = 5
 
-# Example row and per-column help for the downloadable Excel sample.
+# Passwords are kept exactly as typed: no trimming, no Unicode normalisation.
+RAW_FIELDS = {"password"}
+
+# Example row for the downloadable Excel sample.
 xlsx_example = [
     "hs_nguyenvana",
     "MatKhau@123",
@@ -36,29 +44,26 @@ xlsx_example = [
     "an.nguyen@example.com",
     "lop10tin&clb-tin",
 ]
-xlsx_guide = [
-    (
-        "username",
-        "Bắt buộc",
-        "Tên đăng nhập: chỉ chữ cái không dấu, số, dấu _. "
-        "Nếu đã có tài khoản này thì tài khoản sẽ được cập nhật.",
-    ),
-    (
-        "password",
-        "Nên có",
-        "Mật khẩu. Để trống: tài khoản mới nhận mật khẩu lqdoj, "
-        "tài khoản cũ giữ mật khẩu cũ.",
-    ),
-    ("name", "Không bắt buộc", "Họ và tên hiển thị, gõ tiếng Việt có dấu bình thường."),
-    ("school", "Không bắt buộc", "Trường/đơn vị."),
-    ("email", "Không bắt buộc", "Địa chỉ email."),
-    (
-        "organizations",
-        "Không bắt buộc",
-        "Mã nhóm (slug trong URL), nhiều nhóm nối "
-        "bằng dấu &, ví dụ: lop10tin&clb-tin.",
-    ),
-]
+
+
+class ImportFileError(Exception):
+    """The uploaded file cannot be imported; the message is shown to the admin."""
+
+
+class _CellTypeError(Exception):
+    pass
+
+
+def _unreadable():
+    return ImportFileError(
+        _("The file cannot be read. Save it again as .xlsx (Excel) or CSV UTF-8.")
+    )
+
+
+def _clean_text(field, value):
+    if field in RAW_FIELDS:
+        return value
+    return unicodedata.normalize("NFC", value).strip()
 
 
 def _rows_to_dict(rows):
@@ -80,20 +85,31 @@ def _rows_to_dict(rows):
         for i in range(len(header)):
             if header[i] not in fields:
                 continue
-            cur_dict[header[i]] = row[i]
+            cur_dict[header[i]] = _clean_text(header[i], row[i])
         if cur_dict["username"]:
             res.append(cur_dict)
+            if len(res) > MAX_ROWS:
+                raise _too_many_rows()
     return res
+
+
+def _too_many_rows():
+    return ImportFileError(
+        _(
+            "The file has more than %(limit)d users. Split it into several "
+            "files of at most %(limit)d users and import them one by one."
+        )
+        % {"limit": MAX_ROWS}
+    )
 
 
 def _decode_csv(raw):
     # Excel saves "CSV UTF-8" with a BOM; plain "CSV" on Vietnamese Windows
-    # uses code page 1258. Try UTF-8 first so correct files stay exact.
+    # uses code page 1258 (tones as combining marks, composed later by NFC).
     try:
         return raw.decode("utf-8-sig")
     except UnicodeDecodeError:
-        # cp1258 stores tones as combining marks; compose them again.
-        return unicodedata.normalize("NFC", raw.decode("cp1258", errors="replace"))
+        return raw.decode("cp1258", errors="replace")
 
 
 def csv_to_dict(csv_file):
@@ -102,44 +118,112 @@ def csv_to_dict(csv_file):
 
 
 def _cell_to_str(value):
+    """Text of a cell as the admin typed it. Raises _CellTypeError for values
+    whose text Excel has already changed (dates, long or decimal numbers)."""
     if value is None:
         return ""
+    if isinstance(value, str):
+        return value
     if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, int):
         return str(value)
-    if isinstance(value, float) and value.is_integer():
-        # Numeric passwords/usernames typed in Excel come back as 123456.0.
-        return str(int(value))
-    return str(value).strip()
+    if isinstance(value, float):
+        # Numbers typed in a General cell come back as 123456.0. Beyond 15
+        # digits Excel has already lost precision, so the text is unknown.
+        if value.is_integer() and abs(value) < 1e15:
+            return str(int(value))
+        raise _CellTypeError
+    if isinstance(value, (datetime.date, datetime.time, datetime.timedelta)):
+        raise _CellTypeError
+    return str(value)
+
+
+def _is_empty(values):
+    return all(v is None or (isinstance(v, str) and not v.strip()) for v in values)
+
+
+def _read_sheet(sheet):
+    """(row number, values) for each non-empty row of the sheet."""
+    # Some generators write a stale <dimension>; in read-only mode openpyxl
+    # would then silently skip rows and columns outside it.
+    sheet.reset_dimensions()
+    rows = []
+    empty_run = 0
+    for number, values in enumerate(sheet.iter_rows(values_only=True), start=1):
+        if _is_empty(values):
+            empty_run += 1
+            if rows and empty_run >= XLSX_MAX_EMPTY_RUN:
+                break
+            continue
+        empty_run = 0
+        rows.append((number, values))
+        # Header plus MAX_ROWS users at most.
+        if len(rows) > MAX_ROWS + 1:
+            raise _too_many_rows()
+    return rows
 
 
 def xlsx_to_dict(xlsx_file):
-    """Read the first sheet of an .xlsx file. Returns [] if the file is not a
-    readable workbook or has no username column."""
+    """Read the first sheet of an .xlsx file. Returns [] if there is no
+    username column; raises ImportFileError for anything to show the admin."""
     try:
         workbook = load_workbook(xlsx_file, read_only=True, data_only=True)
-    except (zipfile.BadZipFile, KeyError, OSError, ValueError):
-        return []
+    except Exception:
+        raise _unreadable()
     try:
-        sheet = workbook.worksheets[0]
-        rows = []
-        width = None
-        for values in sheet.iter_rows(values_only=True):
-            row = [_cell_to_str(v) for v in values]
-            if width is None:
-                # Header decides the width; drop trailing empty header cells.
-                while row and not row[-1]:
-                    row.pop()
-                width = len(row)
-            else:
-                if not any(row):
-                    continue
-                row = (row + [""] * width)[:width]
-            rows.append(row)
-            if len(rows) > XLSX_MAX_ROWS:
-                break
-        return _rows_to_dict(rows)
+        rows = _read_sheet(workbook.worksheets[0])
+    except ImportFileError:
+        raise
+    except Exception:
+        raise _unreadable()
     finally:
         workbook.close()
+
+    if not rows:
+        return []
+    header_values = rows[0][1]
+    header = []
+    for value in header_values:
+        try:
+            header.append(_cell_to_str(value).strip())
+        except _CellTypeError:
+            header.append("")
+    while header and not header[-1]:
+        header.pop()
+    width = len(header)
+    known = [h.lower() in fields for h in header]
+
+    table = [header]
+    problems = []
+    for number, values in rows[1:]:
+        row = []
+        for i in range(width):
+            value = values[i] if i < len(values) else None
+            try:
+                row.append(_cell_to_str(value))
+            except _CellTypeError:
+                row.append("")
+                if known[i]:
+                    problems.append((number, header[i]))
+        table.append(row)
+
+    if problems:
+        shown = ", ".join(
+            _("row %(row)d (%(column)s)") % {"row": r, "column": c}
+            for r, c in problems[:MAX_REPORTED_PROBLEMS]
+        )
+        if len(problems) > MAX_REPORTED_PROBLEMS:
+            shown += ", …"
+        raise ImportFileError(
+            _(
+                "Some cells hold a date or a number that Excel has changed: "
+                "%(cells)s. Format these columns as Text, type the values "
+                "again and re-upload."
+            )
+            % {"cells": shown}
+        )
+    return _rows_to_dict(table)
 
 
 def file_to_dict(uploaded_file):
@@ -147,6 +231,38 @@ def file_to_dict(uploaded_file):
     if name.endswith(".xlsx"):
         return xlsx_to_dict(uploaded_file)
     return csv_to_dict(uploaded_file)
+
+
+def _xlsx_guide():
+    return [
+        (
+            "username",
+            _("Required"),
+            _(
+                "Login name: unaccented letters, digits and _. An existing "
+                "username is updated instead of created."
+            ),
+        ),
+        (
+            "password",
+            _("Recommended"),
+            _(
+                "Password, kept exactly as typed. Always fill it in for new "
+                "accounts; empty keeps the password of an existing account."
+            ),
+        ),
+        ("name", _("Optional"), _("Full name, Vietnamese with accents is fine.")),
+        ("school", _("Optional"), _("School or unit.")),
+        ("email", _("Optional"), _("Email address.")),
+        (
+            "organizations",
+            _("Optional"),
+            _(
+                "Group slugs from the URL, several joined by &, for example "
+                "lop10tin&clb-tin."
+            ),
+        ),
+    ]
 
 
 def sample_xlsx_bytes():
@@ -160,27 +276,31 @@ def sample_xlsx_bytes():
     for cell in sheet[1]:
         cell.font = header_font
         cell.fill = header_fill
-    # Keep usernames/passwords as text so Excel does not turn 0123 into 123.
-    for column in ("A", "B"):
+    # Every column as Text, so Excel keeps 0123, long numbers and dates as typed.
+    for column in "ABCDEF":
         for row in range(2, 1001):
             sheet[f"{column}{row}"].number_format = "@"
     for column, width in zip("ABCDEF", (20, 16, 26, 32, 28, 26)):
         sheet.column_dimensions[column].width = width
     sheet.freeze_panes = "A2"
 
-    guide = workbook.create_sheet("Huong dan")
-    guide.append(["Cột", "Yêu cầu", "Ghi chú"])
+    guide = workbook.create_sheet(str(_("Guide"))[:31])
+    guide.append([str(_("Column")), str(_("Requirement")), str(_("Notes"))])
     for cell in guide[1]:
         cell.font = Font(bold=True)
-    for row in xlsx_guide:
-        guide.append(list(row))
+    for row in _xlsx_guide():
+        guide.append([str(v) for v in row])
     guide.append([])
     guide.append(
         [
             "",
             "",
-            "Chỉ trang tính đầu tiên (users) được đọc. Giữ nguyên dòng tiêu đề, "
-            "xóa dòng ví dụ rồi điền từ dòng 2. Lưu dưới dạng .xlsx.",
+            str(
+                _(
+                    "Only the first sheet (users) is read. Keep the header row, "
+                    "delete the example row and fill in from row 2. Save as .xlsx."
+                )
+            ),
         ]
     )
     guide.column_dimensions["A"].width = 16
@@ -219,13 +339,12 @@ def import_users(self, users, profile_id=None, muted=True, lock_display_name=Fal
                     "is_active": True,
                 },
             )
-            profile, _ = Profile.objects.get_or_create(
+            profile, _profile_created = Profile.objects.get_or_create(
                 user=user,
                 defaults={
                     "language": Language.get_python3(),
                     "timezone": settings.DEFAULT_USER_TIME_ZONE,
                     "mute": muted,
-                    "lock_display_name": lock_display_name,
                 },
             )
 
@@ -234,7 +353,12 @@ def import_users(self, users, profile_id=None, muted=True, lock_display_name=Fal
             else:
                 cur_log += "Edit - "
                 profile.mute = muted
-                profile.lock_display_name = lock_display_name
+
+            # Only ever lock: re-importing without the option must not unlock
+            # names locked earlier (by an import or by hand in the admin).
+            if lock_display_name and not profile.lock_display_name:
+                profile.lock_display_name = True
+                cur_log += "Name locked - "
 
             if pwd:
                 user.set_password(pwd)

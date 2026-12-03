@@ -2,8 +2,11 @@
 "lock full name" option that stops imported users from renaming themselves.
 """
 
+import datetime
 import io
 import json
+import unicodedata
+import zipfile
 from unittest import mock
 
 from django.contrib.auth.models import User
@@ -29,6 +32,18 @@ def make_xlsx(rows):
     buffer = io.BytesIO()
     workbook.save(buffer)
     return buffer.getvalue()
+
+
+def rewrite_sheet(data, change):
+    """Rewrite xl/worksheets/sheet1.xml inside an .xlsx with change(bytes)."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as src, zipfile.ZipFile(out, "w") as dst:
+        for item in src.infolist():
+            content = src.read(item.filename)
+            if item.filename == "xl/worksheets/sheet1.xml":
+                content = change(content)
+            dst.writestr(item, content)
+    return out.getvalue()
 
 
 def make_user(username, **kw):
@@ -72,10 +87,67 @@ class ReadXlsxTest(TestCase):
         self.assertEqual(users[0]["name"], VN_NAME)
         self.assertEqual(users[0]["password"], "")
 
-    def test_missing_username_column_or_broken_file(self):
+    def test_missing_username_column(self):
         data = make_xlsx([["name"], [VN_NAME]])
         self.assertEqual(import_task.xlsx_to_dict(io.BytesIO(data)), [])
-        self.assertEqual(import_task.xlsx_to_dict(io.BytesIO(b"not a zip")), [])
+
+    def test_broken_files_raise_readable_error(self):
+        with self.assertRaises(import_task.ImportFileError):
+            import_task.xlsx_to_dict(io.BytesIO(b"not a zip"))
+        # A valid zip whose sheet XML is broken.
+        data = rewrite_sheet(
+            make_xlsx([["username"], ["hs01"]]), lambda xml: xml[: len(xml) // 2]
+        )
+        with self.assertRaises(import_task.ImportFileError):
+            import_task.xlsx_to_dict(io.BytesIO(data))
+
+    def test_stale_dimension_does_not_drop_rows(self):
+        rows = [["username", "name", "email"]]
+        rows += [[f"hs{i}", VN_NAME, f"hs{i}@x.com"] for i in range(30)]
+        data = rewrite_sheet(
+            make_xlsx(rows),
+            lambda xml: xml.replace(
+                b'<dimension ref="A1:C31"/>', b'<dimension ref="A1:A2"/>'
+            ),
+        )
+        users = import_task.xlsx_to_dict(io.BytesIO(data))
+        self.assertEqual(len(users), 30)
+        self.assertEqual(users[-1]["email"], "hs29@x.com")
+
+    def test_too_many_rows_is_an_error_not_a_cut(self):
+        data = make_xlsx([["username"]] + [[f"hs{i}"] for i in range(4)])
+        with mock.patch.object(import_task, "MAX_ROWS", 3):
+            with self.assertRaises(import_task.ImportFileError):
+                import_task.xlsx_to_dict(io.BytesIO(data))
+            with self.assertRaises(import_task.ImportFileError):
+                import_task.csv_to_dict(io.BytesIO(b"username\na\nb\nc\nd\n"))
+        self.assertEqual(len(import_task.xlsx_to_dict(io.BytesIO(data))), 4)
+
+    def test_long_blank_tail_stops_scanning(self):
+        rows = [["username"], ["hs01"]] + [[None]] * 5 + [["hs02"]]
+        with mock.patch.object(import_task, "XLSX_MAX_EMPTY_RUN", 3):
+            users = import_task.xlsx_to_dict(io.BytesIO(make_xlsx(rows)))
+        self.assertEqual([u["username"] for u in users], ["hs01"])
+
+    def test_password_kept_exactly(self):
+        data = make_xlsx([["username", "password"], ["hs01", " a b "]])
+        users = import_task.xlsx_to_dict(io.BytesIO(data))
+        self.assertEqual(users[0]["password"], " a b ")
+
+    def test_date_or_long_number_cell_is_reported(self):
+        for bad in (datetime.datetime(2010, 2, 1), 12345678901234567.0, 3.5):
+            data = make_xlsx([["username", "password"], ["hs01", "x"], ["hs02", bad]])
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(import_task.ImportFileError, "3"):
+                    import_task.xlsx_to_dict(io.BytesIO(data))
+
+    def test_decomposed_names_are_normalized(self):
+        nfd = unicodedata.normalize("NFD", VN_NAME)
+        data = make_xlsx([["username", "name"], ["hs01", nfd]])
+        self.assertEqual(import_task.xlsx_to_dict(io.BytesIO(data))[0]["name"], VN_NAME)
+        csv_data = f"username,name\nhs01,{nfd}\n".encode()
+        users = import_task.csv_to_dict(io.BytesIO(csv_data))
+        self.assertEqual(users[0]["name"], VN_NAME)
 
     def test_sample_has_header_and_guide(self):
         workbook = load_workbook(io.BytesIO(import_task.sample_xlsx_bytes()))
@@ -83,7 +155,7 @@ class ReadXlsxTest(TestCase):
         header = [c.value for c in users_sheet[1]]
         self.assertEqual(header, import_task.fields)
         self.assertEqual(users_sheet["C2"].value, "Nguyễn Văn An")
-        self.assertIn("Huong dan", workbook.sheetnames)
+        self.assertEqual(len(workbook.sheetnames), 2)
         # The sample itself is a valid import file.
         users = import_task.xlsx_to_dict(io.BytesIO(import_task.sample_xlsx_bytes()))
         self.assertEqual(users[0]["name"], "Nguyễn Văn An")
@@ -129,11 +201,21 @@ class ImportTaskLockTest(TestCase):
             Profile.objects.get(user__username="lock_off").lock_display_name
         )
 
-    def test_existing_user_follows_option(self):
+    def test_existing_user_gets_locked(self):
         make_user("lock_old")
         run_import([self.row("lock_old")], lock_display_name=True)
         self.assertTrue(
             Profile.objects.get(user__username="lock_old").lock_display_name
+        )
+
+    def test_reimport_without_option_keeps_lock(self):
+        make_user("lock_keep")
+        Profile.objects.filter(user__username="lock_keep").update(
+            lock_display_name=True
+        )
+        run_import([self.row("lock_keep")], lock_display_name=False)
+        self.assertTrue(
+            Profile.objects.get(user__username="lock_keep").lock_display_name
         )
 
 
@@ -168,6 +250,15 @@ class ImportViewsTest(TestCase):
         ).json()
         self.assertTrue(body["done"])
         self.assertEqual(body["data"][0]["name"], VN_NAME)
+
+    def test_preview_reports_file_errors(self):
+        self.client.force_login(self.root)
+        upload = SimpleUploadedFile("ds.xlsx", b"not a zip", content_type=XLSX_TYPE)
+        body = self.client.post(
+            reverse("import_users_post_file"), {"csv_file": upload}
+        ).json()
+        self.assertFalse(body["done"])
+        self.assertIn("cannot be read", body["msg"])
 
     def test_sample_xlsx_requires_superuser(self):
         self.client.force_login(self.normal)

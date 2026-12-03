@@ -623,6 +623,7 @@ class ImportUsersView(TitleMixin, TemplateView):
         if self.request.user.is_authenticated and self.request.user.is_superuser:
             cache_key = f"import_users_log_{self.request.profile.id}"
             context["import_log"] = cache.get(cache_key)
+        context["max_rows"] = import_users.MAX_ROWS
         return context
 
     def get(self, *args, **kwargs):
@@ -637,7 +638,10 @@ def import_users_post_file(request):
     uploaded = request.FILES.get("csv_file")
     if uploaded is None:
         return HttpResponseBadRequest()
-    users = import_users.file_to_dict(uploaded)
+    try:
+        users = import_users.file_to_dict(uploaded)
+    except import_users.ImportFileError as e:
+        return JsonResponse({"done": False, "msg": str(e)})
 
     if not users:
         return JsonResponse(
