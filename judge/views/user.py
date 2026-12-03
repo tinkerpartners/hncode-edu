@@ -640,6 +640,7 @@ def import_users_post_file(request):
         return HttpResponseBadRequest()
     try:
         users = import_users.file_to_dict(uploaded)
+        import_users.check_new_users_have_passwords(users)
     except import_users.ImportFileError as e:
         return JsonResponse({"done": False, "msg": str(e)})
 

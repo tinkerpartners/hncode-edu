@@ -16755,18 +16755,18 @@ msgstr ""
 #: templates/user/import/index.html
 msgid ""
 "First row is the header: username, password, name, school, email, "
-"organizations. Only username is required."
+"organizations. Only username and password are required."
 msgstr ""
 "Dòng đầu là tiêu đề: username, password, name (họ tên), school (trường), "
-"email, organizations (nhóm). Chỉ username là bắt buộc."
+"email, organizations (nhóm). Chỉ username và password là bắt buộc."
 
 #: templates/user/import/index.html
 msgid ""
-"An existing username is updated instead of created. Always fill in a "
-"password for new accounts; an empty password keeps the old one."
+"An existing username is updated instead of created. New accounts must have a "
+"password; for an existing account an empty password keeps the old one."
 msgstr ""
-"Username đã có sẽ được cập nhật thay vì tạo mới. Luôn điền mật khẩu cho tài "
-"khoản mới; để trống mật khẩu thì tài khoản cũ giữ mật khẩu cũ."
+"Username đã có sẽ được cập nhật thay vì tạo mới. Tài khoản mới bắt buộc có "
+"mật khẩu; tài khoản đã có để trống mật khẩu thì giữ mật khẩu cũ."
 
 #: templates/user/import/index.html
 msgid "organizations: group slugs from the URL, separated by &."
@@ -16821,8 +16821,8 @@ msgid "Required"
 msgstr "Bắt buộc"
 
 #: judge/tasks/import_users.py
-msgid "Recommended"
-msgstr "Nên có"
+msgid "Required for new accounts"
+msgstr "Bắt buộc với tài khoản mới"
 
 #: judge/tasks/import_users.py
 msgid "Optional"
@@ -16838,11 +16838,11 @@ msgstr ""
 
 #: judge/tasks/import_users.py
 msgid ""
-"Password, kept exactly as typed. Always fill it in for new accounts; empty "
-"keeps the password of an existing account."
+"Password, kept exactly as typed. Required for new accounts; empty keeps the "
+"password of an existing account."
 msgstr ""
-"Mật khẩu, giữ nguyên như đã gõ. Luôn điền cho tài khoản mới; để trống thì tài "
-"khoản cũ giữ mật khẩu cũ."
+"Mật khẩu, giữ nguyên như đã gõ. Bắt buộc với tài khoản mới; tài khoản đã có "
+"để trống thì giữ mật khẩu cũ."
 
 #: judge/tasks/import_users.py
 msgid "Full name, Vietnamese with accents is fine."
@@ -16884,3 +16884,11 @@ msgid ""
 msgstr ""
 "Chỉ trang tính đầu tiên (users) được đọc. Giữ nguyên dòng tiêu đề, xóa dòng "
 "ví dụ rồi điền từ dòng 2. Lưu dưới dạng .xlsx."
+
+#: judge/tasks/import_users.py
+msgid ""
+"New accounts need a password: %(users)s. Fill in the password column for "
+"them and re-upload."
+msgstr ""
+"Tài khoản mới cần có mật khẩu: %(users)s. Hãy điền cột password cho các tài "
+"khoản này rồi tải lên lại."

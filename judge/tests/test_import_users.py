@@ -219,6 +219,28 @@ class ImportTaskLockTest(TestCase):
         )
 
 
+class ImportTaskPasswordTest(TestCase):
+    fixtures = ["language_small"]
+
+    def row(self, username, password):
+        row = {f: "" for f in import_task.fields}
+        row.update(username=username, password=password, name=VN_NAME)
+        return row
+
+    def test_new_account_without_password_is_skipped(self):
+        count = run_import([self.row("pw_missing", ""), self.row("pw_given", "abc")])
+        self.assertEqual(count, 1)
+        self.assertFalse(User.objects.filter(username="pw_missing").exists())
+        self.assertTrue(User.objects.get(username="pw_given").check_password("abc"))
+
+    def test_existing_account_keeps_password_when_empty(self):
+        make_user("pw_old")  # password "pw"
+        run_import([self.row("pw_old", "")])
+        user = User.objects.get(username="pw_old")
+        self.assertTrue(user.check_password("pw"))
+        self.assertEqual(user.first_name, VN_NAME)
+
+
 @override_settings(LANGUAGE_CODE="en")
 class ImportViewsTest(TestCase):
     fixtures = ["language_small"]
@@ -230,7 +252,7 @@ class ImportViewsTest(TestCase):
 
     def test_preview_accepts_xlsx(self):
         self.client.force_login(self.root)
-        data = make_xlsx([["username", "name"], ["hs01", VN_NAME]])
+        data = make_xlsx([["username", "password", "name"], ["hs01", "pw", VN_NAME]])
         upload = SimpleUploadedFile("ds.xlsx", data, content_type=XLSX_TYPE)
         response = self.client.post(
             reverse("import_users_post_file"), {"csv_file": upload}
@@ -243,13 +265,31 @@ class ImportViewsTest(TestCase):
     def test_preview_still_accepts_csv(self):
         self.client.force_login(self.root)
         upload = SimpleUploadedFile(
-            "ds.csv", f"username,name\nhs01,{VN_NAME}\n".encode("utf-8-sig")
+            "ds.csv",
+            f"username,password,name\nhs01,pw,{VN_NAME}\n".encode("utf-8-sig"),
         )
         body = self.client.post(
             reverse("import_users_post_file"), {"csv_file": upload}
         ).json()
         self.assertTrue(body["done"])
         self.assertEqual(body["data"][0]["name"], VN_NAME)
+
+    def preview_csv(self, text):
+        self.client.force_login(self.root)
+        upload = SimpleUploadedFile("ds.csv", text.encode())
+        return self.client.post(
+            reverse("import_users_post_file"), {"csv_file": upload}
+        ).json()
+
+    def test_preview_rejects_new_account_without_password(self):
+        body = self.preview_csv("username,password\nhs_new,\nhs_ok,pw\n")
+        self.assertFalse(body["done"])
+        self.assertIn("hs_new", body["msg"])
+        self.assertNotIn("hs_ok", body["msg"])
+
+    def test_preview_allows_existing_account_without_password(self):
+        body = self.preview_csv("username,password\nimport_normal,\n")
+        self.assertTrue(body["done"])
 
     def test_preview_reports_file_errors(self):
         self.client.force_login(self.root)

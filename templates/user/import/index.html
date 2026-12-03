@@ -90,8 +90,8 @@
     <div class="import-help">
       <p>{{ _('Excel (.xlsx) is recommended: Vietnamese names keep their accents. Only the first sheet is read.') }}</p>
       <ul>
-        <li>{{ _('First row is the header: username, password, name, school, email, organizations. Only username is required.') }}</li>
-        <li>{{ _('An existing username is updated instead of created. Always fill in a password for new accounts; an empty password keeps the old one.') }}</li>
+        <li>{{ _('First row is the header: username, password, name, school, email, organizations. Only username and password are required.') }}</li>
+        <li>{{ _('An existing username is updated instead of created. New accounts must have a password; for an existing account an empty password keeps the old one.') }}</li>
         <li>{{ _('organizations: group slugs from the URL, separated by &.') }}</li>
         <li>{{ _('CSV files must be saved as "CSV UTF-8".') }}</li>
         <li>{{ _('At most %(limit)d users per file.', limit=max_rows) }}</li>

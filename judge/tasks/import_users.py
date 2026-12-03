@@ -226,6 +226,30 @@ def xlsx_to_dict(xlsx_file):
     return _rows_to_dict(table)
 
 
+def check_new_users_have_passwords(users):
+    """New accounts must come with a password; there is no default one.
+    Existing accounts may leave it empty to keep their current password."""
+    missing = [u["username"] for u in users if not u["password"]]
+    if not missing:
+        return
+    existing = set(
+        User.objects.filter(username__in=missing).values_list("username", flat=True)
+    )
+    new = [name for name in missing if name not in existing]
+    if not new:
+        return
+    shown = ", ".join(new[:MAX_REPORTED_PROBLEMS])
+    if len(new) > MAX_REPORTED_PROBLEMS:
+        shown += ", …"
+    raise ImportFileError(
+        _(
+            "New accounts need a password: %(users)s. Fill in the password "
+            "column for them and re-upload."
+        )
+        % {"users": shown}
+    )
+
+
 def file_to_dict(uploaded_file):
     name = (getattr(uploaded_file, "name", "") or "").lower()
     if name.endswith(".xlsx"):
@@ -245,10 +269,10 @@ def _xlsx_guide():
         ),
         (
             "password",
-            _("Recommended"),
+            _("Required for new accounts"),
             _(
-                "Password, kept exactly as typed. Always fill it in for new "
-                "accounts; empty keeps the password of an existing account."
+                "Password, kept exactly as typed. Required for new accounts; "
+                "empty keeps the password of an existing account."
             ),
         ),
         ("name", _("Optional"), _("Full name, Vietnamese with accents is fine.")),
@@ -333,6 +357,10 @@ def import_users(self, users, profile_id=None, muted=True, lock_display_name=Fal
 
             cur_log += username + ": "
             pwd = row["password"]
+            if not pwd and not User.objects.filter(username=username).exists():
+                log += cur_log + "Missing password for a new account, skipped\n"
+                progress.did(1)
+                continue
             user, created = User.objects.get_or_create(
                 username=username,
                 defaults={
@@ -362,9 +390,6 @@ def import_users(self, users, profile_id=None, muted=True, lock_display_name=Fal
 
             if pwd:
                 user.set_password(pwd)
-            elif created:
-                user.set_password("lqdoj")
-                cur_log += "Missing password, set password = lqdoj - "
 
             if "name" in row.keys() and row["name"]:
                 user.first_name = row["name"]
