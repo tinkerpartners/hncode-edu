@@ -205,7 +205,10 @@ def _upsert_proposal(
             problem=prepared.problem,
             field_group=group,
             step=prepared.step,
-            prompt_version=prompts.PROMPT_VERSION,
+            prompt_version=prompts.prompt_version(
+                group,
+                guided=prepared.step in GUIDED_STEPS or prepared.guided_content,
+            ),
             dedupe_key=key,
             status=status,
             **fields,
@@ -268,8 +271,9 @@ def prepare(
             step,
             reference_key,
         )
+    version = prompts.request_version(STEP_GROUPS[step], guided=guided)
     keys = {
-        group: dedupe_key(problem.pk, key_context, group, step, prompts.PROMPT_VERSION)
+        group: dedupe_key(problem.pk, key_context, group, step, version)
         for group in STEP_GROUPS[step]
     }
     prepared = Prepared(
@@ -856,6 +860,7 @@ SUBTASK_GUIDE = {
         "complexity": {"type": "string"},
         "cpp_code": {"type": "string"},
         "is_full": {"type": "boolean"},
+        "includes": {"type": "array", "maxItems": 8, "items": {"type": "integer"}},
     },
     "required": [
         "title",
@@ -865,6 +870,7 @@ SUBTASK_GUIDE = {
         "complexity",
         "cpp_code",
         "is_full",
+        "includes",
     ],
     "additionalProperties": False,
 }

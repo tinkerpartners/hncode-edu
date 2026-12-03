@@ -176,15 +176,28 @@ HOUSEKEEPING_CURSOR_KEY = "standardization:housekeeping:cursor"
 
 
 def enqueue_subtask_check(proposal_id):
-    """Queue the subtask check unless one is already queued or running."""
+    """Queue the subtask check unless one is already queued or running.
+
+    Never raises: it runs after a verification row is saved (in-run check,
+    Verify button, reconcile, policy sweep), and a broker hiccup must not turn
+    that passed verification into an error. The housekeeping sweep queues
+    missing checks again. Returns True when sent, False when one is already
+    queued, None when the broker refused it.
+    """
     timeout = getattr(settings, "STANDARDIZATION_SUBTASK_JUDGE_TIMEOUT", 600)
     if not cache.add(SUBTASK_QUEUED_KEY.format(proposal_id), 1, 8 * (timeout + 120)):
         return False
     try:
         check_subtask_programs_task.apply_async(args=[proposal_id], **_queue_kwargs())
-    except Exception:
+    except Exception:  # noqa: BLE001 - broker down; the sweep retries
         cache.delete(SUBTASK_QUEUED_KEY.format(proposal_id))
-        raise
+        logger.warning(
+            "could not queue the subtask check of proposal %s; housekeeping "
+            "will retry",
+            proposal_id,
+            exc_info=True,
+        )
+        return None
     return True
 
 
@@ -236,7 +249,8 @@ def _check_subtasks(proposal):
             failure = record_subtask_check_error(proposal, exc)
             return {"proposal": proposal_id, "error": failure}
         if checks is None:
-            return {"proposal": proposal_id, "skipped": "draft_changed"}
+            # The draft moved on, or the tests were replaced while judging.
+            return {"proposal": proposal_id, "skipped": "draft_or_tests_changed"}
         return {"proposal": proposal_id, "kept": sum(c["ok"] for c in checks.values())}
     finally:
         cache.delete(lock)
@@ -274,18 +288,24 @@ def standardization_housekeeping(limit=50):
     for proposal in window:
         if len(queued) >= limit:
             break
-        last = proposal.pk
         if (
             subtask_programs(proposal)
             and subtask_checks_needed(proposal)
             and current_full_verification(proposal)
-            and enqueue_subtask_check(proposal.pk)
         ):
-            queued.append(proposal.pk)
+            sent = enqueue_subtask_check(proposal.pk)
+            if sent is None:
+                break  # broker down: resume here next time, skip nothing
+            if sent:
+                queued.append(proposal.pk)
+        last = proposal.pk
     if last is not None:
         cache.set(HOUSEKEEPING_CURSOR_KEY, last, None)
+    from judge.standardization.guided import reap_stale_runs
+
+    reaped = reap_stale_runs()
     refresh_cache()
-    return {"subtask_checks_queued": queued}
+    return {"subtask_checks_queued": queued, "stale_runs_closed": reaped}
 
 
 @shared_task

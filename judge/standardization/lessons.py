@@ -9,7 +9,8 @@ ledger). Two uses:
   rescuing failed drafts no longer costs money on every run.
 
 Prompts are never rewritten automatically: a prompt change must carry a new
-``PROMPT_VERSION`` so calibration, dedupe and policies stay meaningful.
+version of that group in ``prompts`` so calibration, dedupe and policies
+stay meaningful.
 """
 
 from collections import Counter, defaultdict
@@ -86,6 +87,14 @@ def _failure(proposal):
     return (row.details_json or {}).get("reason") or row.level
 
 
+OUTCOME_BY_STEP = {
+    GUIDED_REFERENCE: "reference",
+    GUIDED_LUNA: "first_pass",
+    GUIDED_REPAIR: "rescued_by_repair",
+    GUIDED_SOL: "rescued_by_sol",
+}
+
+
 def solution_funnel(since):
     """Per run: did the first draft pass, or which retry rescued it?"""
     attempts = defaultdict(list)
@@ -106,7 +115,7 @@ def solution_funnel(since):
     for rows in attempts.values():
         funnel["runs"] += 1
         outcome = "unresolved"
-        for index, proposal in enumerate(rows):
+        for proposal in rows:
             ok = _passed(proposal)
             stats = by_model[f"{proposal.step} · {proposal.model or 'rules'}"]
             stats["drafts"] += 1
@@ -114,14 +123,9 @@ def solution_funnel(since):
             if not ok and _failure(proposal):
                 failures[_failure(proposal)] += 1
             if ok:
-                if proposal.step == GUIDED_REFERENCE:
-                    outcome = "reference"
-                elif index == 0:
-                    outcome = "first_pass"
-                elif proposal.step == GUIDED_SOL:
-                    outcome = "rescued_by_sol"
-                else:
-                    outcome = "rescued_by_repair"
+                # By the kind of attempt, not its position: a first model
+                # draft after a failed reference program is still a first pass.
+                outcome = OUTCOME_BY_STEP.get(proposal.step, "rescued_by_repair")
                 break
         funnel[outcome] += 1
         if any(p.step == GUIDED_SOL for p in rows):
@@ -277,7 +281,7 @@ def recommend(report):
                 {
                     "code": "prompt_review",
                     "text": f"Nhóm {group}: chỉ {stats['approval_rate']:.0%} được chấp nhận trên "
-                    f"{reviewed} lượt. Xem các góp ý gần đây để sửa prompt (tăng PROMPT_VERSION).",
+                    f"{reviewed} lượt. Xem các góp ý gần đây để sửa prompt (tăng phiên bản prompt của nhóm đó).",
                 }
             )
     failures = report["judge_failures"]

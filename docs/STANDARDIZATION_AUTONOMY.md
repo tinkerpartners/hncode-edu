@@ -30,7 +30,7 @@ Khi chưa có policy nào xét một đề xuất (tự áp dụng đang tắt h
 
 - Khi bấm **Yêu cầu làm lại** có ghi chú trên Hướng dẫn/Tag/Độ khó, ghi chú được đưa vào lượt chạy kế tiếp dưới mục `REVIEWER FEEDBACK`, kể cả ở các lượt sửa sau khi chấm sai. Prompt yêu cầu không làm trái đề và quy tắc chấm.
 - Chỉ ghi chú trên Hướng dẫn/Tag/Độ khó được dùng. Mỗi ghi chú được **tiếp nhận một lần**: khi một lượt chạy được xếp cho nó (đánh dấu `feedback_run`), nó không kích hoạt thêm lượt nào, dù lượt đó kết thúc thế nào. Bài đang có lượt chạy thì ghi chú được giữ cho lượt kế tiếp.
-- `STANDARDIZATION_REWORK_AUTORUN = True`: bấm Yêu cầu làm lại sẽ tự tạo **một** lượt chạy mới (giữ nguyên tùy chọn Sol và trần ngân sách của lượt cũ; không đụng đề/cấu hình). Bấm lại khi lượt đang chạy không tạo lượt trùng.
+- `STANDARDIZATION_REWORK_AUTORUN = True`: bấm Yêu cầu làm lại sẽ tự tạo **một** lượt chạy mới (giữ nguyên tùy chọn Sol và trần ngân sách của lượt cũ; không đụng đề/cấu hình). Bấm lại khi lượt đang chạy không tạo lượt trùng. Cùng công tắc này quyết định autopilot có nhận các góp ý còn chờ hay không: **tắt** (mặc định) thì không lượt nào được tạo chỉ vì góp ý, kể cả khi autopilot bật; một lượt chạy vì lý do khác (dữ liệu đổi, thử lại, chạy tay) vẫn mang góp ý đang chờ tới model.
 - Bản nháp mới vẫn đi qua chấm thật và mọi cửa kiểm tra như cũ.
 
 ### 2.3 Tự chạy theo lịch (`autopilot.py`)
@@ -115,7 +115,7 @@ python manage.py standardize_autopilot survey --limit 25000 --rows /tmp/survey-f
 
 Trên 255 bài QA: 119 để riêng (68 thiếu bộ test, 16 thiếu đề, 11 chỉ PDF, 7 mâu thuẫn hợp đồng chấm, 6 đề ảnh, 6 cần luồng chuyên biệt, 3 PDF scan, 2 PDF lỗi), 136 cần AI. Đối chiếu lịch sử: 9 bài đề chỉ ở PDF và 1 bài có hình từng được AI giải AC; với mặc định mới chúng được để riêng.
 
-### 2.6 Hướng dẫn theo mẫu của chủ dự án (`std_prompts_v6`)
+### 2.6 Hướng dẫn theo mẫu của chủ dự án (Hướng dẫn: `std_prompts_v7`)
 
 Luồng guided dùng mẫu 4 phần: **1. Tóm tắt đề bài** (toán học hoá + bảng subtask), **2. Đánh giá độ khó** (ước lượng thang Codeforces, kèm khoảng và lý do), **3. Phân tích thuật toán** (nhận xét, từng subtask từ đơn giản đến đầy đủ, rồi lời giải đầy đủ có Thuật toán / Tính đúng / Độ phức tạp / Trường hợp biên), **4. Mã nguồn C++** (code subtask đã chấm đạt, rồi code đầy đủ). Bước `draft_solution_v1` cũ giữ prompt cũ.
 
@@ -125,19 +125,19 @@ Luồng guided dùng mẫu 4 phần: **1. Tóm tắt đề bài** (toán học h
 |---|---|---|
 | Dựa vào code AC của admin / tài khoản khác | Code tác giả (`Solution Codes`), rồi, nếu bật `STANDARDIZATION_STAFF_SUBMISSION_REFERENCES` (mặc định tắt), bài nộp AC đủ điểm của tác giả/curator/admin mà actor xem được; **không** dùng bài của học sinh | Code tham chiếu được gắn nguyên văn vào hướng dẫn; bài học sinh không viết để chia sẻ. Mọi tham chiếu đều được chấm lại trên bộ test hiện hành, nhãn AC cũ không đủ |
 | Code cho **từng** subtask | Chỉ viết khi thuật toán khác subtask trước và khác lời giải đầy đủ; subtask cuối dùng code đầy đủ | Tránh nhân đôi token và code trùng lặp |
-| (không có) | Mỗi code subtask được **chấm thật** sau khi code đầy đủ đạt (tác vụ riêng, thời hạn `STANDARDIZATION_SUBTASK_JUDGE_TIMEOUT` = 600 s). Nhóm test khớp 1–1 với subtask: phải qua trọn nhóm của subtask đó; không khớp: phải đạt tổng % cộng dồn từ subtask 1 tới nó. CE / lỗi máy chấm không tính. Bản nháp không bao giờ chứa code subtask chưa chấm | Không đăng code chưa kiểm chứng cho học sinh |
+| (không có) | Mỗi code subtask được **chấm thật** sau khi code đầy đủ đạt (tác vụ riêng, thời hạn `STANDARDIZATION_SUBTASK_JUDGE_TIMEOUT` = 600 s). Nhóm test khớp 1–1 với subtask: phải qua trọn nhóm của subtask đó; không khớp: phải đạt tổng % của subtask đó cộng các subtask nó bao hàm (model khai `includes`; subtask lồng nhau bao hàm các subtask nhỏ hơn, subtask độc lập như "mọi $a_i$ bằng nhau" chỉ cần % của chính nó). CE / lỗi máy chấm không tính. Bản nháp không bao giờ chứa code subtask chưa chấm | Không đăng code chưa kiểm chứng cho học sinh |
 | (không có mục tính đúng) | Thêm "Tính đúng" ngắn | Là căn cứ người duyệt và phản biện độc lập dùng; AC chỉ chứng minh code |
 | Bảng subtask | Chép nguyên ràng buộc và % từ đề; không có subtask thì không bịa | Đề không có subtask: trình bày ngây thơ → tối ưu trong phần thuật toán |
 | Độ khó | Hiển thị "ước lượng", ẩn khi model báo thiếu căn cứ | Không phải rating chính thức |
 | Tối ưu I/O | Giữ, cộng thêm hợp đồng I/O từ máy chấm (tên tệp chính xác) | Bài nhập xuất tệp |
 
-Bước chấm được móc vào `record_candidate`, nên chạy cho mọi đường kiểm chứng (trong lượt, nút "Kiểm chứng", kết quả về muộn, policy), mỗi hướng dẫn một lần. Policy chờ có kết quả chấm; tắt `STANDARDIZATION_VERIFY_SUBTASK_CODE` thì code subtask bị bỏ khỏi hướng dẫn và policy không phải chờ. Hướng dẫn không in tag; khi Points của bài được giữ, hướng dẫn ghi "độ khó hiện tại của bài" thay cho ước lượng của AI. Đổi prompt nên phiên bản hiện hành là `std_prompts_v7` (v6 thêm mẫu 4 phần, v7 thêm cờ `is_full`); policy cần thêm phiên bản này vào `prompt_versions_json`.
+Bước chấm được móc vào `record_candidate`, nên chạy cho mọi đường kiểm chứng (trong lượt, nút "Kiểm chứng", kết quả về muộn, policy), mỗi hướng dẫn một lần. Policy chờ có kết quả chấm; tắt `STANDARDIZATION_VERIFY_SUBTASK_CODE` thì code subtask bị bỏ khỏi hướng dẫn và policy không phải chờ. Hướng dẫn không in tag; khi Points của bài được giữ, hướng dẫn ghi "độ khó hiện tại của bài" thay cho ước lượng của AI. Phiên bản prompt tính **theo nhóm**: chỉ bản nháp **Hướng dẫn** của luồng guided mang `std_prompts_v7` (v6 thêm mẫu 4 phần, v7 thêm `is_full`/`includes`); Đề, Tag, Độ khó, Cấu hình và các bước cũ giữ `std_prompts_v5` như `main`, nên policy hiện có của các nhóm đó không bị ảnh hưởng và hiệu chuẩn không bị đếm lại. Policy có nhóm Hướng dẫn cần thêm `std_prompts_v7` vào `prompt_versions_json`; nếu thiếu, trang theo dõi và `standardize_autopilot status` hiện cảnh báo (không còn tắt ngầm).
 
 Chạy thật trên `qa50_pfsqpairs` (Luna, 0,002 USD): bản nháp đúng 4 phần, bảng subtask 30%/70%, độ khó 1300 (1200–1400); code đầy đủ AC 50/50; code subtask 1 (duyệt cặp) đạt 15/50 = 30% (TLE phần lớn) nên được giữ.
 
 ## 3. Lộ trình bật trên production (mỗi bước cần quyết định của quản trị)
 
-1. Deploy, khởi động lại web/worker/beat. Không đổi hành vi.
+1. Deploy, khởi động lại web/worker/beat. Không đổi hành vi. Policy đang bật có nhóm Hướng dẫn: thêm `std_prompts_v7` vào `prompt_versions_json` (xem cảnh báo trên trang theo dõi).
 2. Duyệt tay các bản nháp hiện có trên dashboard; dùng "Yêu cầu làm lại" có ghi chú cho bản chưa đạt. Bật `STANDARDIZATION_REWORK_AUTORUN` nếu muốn hệ thống tự làm lại.
 3. Bật autopilot với phạm vi ID nhỏ (ví dụ 200 bài), `per_tick` 3–5, ngân sách ngày thấp. Theo dõi mục kinh nghiệm.
 4. Khi khuyến nghị `policy_candidate` xuất hiện cho một nhóm, tạo policy có phạm vi, cap và hậu kiểm theo [STANDARDIZATION_PRODUCTION_WORKFLOW.md](STANDARDIZATION_PRODUCTION_WORKFLOW.md), rồi mới bật `STANDARDIZATION_GUIDED_AUTO_APPLY`.
@@ -262,6 +262,20 @@ Review lần 5 (9 góp ý trên `22c93b9`) đã sửa:
 - `survey --no-storage` không còn tính fingerprint (không đọc cây test).
 - Subtask giới hạn đầy đủ được đánh dấu `is_full` trong schema (không còn mặc định là subtask cuối); prompt lên **`std_prompts_v7`** — policy cần thêm phiên bản này vào `prompt_versions_json`.
 - Vòng quét nền đi theo con trỏ qua mọi bản nháp, không chỉ 200 bản mới nhất.
+
+Review lần 6 (9 góp ý + 1 ngoài dòng trên `d0a23a8`) đã sửa:
+
+- Kết quả chấm code subtask được gắn đúng phiên bản bộ test **đã dùng để chấm** (đọc mới, không qua cache, trước khi chấm); bộ test bị thay trong lúc chấm thì bỏ kết quả và vòng quét nền chấm lại trên bộ test mới.
+- Lỗi broker khi gửi lượt chạy: lượt được đánh dấu thất bại và ghi phân luồng `RETRY_INFRA` (`dispatch_failed`), nên autopilot thử lại sau thời gian chờ thay vì bỏ quên bài.
+- Phiên bản prompt theo nhóm (chỉ Hướng dẫn lên v7) và cảnh báo policy thiếu phiên bản; mô tả PR đã cập nhật.
+- Lỗi broker khi xếp hàng chấm code subtask chỉ ghi log (vòng quét nền xếp lại), không làm hỏng kết quả kiểm chứng đã đạt.
+- Autopilot chỉ nhận góp ý "Yêu cầu làm lại" khi bật `STANDARDIZATION_REWORK_AUTORUN`.
+- Ngưỡng điểm code subtask theo quan hệ bao hàm (`includes`) thay vì luôn cộng dồn.
+- Đề đã đúng chuẩn không còn bị chặn bởi bản nháp đề đã bị từ chối/trả lại/hết hạn; chỉ bản nháp còn mở (hoặc báo đề thiếu/mơ hồ) mới chặn.
+- Nhóm Cấu hình có nhánh riêng: bản nháp còn khớp hồ sơ cấu hình là "chờ policy", hồ sơ không xác định được hoặc kế hoạch đã đổi là "Cấu hình chưa xác định".
+- Báo cáo kinh nghiệm phân loại theo loại lượt (bản nháp đầu / sửa / Sol), không theo vị trí.
+- Lượt sửa tiếp tục sau khi chấm muộn, và lượt sửa JSON lỗi, vẫn mang góp ý của người duyệt.
+- Tự rà soát thêm trước khi gửi: lượt chạy bị bỏ dở (worker bị kill, mất tác vụ) quá `STANDARDIZATION_STALE_RUN_SECONDS` (mặc định 2 giờ) được vòng quét nền đóng lại và chuyển sang thử lại, không còn chiếm slot autopilot mãi; lượt sửa tiếp tục sau chấm muộn gặp lỗi broker được đóng thay vì treo ở hàng đợi; lượt chỉ trả lời góp ý gửi hỏng thì trả góp ý lại cho bước rework, không biến thành lượt chạy đầy đủ.
 
 ## 6. Kiểm thử
 

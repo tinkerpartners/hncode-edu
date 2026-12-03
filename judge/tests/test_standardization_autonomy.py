@@ -356,6 +356,7 @@ class AutopilotTest(AutonomyBase):
         ):
             self.assertEqual(autopilot.candidates(autopilot.config(), 5), [])
 
+    @override_settings(STANDARDIZATION_REWORK_AUTORUN=True)
     def test_rework_note_has_priority(self):
         batch, _ = self.run_once()
         self.make_problem("autonomy_new")

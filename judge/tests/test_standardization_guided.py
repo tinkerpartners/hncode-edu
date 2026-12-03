@@ -659,7 +659,11 @@ class GuidedStandardizationTest(TestCase):
             name="Automation",
             is_enabled=True,
             groups_json=["config", "solution", "tags"],
-            prompt_versions_json=[prompts.PROMPT_VERSION, guided.VERSION],
+            prompt_versions_json=[
+                prompts.PROMPT_VERSION,
+                prompts.prompt_version("solution", guided=True),
+                guided.VERSION,
+            ],
             daily_cap=10,
             sample_rate=1,
         )

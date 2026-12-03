@@ -330,17 +330,19 @@ SUBTASK_HASH_CACHE_SECONDS = 120
 SUBTASK_GIVE_UP_RETRY = 24 * 3600
 
 
-def subtask_test_hash(problem):
+def subtask_test_hash(problem, *, fresh=False):
     """Version of the tests subtask programs are judged on (always C++17).
 
-    Hashing walks the test tree, so the value is cached briefly per problem.
-    ``None`` means unknown (e.g. tests being uploaded): callers then neither
-    publish subtask code nor queue a re-check.
+    Hashing walks the test tree, so the value is cached briefly per problem
+    for renders and gates. Judging reads it ``fresh``: results are labelled
+    with the tests they were judged on. ``None`` means unknown (e.g. tests
+    being uploaded): callers then neither publish subtask code nor queue a
+    re-check.
     """
     from django.core.cache import cache
 
     key = f"standardization:subtask-test-hash:{problem.pk}"
-    value = cache.get(key)
+    value = None if fresh else cache.get(key)
     if value is not None:
         return value
     language = Language.objects.filter(key="CPP17").first()
@@ -443,9 +445,39 @@ def _batch_passed(submission, position):
     return bool(cases) and all(row.status == "AC" for row in cases)
 
 
-def _cumulative_need(guides, index):
-    shares = [g.get("percent") for g in guides[: index + 1]]
-    if any(share is None for share in shares):
+def _covered_subtasks(guides, index):
+    """Subtasks whose every test a correct program for ``index`` solves: itself
+    and those it ``includes`` (1-based numbers stated by the model), closed
+    transitively. Drafts written before ``includes`` existed assume nested
+    subtasks (each includes all earlier ones)."""
+    if "includes" not in guides[index]:
+        return set(range(index + 1))
+    covered, todo = set(), [index]
+    while todo:
+        current = todo.pop()
+        if current in covered:
+            continue
+        covered.add(current)
+        for number in guides[current].get("includes") or []:
+            if (
+                isinstance(number, int)
+                and not isinstance(number, bool)
+                and 1 <= number <= len(guides)
+            ):
+                todo.append(number - 1)
+    return covered
+
+
+def _required_share(guides, index):
+    """Least fraction of the score a correct program for subtask ``index``
+    earns: the shares of the subtasks it covers. None if one is not stated."""
+    shares = [
+        guides[i].get("percent") for i in sorted(_covered_subtasks(guides, index))
+    ]
+    if any(
+        isinstance(share, bool) or not isinstance(share, (int, float))
+        for share in shares
+    ):
         return None
     return sum(shares) / 100
 
@@ -483,8 +515,10 @@ def check_subtask_programs(proposal):
 
     * When the test batches line up with the subtasks, program ``i`` must pass
       every case of batch ``i`` (right for nested and independent subtasks).
-    * Otherwise it must earn the cumulative share of subtasks ``1..i``; with
-      no stated share it is dropped.
+    * Otherwise it must earn the shares of the subtasks it covers: its own
+      plus those whose limits it includes (``includes``: nested subtasks
+      include all earlier ones, independent ones none). With a share not
+      stated it is dropped.
     * A program still grading when our wait runs out (slow brute force) is a
       final "not passed" for that program only.
     * A judge outage raises ``SubtaskJudgeUnavailable``; results of programs
@@ -505,7 +539,7 @@ def check_subtask_programs(proposal):
         skipped = "disabled"
     else:
         problem = proposal.problem
-        tests = subtask_test_hash(problem)
+        tests = subtask_test_hash(problem, fresh=True)
         if tests is None:
             raise SubtaskJudgeUnavailable("test_data_unreadable")
         partial = {
@@ -552,13 +586,13 @@ def check_subtask_programs(proposal):
                         rule = "batch"
                         ok = judged and _batch_passed(submission, index)
                     else:
-                        need = _cumulative_need(guides, index)
+                        need = _required_share(guides, index)
                         if need is None:
                             # No stated share and no batch to check: the
                             # program cannot be shown to solve its subtask.
                             rule, ok = "share_unknown", False
                         else:
-                            rule = "cumulative"
+                            rule = "share"
                             ok = judged and ratio > 0 and ratio + 1e-9 >= need
             finally:
                 _discard_judge_run(submission, details)
@@ -572,7 +606,9 @@ def check_subtask_programs(proposal):
                 "source_hash": source_hash,
                 "tests": tests,
             }
-    return _store_subtask_checks(proposal, started, checks, skipped)
+    return _store_subtask_checks(
+        proposal, started, checks, skipped, tests=None if skipped else tests
+    )
 
 
 def _keep_partial(proposal, checks, tests):
@@ -611,12 +647,15 @@ def _discard_judge_run(submission, details):
     Submission.objects.filter(pk=pk).delete()
 
 
-def _store_subtask_checks(proposal, started, checks, skipped=""):
+def _store_subtask_checks(proposal, started, checks, skipped="", *, tests=None):
     """Merge the results into the current row as evidence only.
 
     Judging takes minutes; the draft may meanwhile be approved (results still
     apply), applied/rejected (results are moot) or replaced by different
     programs (results are stale). Other evidence written meanwhile is kept.
+    ``tests`` is the test version read before judging: results are stored
+    only while the tests are still that version, otherwise they are dropped
+    and the housekeeping sweep judges again on the new tests.
     """
     with transaction.atomic():
         current = type(proposal).objects.select_for_update().get(pk=proposal.pk)
@@ -628,12 +667,19 @@ def _store_subtask_checks(proposal, started, checks, skipped=""):
                 "subtask checks for proposal %s discarded: draft moved on", proposal.pk
             )
             return None
-        tests = subtask_test_hash(current.problem)
-        if tests is None:
+        now = subtask_test_hash(current.problem, fresh=True)
+        if now is None:
             return None  # tests are changing right now; the sweep retries
+        if tests is not None and now != tests:
+            logger.info(
+                "subtask checks for proposal %s discarded: tests replaced while "
+                "judging",
+                proposal.pk,
+            )
+            return None
         evidence = dict(current.evidence_json or {})
         evidence["subtask_checks"] = checks
-        evidence["subtask_checks_test_hash"] = tests
+        evidence["subtask_checks_test_hash"] = now
         for key in (
             "subtask_checks_error",
             "subtask_checks_skipped",

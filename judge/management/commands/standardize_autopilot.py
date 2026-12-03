@@ -91,7 +91,13 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         if options["action"] == "status":
-            result = {"config": autopilot.config(), "last_tick": autopilot.status()}
+            from judge.standardization.policy import prompt_version_gaps
+
+            result = {
+                "config": autopilot.config(),
+                "last_tick": autopilot.status(),
+                "policy_prompt_version_gaps": prompt_version_gaps(),
+            }
         elif options["action"] == "tick":
             result = autopilot.tick(
                 dry_run=not options["execute"], force=options["force"]

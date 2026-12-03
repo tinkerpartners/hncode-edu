@@ -4,6 +4,8 @@ Each tick queues a few runs, never more than the configured concurrency, and
 only while every budget cap still has room. Candidates, in priority order:
 
 1. ``rework``    – a reviewer asked for changes; the note goes to the model.
+                   Only with ``STANDARDIZATION_REWORK_AUTORUN`` (the same
+                   switch as the run started from the review view).
 2. ``changed``   – a parked problem whose statement/tests changed since it was
                    parked (a teacher fixed the data); parked problems whose
                    data did not change are never retried.
@@ -120,17 +122,21 @@ def candidates(cfg, limit, *, record_cursor=False):
         return recent.count() < cfg["max_retries_per_day"]
 
     # 1. Rework notes on AI drafts that no run has taken up. Queuing the run
-    # consumes the note, so a note buys at most one run.
-    rework_ids = (
-        pending_feedback_qs()
-        .filter(problem__in=scope)
-        .exclude(problem_id__in=active)
-        .values_list("problem_id", flat=True)
-        .distinct()
-    )
-    for problem in scope.filter(pk__in=list(rework_ids)[: limit * 2]).order_by("pk"):
-        if under_daily_limit(problem.pk):
-            take(problem, "rework")
+    # consumes the note, so a note buys at most one run. Notes only buy runs
+    # when rework runs are switched on; otherwise they wait for a person.
+    if getattr(settings, "STANDARDIZATION_REWORK_AUTORUN", False):
+        rework_ids = (
+            pending_feedback_qs()
+            .filter(problem__in=scope)
+            .exclude(problem_id__in=active)
+            .values_list("problem_id", flat=True)
+            .distinct()
+        )
+        for problem in scope.filter(pk__in=list(rework_ids)[: limit * 2]).order_by(
+            "pk"
+        ):
+            if under_daily_limit(problem.pk):
+                take(problem, "rework")
 
     # 2. Parked problems whose judge-relevant data changed since parking.
     # A cursor walks the whole parked list across ticks, so a fix to any

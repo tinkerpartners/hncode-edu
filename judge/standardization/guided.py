@@ -316,20 +316,107 @@ def queue_run(
 
 
 def dispatch_run(batch):
-    """Start a queued run after commit; a broker failure marks it failed."""
+    """Start a queued run after commit.
+
+    A broker failure marks the run failed and records a ``dispatch_failed``
+    RETRY_INFRA route, so the autopilot retries the problem after its
+    cool-down (a failed run would otherwise hide it from the ``new`` step,
+    with no route for the ``retry`` step). Rework notes are given back."""
     from judge.tasks.standardization import run_guided
 
     def send(run_id=batch.pk):
         try:
             run_guided.delay(run_id)
         except Exception:
-            StandardizationBatch.objects.filter(
-                pk=run_id, status=BatchStatus.QUEUED
-            ).update(status=BatchStatus.FAILED)
-            release_feedback(StandardizationBatch.objects.get(pk=run_id))
+            failed_dispatch(run_id)
             raise
 
     transaction.on_commit(send)
+
+
+def failed_dispatch(run_id):
+    """Record a run the broker never accepted (see ``dispatch_run``)."""
+    if not StandardizationBatch.objects.filter(
+        pk=run_id, status=BatchStatus.QUEUED
+    ).update(status=BatchStatus.FAILED, finished_at=timezone.now()):
+        return
+    _close_failed_run(StandardizationBatch.objects.get(pk=run_id), "dispatch_failed")
+
+
+def _close_failed_run(batch, reason):
+    """Give rework notes back and route the problem to RETRY_INFRA, so the
+    autopilot retries it after its cool-down. A run that only answered a
+    note needs no route while rework runs are on: the released note brings
+    the problem back through the autopilot's ``rework`` step as a rework
+    run, not as a full one."""
+    from judge.standardization.routing import record_run_outcome
+
+    set_progress(batch, "needs_review", reason=reason)
+    batch.refresh_from_db()
+    release_feedback(batch)
+    options = (batch.counters_json or {}).get("options") or {}
+    rework_only = (
+        options.get("review_feedback_ids")
+        and not options.get("content")
+        and not options.get("config")
+        and getattr(settings, "STANDARDIZATION_REWORK_AUTORUN", False)
+    )
+    if not rework_only:
+        record_run_outcome(batch)
+
+
+def _mark_active(batch):
+    """Stamp when a run (re)entered the queue or started, for the reaper."""
+    batch.counters_json = {
+        **(batch.counters_json or {}),
+        "active_since": timezone.now().isoformat(),
+    }
+
+
+STALE_RUN_SECONDS = 2 * 3600
+
+
+def reap_stale_runs():
+    """Close runs a dead worker left active (killed mid-run, task lost, broker
+    lost the message). Active runs hold an autopilot slot and hide their
+    problem from every candidate step, so without this a few worker restarts
+    would stop the autopilot for good. A run counts as dead after
+    ``STANDARDIZATION_STALE_RUN_SECONDS`` (default two hours, far beyond
+    three model calls and their judging) since it was queued or started.
+    Paused runs wait for a person and are left alone. Returns the run ids."""
+    from datetime import datetime, timedelta
+
+    limit = getattr(settings, "STANDARDIZATION_STALE_RUN_SECONDS", STALE_RUN_SECONDS)
+    cutoff = timezone.now() - timedelta(seconds=limit)
+    closing = {
+        BatchStatus.QUEUED: BatchStatus.FAILED,
+        BatchStatus.RUNNING: BatchStatus.FAILED,
+        BatchStatus.PAUSING: BatchStatus.FAILED,
+        BatchStatus.CANCEL_REQUESTED: BatchStatus.CANCELLED,
+    }
+    reaped = []
+    for batch in StandardizationBatch.objects.filter(
+        config_version=VERSION, status__in=list(closing), created_at__lte=cutoff
+    ).order_by("pk"):
+        stamp = (batch.counters_json or {}).get("active_since")
+        try:
+            since = datetime.fromisoformat(stamp) if stamp else batch.created_at
+        except (TypeError, ValueError):
+            since = batch.created_at
+        if since > cutoff:
+            continue
+        # A late worker finding the run closed simply does nothing.
+        if not StandardizationBatch.objects.filter(
+            pk=batch.pk, status=batch.status
+        ).update(status=closing[batch.status], finished_at=timezone.now()):
+            continue
+        logger.warning("closed standardization run %s left %s", batch.pk, batch.status)
+        if closing[batch.status] == BatchStatus.FAILED:
+            _close_failed_run(batch, "workflow_error")
+        else:
+            release_feedback(batch)
+        reaped.append(batch.pk)
+    return reaped
 
 
 def requeue_after_rework(proposal, actor):
@@ -777,7 +864,11 @@ def generate_attempts(
             ):
                 step, feedback = (
                     GUIDED_REPAIR,
-                    "Previous response was incomplete or invalid JSON. Return concise valid JSON.",
+                    with_review_feedback(
+                        "Previous response was incomplete or invalid JSON. "
+                        "Return concise valid JSON.",
+                        options.get("review_feedback", ""),
+                    ),
                 )
                 continue
             set_progress(batch, "needs_review", reason=result.error or result.skipped)
@@ -949,11 +1040,12 @@ def resume_after_verification(row):
                 "step": step,
             },
         }
+        _mark_active(batch)
         batch.status = BatchStatus.QUEUED
         batch.save(update_fields=["status", "counters_json"])
-        from judge.tasks.standardization import run_guided
-
-        transaction.on_commit(lambda: run_guided.delay(batch.pk))
+        # A broker failure closes the reopened run instead of leaving it
+        # queued for ever (see ``dispatch_run``).
+        dispatch_run(batch)
     return True
 
 
@@ -965,6 +1057,8 @@ def run_queued(batch_id):
     ).update(status=BatchStatus.RUNNING):
         return
     batch = StandardizationBatch.objects.select_related("created_by").get(pk=batch_id)
+    _mark_active(batch)
+    batch.save(update_fields=["counters_json"])
     try:
         problem = Problem.objects.get(pk=batch.id_from)
         resume = batch.counters_json.get("resume_verification")
@@ -995,8 +1089,13 @@ def run_queued(batch_id):
                 classify_problem(problem),
                 compute_source_hash(problem),
                 step=resume["step"],
-                feedback=failure_context(
-                    proposal, row.details_json.get("reason"), row.details_json
+                # A resumed repair still answers the reviewer's note, which
+                # ``feedback_sent`` already marked as consumed.
+                feedback=with_review_feedback(
+                    failure_context(
+                        proposal, row.details_json.get("reason"), row.details_json
+                    ),
+                    batch.counters_json.get("options", {}).get("review_feedback", ""),
                 ),
             )
         else:

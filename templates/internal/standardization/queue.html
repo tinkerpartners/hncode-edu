@@ -6,6 +6,9 @@
   <section class="std-panel">
     <h2>Theo dõi chuẩn hóa tự động</h2>
     <p>Code đạt AC chỉ xác nhận phần code trên bộ test hiện có. Bài thiếu nguồn hoặc phần chưa đủ kiểm chứng được để riêng, không yêu cầu duyệt từng bài.</p>
+    {% if autopilot.version_gaps %}<div role="alert" class="std-panel"><strong>Policy chưa nhận phiên bản prompt hiện hành, nên sẽ không tự áp dụng các nhóm sau:</strong><ul>
+      {% for gap in autopilot.version_gaps %}<li>{{ gap.policy }} · {{ group_labels.get(gap.group, gap.group) }}: cần thêm {{ gap.versions|join(', ') }} vào prompt_versions_json</li>{% endfor %}
+    </ul></div>{% endif %}
     <nav class="std-toolbar" aria-label="Phân luồng chuẩn hóa">
       <a href="?route=active">Đang xử lý</a>
       {% for value, label in route_choices %}<a href="?route={{ value }}&status=">{{ label }} ({{ route_counts.get(value, 0) }})</a>{% endfor %}

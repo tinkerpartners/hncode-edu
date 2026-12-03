@@ -17,6 +17,7 @@ INFRA_REASONS = {
     "judge_poll_exhausted",
     "pending_submission_missing",
     "workflow_error",
+    "dispatch_failed",
     "provider:config",
     "provider:credentials",
     "provider:rate_limit",
@@ -78,6 +79,22 @@ GROUP_REASONS = {
 # A draft nobody evaluated is waiting for a policy, not failing one. Only these
 # statuses can still be applied, so only they may be labelled that way.
 AWAITING_POLICY_STATUSES = (ProposalStatus.PENDING_REVIEW, ProposalStatus.APPROVED)
+# Drafts that may still be applied and change the field. Any other latest
+# draft (applied, rejected, sent back, stale, failed …) leaves the field as
+# it is now.
+OPEN_DRAFT_STATUSES = (
+    ProposalStatus.DRAFT,
+    ProposalStatus.PENDING_REVIEW,
+    ProposalStatus.APPROVED,
+    ProposalStatus.AUTO_ACCEPTED,
+    ProposalStatus.BLOCKED_CONTEST,
+)
+# A strict statement counts as done unless its latest content draft could
+# still be applied, or reports the statement itself missing or unclear.
+CONTENT_HOLD_STATUSES = OPEN_DRAFT_STATUSES + (
+    ProposalStatus.NEEDS_SOURCE,
+    ProposalStatus.NEEDS_CLARIFICATION,
+)
 
 
 def _editorial_uncertified(proposal):
@@ -140,7 +157,26 @@ def _recorded_blocker(proposal):
         return bool(
             evidence.get("insufficient_evidence") or evidence.get("in_range") is False
         )
+    if group == FieldGroup.CONFIG:
+        return not _config_draft_current(proposal)
     return False
+
+
+def _config_draft_current(proposal):
+    """A configuration draft is computed by rules, so it has all its evidence
+    while it still says exactly what the profile would write now. A profile
+    that cannot be resolved, or a problem whose plan changed, holds it."""
+    from judge.standardization import config_profile
+
+    try:
+        # Judge availability says nothing about the draft; the policy
+        # checks it when applying.
+        plan = config_profile.plan_config(
+            proposal.problem, config_profile.resolve_context(require_judge=False)
+        )
+    except Exception:  # noqa: BLE001 - any resolution failure holds the group
+        return False
+    return not plan.is_noop() and plan.to_json() == (proposal.diff_json or {})
 
 
 def _field_reason(proposal):
@@ -332,12 +368,14 @@ def refresh_routes(problem, batch=None):
         applied_groups = [g for g in completed if g not in human]
         unchanged_groups = []
         # A statement already in the strict format needs no proposal either,
-        # unless a newer draft for it is still open.
+        # unless a newer draft for it is still open (could still rewrite it)
+        # or says the statement is unclear. A rejected, sent-back or stale
+        # draft leaves the statement as it is.
         content = latest.get("content")
         if (
             "content" not in completed
             and format_v1.validate(problem.description or "").label == "STRICT_OK"
-            and (content is None or content.status == ProposalStatus.APPLIED)
+            and (content is None or content.status not in CONTENT_HOLD_STATUSES)
         ):
             completed.append("content")
             unchanged_groups.append("content")

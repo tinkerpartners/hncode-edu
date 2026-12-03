@@ -1,6 +1,11 @@
-"""Prompts for the AI steps. ``PROMPT_VERSION`` is part of every dedupe key:
-bump it whenever a prompt or a schema in ``schemas.py`` changes, so old
-drafts are not mistaken for current ones.
+"""Prompts for the AI steps.
+
+Every draft records the version of the instructions its field group came
+from (``prompt_version``); the dedupe key of a model call combines the
+versions of all groups the call writes. Bump only the group whose prompt or
+schema changed: policies list accepted versions (``prompt_versions_json``)
+and calibration counts reviews per version, so an unrelated bump would stop
+auto-apply for that group and restart its calibration.
 
 Data policy (spec F05): prompts carry the statement, samples, limits, tags
 and reference/editorial text only — never user, account or test-data content.
@@ -8,7 +13,26 @@ and reference/editorial text only — never user, account or test-data content.
 
 from llm_service.prompt_guidelines import get_markdown_rules_for_prompt
 
-PROMPT_VERSION = "std_prompts_v7"
+# Instructions as on main for every group and step not listed below.
+PROMPT_VERSION = "std_prompts_v5"
+# Guided runs (one call writes solution, tags and points): only the editorial
+# changed — v6 the four-part template, v7 the ``is_full``/``includes`` subtask
+# fields. Tags and points instructions are unchanged, so they keep v5.
+GUIDED_PROMPT_VERSIONS = {"solution": "std_prompts_v7"}
+
+
+def prompt_version(group, *, guided=False):
+    """Version recorded on a draft of ``group``."""
+    if guided:
+        return GUIDED_PROMPT_VERSIONS.get(str(group), PROMPT_VERSION)
+    return PROMPT_VERSION
+
+
+def request_version(groups, *, guided=False):
+    """Version in a call's dedupe keys: a change to any group's instructions
+    makes it a new call, so no group reuses a draft from the old prompt."""
+    return "+".join(sorted({prompt_version(g, guided=guided) for g in groups}))
+
 
 # Owner's reference statement (hncode `amsoi26_fraction`), the canonical
 # shape of HNCode statement v1.
@@ -136,7 +160,7 @@ FIELD RULES
 - rating_reasoning: 1-3 sentences naming the core technique or observation that sets the difficulty and why the obvious simpler approach fails the limits. It is an estimate on the Codeforces scale, not an official rating.
 - key_observations: the decisive facts, invariants, DP state definition and transition formula (LaTeX) when relevant. Empty when nothing beyond the algorithm needs saying.
 - subtask_guides: only when the statement itself defines subtasks (a Scoring/Subtask section). One item per official subtask, in the statement's order. `title` like "Subtask 1"; `limits` copied from the statement; `percent` its stated score share as a number (null when not stated). `idea` explains the approach for that subtask from the simplest, with its key observation; `complexity` gives time and memory. Never invent subtasks, limits or percentages. No subtasks in the statement → subtask_guides=[] and, for a hard task, explain naive → optimised inside `algorithm`.
-- Subtask programs (`subtask_guides[i].cpp_code`): a complete standalone C++17 program solving that subtask's limits (it may be too slow for larger ones). Write one only when its algorithm differs from the previous subtask's program and from the full solution; otherwise "". Set `is_full=true` on exactly the subtask whose limits are the full problem (wherever it appears in the statement) and give it cpp_code="" because `cpp_code` is the full program; every other subtask has is_full=false. If no listed subtask has the full limits, all are false. Each subtask program is judged on the real tests and dropped from the editorial unless it earns at least that subtask's share, so write it as carefully as the full program.
+- Subtask programs (`subtask_guides[i].cpp_code`): a complete standalone C++17 program solving that subtask's limits (it may be too slow for larger ones). Write one only when its algorithm differs from the previous subtask's program and from the full solution; otherwise "". Set `is_full=true` on exactly the subtask whose limits are the full problem (wherever it appears in the statement) and give it cpp_code="" because `cpp_code` is the full program; every other subtask has is_full=false. If no listed subtask has the full limits, all are false. `includes`: the numbers (1-based, in the listed order) of the other subtasks whose every input also satisfies this subtask's limits, so a correct program for this subtask also solves their tests (e.g. "Subtask 3: n ≤ 1000" includes "Subtask 1: n ≤ 10"; "all a_i equal" includes none of the size-limited ones); [] when none. Each subtask program is judged on the real tests and dropped from the editorial unless it earns at least the share of its subtask plus the subtasks it includes, so write it as carefully as the full program and state `includes` exactly.
 - algorithm / correctness / complexity_time / complexity_memory: the full solution, from the key idea to the implementation details a student needs. correctness is a short argument why the algorithm is right (not "hiển nhiên").
 - edge_cases: concrete boundary or special inputs and how the code handles them; empty when none matter.
 - Every program: C++17, `ios_base::sync_with_stdio(false); cin.tie(nullptr);`, integer types wide enough for the limits, no debug output, the exact I/O contract supplied by the server. Readable names and short comments only where the idea is not obvious.

@@ -175,6 +175,49 @@ def applied_today(policy):
     ).count()
 
 
+def prompt_version_gaps():
+    """Enabled policies that list prompt versions but not the one current
+    drafts of a covered group carry. Every such draft is refused ("prompt
+    version … not in policy"), so this is shown to operators: a prompt bump
+    must never stop auto-apply silently."""
+    from judge.standardization.prompts import prompt_version
+    from judge.standardization.steps import GUIDED_STEPS, STEP_GROUPS
+
+    ai_groups = {str(g) for groups in STEP_GROUPS.values() for g in groups}
+    gaps = []
+    for policy in StandardizationPolicy.objects.filter(is_enabled=True).order_by("pk"):
+        listed = policy.prompt_versions_json or []
+        if not listed:
+            continue
+        groups = set(policy.groups_json or []) & ai_groups
+        if policy.steps_json:
+            needed = {
+                (str(group), prompt_version(group, guided=step in GUIDED_STEPS))
+                for step in policy.steps_json
+                for group in STEP_GROUPS.get(step, ())
+                if str(group) in groups
+            }
+        else:
+            # No step filter: the drafts the guided pipeline writes (the
+            # autopilot and the dashboard). Legacy batch steps are named in
+            # ``steps_json`` when a policy is meant for them.
+            needed = {(group, prompt_version(group, guided=True)) for group in groups}
+        missing = {}
+        for group, version in needed:
+            if version not in listed:
+                missing.setdefault(group, set()).add(version)
+        gaps.extend(
+            {
+                "policy": policy.name,
+                "policy_id": policy.pk,
+                "group": group,
+                "versions": sorted(versions),
+            }
+            for group, versions in sorted(missing.items())
+        )
+    return gaps
+
+
 def calibration(group, prompt_version, step="", model=""):
     """Human review outcomes for proposals like this one: how many were
     reviewed and what fraction was approved. Pulled from decision rows, so

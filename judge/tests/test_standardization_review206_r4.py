@@ -164,6 +164,7 @@ class FeedbackReleaseTest(autonomy.AutonomyBase):
         self.assertEqual(guided.review_feedback(self.problem), "")
 
     @override_settings(STANDARDIZATION_AUTOPILOT=autonomy.AUTOPILOT_ON)
+    @override_settings(STANDARDIZATION_REWORK_AUTORUN=True)
     def test_broker_failure_is_one_row_and_keeps_the_note(self):
         self.note()
         second = self.make_problem("after_broken")

@@ -697,8 +697,11 @@ STANDARDIZATION_POLICY_SWEEP_LIMIT = 200
 # Off by default; keys left out take the defaults in autopilot.DEFAULTS. It only
 # drafts and verifies; writes still need GUIDED_AUTO_APPLY and a scoped policy.
 STANDARDIZATION_AUTOPILOT = {"enabled": False}
-# Start one new run when a reviewer asks for rework on a solution/tags/points
-# draft; the note is passed to the model. Off by default.
+# Let a reviewer's rework note on a solution/tags/points draft buy one new
+# run (the note is passed to the model): started at once from the review
+# view, and picked up by the autopilot for notes left meanwhile. Off by
+# default: no run is started for a note; a run started for another reason
+# (new tests, retry, manual) still passes pending notes to the model.
 STANDARDIZATION_REWORK_AUTORUN = False
 # A statement that exists only as PDF text is set aside (formulas, tables and
 # layout are lost in extraction). True lets the model read the extracted text.
@@ -712,6 +715,9 @@ STANDARDIZATION_KEEP_HUMAN_WORK = True
 STANDARDIZATION_VERIFY_SUBTASK_CODE = True
 # Seconds per subtask program: slow brute force is expected to TLE many cases.
 STANDARDIZATION_SUBTASK_JUDGE_TIMEOUT = 600
+# A guided run still queued/running this long after it was queued or started
+# was left by a dead worker; housekeeping closes it and routes it to a retry.
+STANDARDIZATION_STALE_RUN_SECONDS = 2 * 3600
 # Opt-in: accepted full-score submissions by the problem's authors/curators or
 # site admins (visible to the run's actor) may serve as the verified reference,
 # published verbatim in the private editorial. Students' code never does.

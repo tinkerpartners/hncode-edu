@@ -142,6 +142,7 @@ REASONS = {
     "missing_code": "Model chưa trả mã nguồn.",
     "io_mismatch": "Code chưa dùng đúng tên tệp vào hoặc ra.",
     "workflow_error": "Tác vụ bị lỗi. Xem nhật ký worker hoặc chạy lại.",
+    "dispatch_failed": "Không gửi được lượt chạy vào hàng đợi (broker lỗi); tự chạy lại sau thời gian chờ.",
     "CE": "Code không biên dịch được.",
     "WA": "Code sai ít nhất một test.",
     "TLE": "Code vượt thời gian chạy.",
@@ -410,6 +411,7 @@ def standardization_queue(request):
         StandardizationBatch.objects.filter(config_version=VERSION).order_by("-pk")[:12]
     )
     from judge.standardization import autopilot, lessons
+    from judge.standardization.policy import prompt_version_gaps
 
     autopilot_cfg = autopilot.config()
     lesson_report = lessons.cached()
@@ -467,6 +469,7 @@ def standardization_queue(request):
                         getattr(settings, "STANDARDIZATION_REWORK_AUTORUN", False)
                     ),
                     "last": autopilot.status(),
+                    "version_gaps": prompt_version_gaps(),
                 },
                 "lessons": lesson_report,
                 "can_review": permissions.can_review_standardization(request.user),

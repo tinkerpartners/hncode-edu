@@ -22,6 +22,7 @@ GUIDES = [
         "complexity": "$O(n^2)$ thời gian, $O(n)$ bộ nhớ.",
         "cpp_code": "int main(){/*brute*/}",
         "is_full": False,
+        "includes": [],
     },
     {
         "title": "Subtask 2",
@@ -31,6 +32,7 @@ GUIDES = [
         "complexity": "$O(n \\log n)$.",
         "cpp_code": "int main(){/*sort*/}",
         "is_full": False,
+        "includes": [1],
     },
     {
         "title": "Subtask 3",
@@ -40,6 +42,7 @@ GUIDES = [
         "complexity": "$O(n)$.",
         "cpp_code": "",
         "is_full": True,
+        "includes": [1, 2],
     },
 ]
 PAYLOAD = {
@@ -112,7 +115,16 @@ class EditorialLayoutTest(SimpleTestCase):
         self.assertNotIn("### Nhận xét chính", content)
 
     def test_guided_prompt_carries_the_template(self):
-        self.assertEqual(prompts.PROMPT_VERSION, "std_prompts_v7")
+        # Only the editorial changed: guided SOLUTION drafts carry v7, every
+        # other group and the legacy steps keep the version on main.
+        self.assertEqual(
+            prompts.prompt_version("solution", guided=True), "std_prompts_v7"
+        )
+        for group in ("content", "tags", "points", "config"):
+            self.assertEqual(
+                prompts.prompt_version(group, guided=True), "std_prompts_v5"
+            )
+        self.assertEqual(prompts.prompt_version("solution"), "std_prompts_v5")
         self.assertIn("EDITORIAL TEMPLATE", prompts.GUIDED_SOLUTION_SYSTEM)
         self.assertIn("cin.tie(nullptr)", prompts.GUIDED_SOLUTION_SYSTEM)
         # The legacy single-step prompt keeps its own contract.
