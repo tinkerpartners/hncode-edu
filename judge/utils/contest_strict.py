@@ -78,7 +78,16 @@ def strict_state(participation, banned=None):
         "armed": participation.strict_armed_at is not None,
         "banned": participation.is_disqualified if banned is None else banned,
         "locked": participation.strict_locked_at is not None,
+        # Re-sent on every beat so an administrator moving the contest's end
+        # (or the time limit) reaches the header clock of an open tab, which
+        # in strict mode cannot simply be reloaded to pick it up.
+        "end_time": _end_time(participation),
     }
+
+
+def _end_time(participation):
+    end = participation.end_time
+    return end.isoformat() if end else None
 
 
 @transaction.atomic

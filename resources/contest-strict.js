@@ -112,6 +112,7 @@
             document.body.classList.remove('strict-contest-session');
             return;
         }
+        if (data.end_time) $('#contest-time-remaining').trigger('hn:set-end', [data.end_time]);
         if (typeof data.violations === 'number' && data.violations > state.violations) {
             state.violations = data.violations;
             state.violationNotice = true;
@@ -572,7 +573,42 @@
             : gettext('You cannot leave the contest while it is running.'));
     }
 
+    /*
+     * window.alert() opens a native dialog, which takes focus from the page:
+     * the blur handler below then counts it as the contestant leaving. The
+     * contest itself raises alerts -- every clarification an administrator
+     * posts, form errors -- so in a proctored session they become an in-page
+     * panel instead. alert() returns nothing, so callers cannot tell.
+     */
+    var $message = null;
+
+    function showMessage(text) {
+        if (!$message) {
+            $message = $(
+                '<div id="strict-message" class="strict-blocker" role="alertdialog" aria-modal="true">' +
+                '<div class="strict-panel">' +
+                '<p class="strict-body"></p>' +
+                '<button type="button" class="strict-button"></button>' +
+                '</div></div>'
+            ).appendTo(document.body).hide();
+            $message.find('.strict-button').text(gettext('OK')).on('click', function () {
+                $message.hide();
+            });
+        }
+        var $body = $message.find('.strict-body');
+        // Two clarifications in a row: keep both rather than lose the first.
+        $body.text($message.is(':visible') && $body.text() ? $body.text() + '\n\n' + text : text);
+        $message.show();
+        $message.find('.strict-button').trigger('focus');
+    }
+
     function bindEvents() {
+        var nativeAlert = window.alert;
+        window.alert = function (message) {
+            if (state.teardown) return nativeAlert.call(window, message);
+            showMessage(message == null ? '' : String(message));
+        };
+
         // The general AJAX router only calls this when it needs a full load.
         window.hnStrictNavigate = function (url) {
             if (state.teardown) return true;
@@ -597,8 +633,11 @@
             else resumeFocus();
         });
         window.addEventListener('blur', function () {
+            // Focus moving into something embedded in this page -- an iframe,
+            // or the PDF viewer of a PDF statement (<embed>/<object>) -- blurs
+            // the window without leaving it; the page as a whole keeps focus.
             var active = document.activeElement;
-            if (active && active.tagName === 'IFRAME' && document.hasFocus()) return;
+            if (active && /^(IFRAME|EMBED|OBJECT)$/.test(active.tagName) && document.hasFocus()) return;
             reportFocusLoss('window blurred');
         });
         window.addEventListener('focus', resumeFocus);
@@ -633,6 +672,35 @@
             report('context_menu', '');
         }, false);
 
+        // Dragging is the other way to paste, and dropping a file loads code
+        // from it (or navigates the page to it). Only drags that started on
+        // this page -- moving a selection inside the editor -- may drop.
+        var dragFromPage = false;
+        document.addEventListener('dragstart', function () { dragFromPage = true; }, true);
+        document.addEventListener('dragend', function () { dragFromPage = false; }, true);
+        function isForeignDrag(e) {
+            var types = (e.dataTransfer && e.dataTransfer.types) || [];
+            if (Array.prototype.indexOf.call(types, 'Files') !== -1) return true;
+            return !dragFromPage && !config.allowPaste;
+        }
+        document.addEventListener('dragover', function (e) {
+            if (state.teardown || !isForeignDrag(e)) return;
+            e.preventDefault();
+            if (e.dataTransfer) e.dataTransfer.dropEffect = 'none';
+        }, true);
+        document.addEventListener('drop', function (e) {
+            if (state.teardown || !isForeignDrag(e)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            dragFromPage = false;
+            var files = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length;
+            // Logged like a paste: recorded for the proctor, never counted.
+            report('paste', files ? 'dropped a file' : 'drop', {bucket: 'clipboard'});
+            flashNotice(files
+                ? gettext('Loading code from a file is disabled in this contest.')
+                : gettext('Pasting is disabled in this contest.'));
+        }, true);
+
         document.addEventListener('keydown', onKeyDown, true);
         document.addEventListener('click', guardLinkClick, true);
         document.addEventListener('auxclick', guardLinkClick, true);
@@ -654,6 +722,19 @@
             var action = e.originalEvent && e.originalEvent.submitter;
             action = (action && action.getAttribute('formaction')) || this.action;
             if (isAllowedUrl(action)) markNavigation();
+        });
+
+        // The header clock reached the end it was given and is holding at
+        // zero instead of reloading (common.js count_down). Ask now rather
+        // than on the next beat; a session that was never armed has nothing
+        // to protect and may reload straight away.
+        $(document).on('hn:countdown-ended', function () {
+            if (state.teardown) return;
+            if (!state.armed) {
+                window.location.reload();
+                return;
+            }
+            beat();
         });
 
         window.addEventListener('beforeunload', function (e) {
@@ -772,6 +853,36 @@
         }
     }
 
+    /*
+     * "Back to my problem" on the contest tabs. The IDE remembers which problem
+     * was open (per contest, for this tab only); the other contest screens point
+     * the link there, or at the first problem before any was opened.
+     */
+    var lastIDEKey = 'hn-strict:last-ide:' + config.key;
+
+    function rememberIDE() {
+        if (!onIDEPage()) return;
+        try {
+            window.sessionStorage.setItem(lastIDEKey, window.location.pathname);
+        } catch (e) { /* storage unavailable: fall back to the first problem */ }
+    }
+
+    function refreshBackLink() {
+        var link = document.getElementById('strict-back-ide');
+        if (!link || state.teardown) return;
+        var target = null;
+        try {
+            target = window.sessionStorage.getItem(lastIDEKey);
+        } catch (e) { /* ignore */ }
+        if (!target || !isIDEUrl(target) || !isAllowedUrl(target)) {
+            var first = (config.problemCodes || [])[0];
+            target = first ? idePrefix + encodeURIComponent(first) : null;
+        }
+        if (!target) return;
+        link.setAttribute('href', target);
+        link.style.display = '';
+    }
+
     var screenGeneration = 0;
     var screenUrl = window.location.href;
 
@@ -787,6 +898,7 @@
                 if (!applied || generation !== screenGeneration) return;
                 window.history.replaceState(null, '', href);
                 screenUrl = window.location.href;
+                rememberIDE();
             }).catch(failed);
             return;
         }
@@ -794,7 +906,11 @@
             fromHistory: fromHistory,
             accepts: acceptContestScreen,
             onError: failed,
-            onReady: function () { screenUrl = window.location.href; }
+            onReady: function () {
+                screenUrl = window.location.href;
+                rememberIDE();
+                refreshBackLink();
+            }
         });
     }
 
@@ -832,6 +948,8 @@
         }
 
         bindEvents();
+        rememberIDE();
+        refreshBackLink();
 
         if (fullscreenElement()) {
             if (state.armed) {
