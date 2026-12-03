@@ -112,6 +112,7 @@
             document.body.classList.remove('strict-contest-session');
             return;
         }
+        if (data.end_time) $('#contest-time-remaining').trigger('hn:set-end', [data.end_time]);
         if (typeof data.violations === 'number' && data.violations > state.violations) {
             state.violations = data.violations;
             state.violationNotice = true;
@@ -721,6 +722,19 @@
             var action = e.originalEvent && e.originalEvent.submitter;
             action = (action && action.getAttribute('formaction')) || this.action;
             if (isAllowedUrl(action)) markNavigation();
+        });
+
+        // The header clock reached the end it was given and is holding at
+        // zero instead of reloading (common.js count_down). Ask now rather
+        // than on the next beat; a session that was never armed has nothing
+        // to protect and may reload straight away.
+        $(document).on('hn:countdown-ended', function () {
+            if (state.teardown) return;
+            if (!state.armed) {
+                window.location.reload();
+                return;
+            }
+            beat();
         });
 
         window.addEventListener('beforeunload', function (e) {

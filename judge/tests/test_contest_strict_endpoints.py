@@ -6,7 +6,7 @@ the server never saw start.
 """
 
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from django.core.cache import cache
 from django.test import TestCase, override_settings
@@ -226,6 +226,20 @@ class StrictHeartbeatTest(StrictContestMixin, TestCase):
         self.assertLess(
             timezone.now() - participation.strict_last_seen, timedelta(seconds=30)
         )
+
+    def test_heartbeat_carries_the_current_end_time(self):
+        # An open strict tab cannot be reloaded to pick up an extension, so the
+        # header clock takes the end time from every beat.
+        self.join()
+        self.login()
+        new_end = self.contest.end_time + timedelta(minutes=30)
+        self.contest.end_time = new_end
+        self.contest.save()
+
+        data = self.beat().json()
+
+        sent = datetime.fromisoformat(data["end_time"])
+        self.assertLess(abs(sent - new_end), timedelta(seconds=1))
 
     def test_a_long_silence_is_recorded(self):
         participation = self.join()

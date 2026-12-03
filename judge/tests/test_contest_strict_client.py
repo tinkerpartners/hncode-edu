@@ -41,3 +41,22 @@ class StrictFalseViolationTest(SimpleTestCase):
         code = read("contest-strict.js")
         self.assertIn("document.addEventListener('drop'", code)
         self.assertIn("'Files'", code)
+
+
+class StrictClockTest(SimpleTestCase):
+    def test_the_clock_takes_a_new_end_from_the_heartbeat(self):
+        self.assertIn("label.on('hn:set-end'", read("common.js"))
+        self.assertIn(
+            "$('#contest-time-remaining').trigger('hn:set-end', [data.end_time])",
+            read("contest-strict.js"),
+        )
+
+    def test_a_proctored_page_does_not_reload_itself_at_zero(self):
+        # The reload at zero counted as leaving the contest -- for everyone at
+        # once when the contest had just been extended.
+        common = read("common.js")
+        self.assertIn(
+            "document.body.classList.contains('strict-contest-session')", common
+        )
+        self.assertIn("trigger('hn:countdown-ended')", common)
+        self.assertIn("$(document).on('hn:countdown-ended'", read("contest-strict.js"))
