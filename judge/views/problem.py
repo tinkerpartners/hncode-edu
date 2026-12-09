@@ -1467,7 +1467,7 @@ def problem_submit(request, problem, submission=None):
                         # Loading code from a file is pasting by another name.
                         # Only a file-only language (output-only, Scratch),
                         # whose submission *is* a file, may still send one.
-                        if sent_file and not form.cleaned_data["language"].file_only:
+                        if sent_file and not form.submits_a_file():
                             reason = _(
                                 "Loading code from a file is disabled in this contest."
                             )

@@ -12,8 +12,8 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from judge.models import ContestParticipation, Submission
-from judge.tests.strict_helpers import StrictContestMixin
+from judge.models import ContestParticipation, Language, ProblemData, Submission
+from judge.tests.strict_helpers import StrictContestMixin, make_online_judge
 
 
 @override_settings(LANGUAGE_CODE="en")
@@ -213,3 +213,73 @@ class StrictSourceFileTest(StrictContestMixin, TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertNotContains(response, 'id="ide-upload"')
+
+
+@override_settings(LANGUAGE_CODE="en")
+class StrictFileLanguageTest(StrictContestMixin, TestCase):
+    """Output-only and Scratch submissions *are* files. Production data does not
+    set Language.file_only on them, so the strict check must decide by language
+    key, the same way ProblemSubmitForm decides whether to accept the file."""
+
+    def setUp(self):
+        super().setUp()
+        self.url = reverse("problem_submit", args=(self.problem.code,))
+
+    def file_language(self, key):
+        language = Language.objects.create(
+            key=key,
+            name=key,
+            short_name=key,
+            common_name=key,
+            ace="text",
+            pygments="text",
+            template="",
+            file_only=False,
+        )
+        make_online_judge(language)
+        self.problem.allowed_languages.add(language)
+        return language
+
+    def submit_file(self, language, name, content=b"x"):
+        return self.client.post(
+            self.url,
+            {
+                # The page fills the hidden source field; clean() replaces it
+                # with the stored file's URL.
+                "source": name,
+                "language": language.id,
+                "judge": "",
+                "source_file": SimpleUploadedFile(name, content),
+            },
+        )
+
+    def test_a_scratch_project_is_accepted(self):
+        language = self.file_language("SCAT")
+        self.join()
+        self.login()
+
+        response = self.submit_file(language, "game.sb3")
+
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(Submission.objects.filter(user=self.participant).exists())
+
+    def test_an_output_only_archive_is_accepted(self):
+        ProblemData.objects.create(problem=self.problem, output_only=True)
+        language = self.file_language("OUTPUT")
+        self.join()
+        self.login()
+
+        response = self.submit_file(language, "out.zip")
+
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(Submission.objects.filter(user=self.participant).exists())
+
+    def test_output_on_a_normal_problem_is_still_refused(self):
+        language = self.file_language("OUTPUT")
+        self.join()
+        self.login()
+
+        response = self.submit_file(language, "out.zip")
+
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(Submission.objects.filter(user=self.participant).exists())

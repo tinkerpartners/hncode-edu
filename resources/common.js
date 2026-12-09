@@ -66,13 +66,16 @@ if (!Date.now) {
 }
 
 function count_down(label) {
-    var end_time = new Date(label.attr('data-secs').replace(' ', 'T'));
+    var given = new Date(label.attr('data-secs').replace(' ', 'T'));
+    var end_time = given;
     var held = false;
-    // Strict mode moves the deadline in place (the contest was extended or
-    // shortened) by triggering this event, rather than reloading the page.
-    label.on('hn:set-end', function (e, value) {
+    // Strict mode moves a deadline in place (the contest was extended or
+    // shortened) instead of reloading the page: every countdown that was
+    // given the same end -- the header clock, the contest info and problems
+    // pages -- follows it.
+    $(document).on('hn:set-end', function (e, value, from) {
         var next = new Date(value);
-        if (isNaN(next.getTime())) return;
+        if (isNaN(next.getTime()) || new Date(from).getTime() !== given.getTime()) return;
         end_time = next;
         if (end_time > Date.now()) held = false;
     });
@@ -85,12 +88,14 @@ function count_down(label) {
     var timer = setInterval(function () {
         var time = Math.round((end_time - Date.now()) / 1000);
         if (time <= 0) {
-            // A proctored page must not reload itself: that counts as leaving
-            // the contest, and if the end was just extended the contestant is
-            // still in it. Hold at zero and let strict mode ask the server: it
-            // either brings the new end time or reports the contest over (and
-            // the page reloads on the next tick once strict mode has stood down).
-            if (document.body.classList.contains('strict-contest-session')) {
+            // A running proctored session must not reload itself: that counts
+            // as leaving the contest, and if the end was just extended the
+            // contestant is still in it. Hold at zero and let strict mode ask
+            // the server: it either brings the new end time or reports the
+            // contest over, and once strict mode has stood down (or if it is
+            // only showing a locked, banned or unsupported screen) the next
+            // tick reloads as usual.
+            if (typeof window.hnStrictHoldsClock === 'function' && window.hnStrictHoldsClock()) {
                 time = 0;
                 if (!held) {
                     held = true;

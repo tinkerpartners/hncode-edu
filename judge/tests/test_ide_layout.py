@@ -64,6 +64,16 @@ class IDELayoutTest(StrictContestMixin, TestCase):
         self.assertRegex(html, r'id="hn-ide" class="hn-ide[^"]* is-three-col"')
         self.assertRegex(html, r'id="ide-layout-toggle" aria-pressed="true"')
 
+    def test_a_saved_two_column_choice_applies_before_first_paint(self):
+        # Otherwise two-column users see three columns collapse on every load.
+        self.join()
+        self.login()
+        html = self.contest_ide().content.decode()
+        root = html.index('id="hn-ide"')
+        script = html.index("localStorage.getItem('hn-ide:layout') === '2'")
+        self.assertLess(root, script)
+        self.assertLess(script, html.index('class="hn-ide-bar"'))
+
 
 class IDELayoutScriptTest(TestCase):
     """The layout preference must say both ways, or the default could never be

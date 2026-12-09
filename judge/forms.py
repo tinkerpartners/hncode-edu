@@ -8,7 +8,7 @@ from django import forms
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.contrib.auth.forms import AuthenticationForm
-from django.core.exceptions import ValidationError
+from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.core.files.storage import default_storage
 from django.core.validators import RegexValidator
 from django.forms import (
@@ -293,16 +293,35 @@ class ProblemSubmitForm(ModelForm):
             # any available judge. Retain validation for existing API callers.
             self.fields["judge"].choices = judge_choices
 
+    # SCAT is LQDOJ's Scratch key; SCRATCH is VNOJ's, and the tinhoctre.vn content
+    # migrated from HNOJ uses SCRATCH on 508 problems. Both submit an .sb3 archive.
+    SCRATCH_KEYS = ("SCAT", "SCRATCH")
+
+    def _output_only(self):
+        try:
+            return bool(self.problem.data_files.output_only)
+        except ObjectDoesNotExist:
+            return False
+
     def allow_url_as_source(self):
         key = self.cleaned_data["language"].key
         filename = self.files["source_file"].name
-        if key == "OUTPUT" and self.problem.data_files.output_only:
+        if key == "OUTPUT" and self._output_only():
             return filename.endswith(".zip")
-        # SCAT is LQDOJ's Scratch key; SCRATCH is VNOJ's, and the tinhoctre.vn content
-        # migrated from HNOJ uses SCRATCH on 508 problems. Both submit an .sb3 archive.
-        if key in ("SCAT", "SCRATCH"):
+        if key in self.SCRATCH_KEYS:
             return filename.endswith(".sb3")
         return False
+
+    def submits_a_file(self):
+        """Whether the chosen language's submission *is* a file (an output-only
+        archive, a Scratch project), by the same rule allow_url_as_source uses.
+        Language.file_only is not set on these languages in production data."""
+        language = self.cleaned_data.get("language")
+        if language is None:
+            return False
+        if language.file_only or language.key in self.SCRATCH_KEYS:
+            return True
+        return language.key == "OUTPUT" and self._output_only()
 
     def clean(self):
         # Path A: client uploaded directly to S3 and passed us the key

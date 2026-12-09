@@ -44,22 +44,52 @@ class StrictFalseViolationTest(SimpleTestCase):
 
 
 class StrictClockTest(SimpleTestCase):
-    def test_the_clock_takes_a_new_end_from_the_heartbeat(self):
-        self.assertIn("label.on('hn:set-end'", read("common.js"))
+    def test_every_countdown_with_the_same_end_takes_a_new_end(self):
+        # The contest info and problems pages count down to the same end as
+        # the header clock; all of them follow an extension.
+        self.assertIn("$(document).on('hn:set-end'", read("common.js"))
         self.assertIn(
-            "$('#contest-time-remaining').trigger('hn:set-end', [data.end_time])",
+            "$(document).trigger('hn:set-end', [data.end_time, given.replace(' ', 'T')])",
             read("contest-strict.js"),
         )
 
-    def test_a_proctored_page_does_not_reload_itself_at_zero(self):
-        # The reload at zero counted as leaving the contest -- for everyone at
-        # once when the contest had just been extended.
+    def test_only_a_running_armed_session_holds_the_clock(self):
+        # Holding at zero used to follow the body class, which locked, banned
+        # and unsupported screens also carry: they froze at 00:00:00 for good.
         common = read("common.js")
+        self.assertIn("window.hnStrictHoldsClock()", common)
+        self.assertNotIn("classList.contains('strict-contest-session')", common)
+        strict = read("contest-strict.js")
         self.assertIn(
-            "document.body.classList.contains('strict-contest-session')", common
+            "return state.armed && !state.teardown && !state.banned;", strict
         )
-        self.assertIn("trigger('hn:countdown-ended')", common)
-        self.assertIn("$(document).on('hn:countdown-ended'", read("contest-strict.js"))
+        self.assertIn("$(document).on('hn:countdown-ended'", strict)
+
+    def test_an_unarmed_page_keeps_the_delayed_reload(self):
+        # Reloading at once loops every second when the client clock is fast.
+        # The strict handler never reloads; the countdown does, after 2 s.
+        self.assertNotIn("location.reload", read("contest-strict.js").split("hn:countdown-ended")[1][:600])
+        self.assertRegex(
+            read("common.js"),
+            r"setTimeout\(function\(\) \{\s*window\.location\.reload\(\);\s*\}, 2000\)",
+        )
+
+    def test_the_locked_screen_reloads_when_the_contest_is_over(self):
+        self.assertIn("data.ok === false && data.state === 'inactive'", read("contest-strict.js"))
+
+
+class StrictDialogTest(SimpleTestCase):
+    def test_native_confirm_and_prompt_are_not_counted(self):
+        # Dozens of confirm() callers (leaving the contest among them) would
+        # each count as leaving the exam.
+        code = read("contest-strict.js")
+        self.assertIn("wrapNativeDialog('confirm');", code)
+        self.assertIn("wrapNativeDialog('prompt');", code)
+        self.assertIn("Date.now() < state.dialogUntil", code)
+
+    def test_the_quiz_waits_for_its_time_up_message(self):
+        self.assertIn("window.hnStrictAlert(expired).then(leave);", read("quiz.js"))
+        self.assertIn("window.hnStrictAlert = function", read("contest-strict.js"))
 
 
 class StrictBackLinkScriptTest(SimpleTestCase):
