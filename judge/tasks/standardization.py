@@ -29,6 +29,9 @@ __all__ = (
     "verify_solution",
     "poll_llm_batches",
     "run_auto_apply_policies",
+    "autopilot_tick",
+    "check_subtask_programs_task",
+    "standardization_housekeeping",
 )
 
 logger = logging.getLogger(__name__)
@@ -168,6 +171,158 @@ def verify_solution(self, proposal_id):
     return {"proposal": proposal_id, "level": row.level, "verification": row.pk}
 
 
+SUBTASK_QUEUED_KEY = "standardization:subtask-check-queued:{}"
+HOUSEKEEPING_CURSOR_KEY = "standardization:housekeeping:cursor"
+
+
+def enqueue_subtask_check(proposal_id):
+    """Queue the subtask check unless one is already queued or running.
+
+    Never raises: it runs after a verification row is saved (in-run check,
+    Verify button, reconcile, policy sweep), and a broker hiccup must not turn
+    that passed verification into an error. The housekeeping sweep queues
+    missing checks again. Returns True when sent, False when one is already
+    queued, None when the broker refused it.
+    """
+    timeout = getattr(settings, "STANDARDIZATION_SUBTASK_JUDGE_TIMEOUT", 600)
+    if not cache.add(SUBTASK_QUEUED_KEY.format(proposal_id), 1, 8 * (timeout + 120)):
+        return False
+    try:
+        check_subtask_programs_task.apply_async(args=[proposal_id], **_queue_kwargs())
+    except Exception:  # noqa: BLE001 - broker down; the sweep retries
+        cache.delete(SUBTASK_QUEUED_KEY.format(proposal_id))
+        logger.warning(
+            "could not queue the subtask check of proposal %s; housekeeping "
+            "will retry",
+            proposal_id,
+            exc_info=True,
+        )
+        return None
+    return True
+
+
+@shared_task
+def check_subtask_programs_task(proposal_id):
+    """Judge a guided editorial's subtask programs (judge time only).
+
+    Each task judges at most ``STANDARDIZATION_SUBTASK_PROGRAMS_PER_TASK``
+    programs, then queues a new task for the rest: a program may wait up to
+    ``STANDARDIZATION_SUBTASK_JUDGE_TIMEOUT`` seconds, and tasks queued
+    meanwhile (submissions, quizzes) run in between instead of waiting for
+    the whole draft."""
+    from judge.models.standardization import StandardizationProposal
+    from judge.standardization.verification import (
+        CHECKABLE_STATUSES,
+        subtask_checks_needed,
+    )
+
+    try:
+        proposal = StandardizationProposal.objects.select_related("problem").get(
+            pk=proposal_id
+        )
+        if not subtask_checks_needed(proposal):
+            return {"proposal": proposal_id, "skipped": "done"}
+        if proposal.status not in CHECKABLE_STATUSES:
+            return {"proposal": proposal_id, "skipped": "not_applicable"}
+        result = _check_subtasks(proposal)
+    finally:
+        cache.delete(SUBTASK_QUEUED_KEY.format(proposal_id))
+    if result.get("continues"):
+        # None (broker refused) leaves it to the housekeeping sweep.
+        result["requeued"] = enqueue_subtask_check(proposal_id)
+    return result
+
+
+def _check_subtasks(proposal):
+    from judge.standardization.verification import (
+        SubtaskChecksContinue,
+        check_subtask_programs,
+        current_full_verification,
+        record_subtask_check_error,
+        subtask_programs,
+    )
+
+    proposal_id = proposal.pk
+    programs = subtask_programs(proposal)
+    timeout = getattr(settings, "STANDARDIZATION_SUBTASK_JUDGE_TIMEOUT", 600)
+    # Outlive the slowest possible run, so a second trigger cannot start a
+    # parallel judging of the same programs.
+    lock = f"standardization:subtask-check:{proposal_id}"
+    if not cache.add(lock, 1, len(programs) * (timeout + 120) + 600):
+        return {"proposal": proposal_id, "skipped": "running"}
+    try:
+        if not current_full_verification(proposal):
+            return {"proposal": proposal_id, "skipped": "full_program_not_current"}
+        try:
+            checks = check_subtask_programs(
+                proposal,
+                max_programs=getattr(
+                    settings, "STANDARDIZATION_SUBTASK_PROGRAMS_PER_TASK", 1
+                ),
+            )
+        except SubtaskChecksContinue as more:
+            return {"proposal": proposal_id, "continues": True, "judged": more.judged}
+        except Exception as exc:  # noqa: BLE001 - recorded, retried by the sweep
+            logger.exception("subtask check failed for proposal %s", proposal_id)
+            failure = record_subtask_check_error(proposal, exc)
+            return {"proposal": proposal_id, "error": failure}
+        if checks is None:
+            # The draft moved on, or the tests were replaced while judging.
+            return {"proposal": proposal_id, "skipped": "draft_or_tests_changed"}
+        return {"proposal": proposal_id, "kept": sum(c["ok"] for c in checks.values())}
+    finally:
+        cache.delete(lock)
+
+
+@shared_task
+def standardization_housekeeping(limit=50):
+    """Beat: retry subtask checks that were never recorded, and refresh the
+    lessons report off the request path."""
+    from judge.models.standardization import StandardizationProposal
+    from judge.standardization.enums import FieldGroup
+    from judge.standardization.lessons import refresh_cache
+    from judge.standardization.verification import (
+        CHECKABLE_STATUSES,
+        current_full_verification,
+        subtask_checks_needed,
+        subtask_programs,
+    )
+
+    queued = []
+    drafts = StandardizationProposal.objects.filter(
+        field_group=FieldGroup.SOLUTION,
+        status__in=CHECKABLE_STATUSES,
+        payload_json__structured__has_key="subtask_guides",
+    ).select_related("problem")
+    # Walk every checkable draft across runs (cursor by pk, wrapping), so an
+    # old draft with a lost check is reached however many newer ones exist.
+    from judge.standardization.autopilot import wrapped_window
+
+    window = wrapped_window(drafts, cache.get(HOUSEKEEPING_CURSOR_KEY) or 0, limit * 4)
+    last = None
+    for proposal in window:
+        if len(queued) >= limit:
+            break
+        if (
+            subtask_programs(proposal)
+            and subtask_checks_needed(proposal)
+            and current_full_verification(proposal)
+        ):
+            sent = enqueue_subtask_check(proposal.pk)
+            if sent is None:
+                break  # broker down: resume here next time, skip nothing
+            if sent:
+                queued.append(proposal.pk)
+        last = proposal.pk
+    if last is not None:
+        cache.set(HOUSEKEEPING_CURSOR_KEY, last, None)
+    from judge.standardization.guided import reap_stale_runs
+
+    reaped = reap_stale_runs()
+    refresh_cache()
+    return {"subtask_checks_queued": queued, "stale_runs_closed": reaped}
+
+
 @shared_task
 def resume_guided_verification(verification_id):
     from judge.models.standardization import StandardizationVerification
@@ -256,3 +411,11 @@ def run_auto_apply_policies(self, limit=None):
 
     limit = limit or getattr(settings, "STANDARDIZATION_POLICY_SWEEP_LIMIT", 200)
     return sweep_all(limit=limit)
+
+
+@shared_task
+def autopilot_tick():
+    """Beat/manual: queue the next guided runs when the autopilot is enabled."""
+    from judge.standardization.autopilot import tick
+
+    return tick()

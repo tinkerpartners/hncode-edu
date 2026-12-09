@@ -175,6 +175,49 @@ def applied_today(policy):
     ).count()
 
 
+def prompt_version_gaps():
+    """Enabled policies that list prompt versions but not the one current
+    drafts of a covered group carry. Every such draft is refused ("prompt
+    version … not in policy"), so this is shown to operators: a prompt bump
+    must never stop auto-apply silently."""
+    from judge.standardization.prompts import prompt_version
+    from judge.standardization.steps import GUIDED_STEPS, STEP_GROUPS
+
+    ai_groups = {str(g) for groups in STEP_GROUPS.values() for g in groups}
+    gaps = []
+    for policy in StandardizationPolicy.objects.filter(is_enabled=True).order_by("pk"):
+        listed = policy.prompt_versions_json or []
+        if not listed:
+            continue
+        groups = set(policy.groups_json or []) & ai_groups
+        if policy.steps_json:
+            needed = {
+                (str(group), prompt_version(group, guided=step in GUIDED_STEPS))
+                for step in policy.steps_json
+                for group in STEP_GROUPS.get(step, ())
+                if str(group) in groups
+            }
+        else:
+            # No step filter: the drafts the guided pipeline writes (the
+            # autopilot and the dashboard). Legacy batch steps are named in
+            # ``steps_json`` when a policy is meant for them.
+            needed = {(group, prompt_version(group, guided=True)) for group in groups}
+        missing = {}
+        for group, version in needed:
+            if version not in listed:
+                missing.setdefault(group, set()).add(version)
+        gaps.extend(
+            {
+                "policy": policy.name,
+                "policy_id": policy.pk,
+                "group": group,
+                "versions": sorted(versions),
+            }
+            for group, versions in sorted(missing.items())
+        )
+    return gaps
+
+
 def calibration(group, prompt_version, step="", model=""):
     """Human review outcomes for proposals like this one: how many were
     reviewed and what fraction was approved. Pulled from decision rows, so
@@ -315,6 +358,16 @@ def _cond_validators(ev, policy, proposal, problem):
     th = thresholds_for(policy, group)
     payload = proposal.payload_json or {}
     evidence = proposal.evidence_json or {}
+    from judge.standardization import existing
+
+    if (
+        group in existing.PROTECTED_GROUPS
+        and existing.protect_enabled()
+        and existing.human_group(problem, group)
+    ):
+        # Teacher-written editorial/difficulty: only a person may replace it.
+        # Tags stay additive (AI never removes a teacher's tag), so not here.
+        return ev.fail("validators", "existing human work is kept")
     if group == FieldGroup.CONTENT:
         preservation = format_v1.preservation_proof(
             problem.description or "", payload.get("description", "")
@@ -390,6 +443,13 @@ def _cond_validators(ev, policy, proposal, problem):
     elif group == FieldGroup.SOLUTION:
         if not (payload.get("cpp_code") or "").strip():
             return ev.fail("validators", "no reference code in payload")
+        from judge.standardization.verification import (
+            subtask_checks_settled,
+            subtask_programs,
+        )
+
+        if subtask_programs(proposal) and not subtask_checks_settled(proposal, problem):
+            return ev.fail("validators", "subtask programs not judged yet")
         if evidence.get("guided") or proposal.provider not in ("", "rules"):
             structured = payload.get("structured") or {}
             if (

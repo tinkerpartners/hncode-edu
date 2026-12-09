@@ -143,7 +143,10 @@ def _apply_solution(problem, payload, proposal):
         solution = Solution(problem=problem, publish_on=timezone.now())
         created = True
     if "content" in payload:
-        solution.content = payload["content"]
+        from judge.standardization.verification import published_text
+
+        # Judge-confirmed subtask programs join the text only here.
+        solution.content = published_text(proposal, problem)
     solution.is_public = False  # spec §2: always private
     solution.save()
     return ApplyResult(diff={"created": created, "is_public": False})
@@ -512,8 +515,36 @@ def review_proposal(proposal, actor, action, note=""):
         proposal.reviewed_by = actor
         proposal.reviewed_at = timezone.now()
         proposal.review_note = note
-        proposal.save(
-            update_fields=["status", "reviewed_by", "reviewed_at", "review_note"]
-        )
+        fields = ["status", "reviewed_by", "reviewed_at", "review_note"]
+        if action == DecisionAction.APPROVE and proposal.field_group == (
+            FieldGroup.SOLUTION
+        ):
+            from judge.standardization.verification import (
+                freeze_subtask_section,
+                subtask_checks_settled,
+                subtask_programs,
+            )
+
+            if subtask_programs(proposal):
+                # Like certification: approve the text that will be published,
+                # so wait for the subtask programs to be judged. Apply then
+                # publishes the programs shown when approving, never ones
+                # judged afterwards (e.g. a retry after judging gave up).
+                if not subtask_checks_settled(proposal):
+                    raise StandardizationError(
+                        "Code subtask chưa chấm xong; duyệt sau khi chấm xong để "
+                        "bản được áp dụng đúng là bản đã duyệt."
+                    )
+                proposal.evidence_json = freeze_subtask_section(proposal)
+                fields.append("evidence_json")
+        if action == DecisionAction.REWORK:
+            # Marks notes made since automatic rework existed; older notes
+            # never turn into automatic paid runs.
+            proposal.evidence_json = {
+                **(proposal.evidence_json or {}),
+                "feedback_eligible": True,
+            }
+            fields.append("evidence_json")
+        proposal.save(update_fields=fields)
         _record(proposal, action, actor, note=note)
     return proposal
