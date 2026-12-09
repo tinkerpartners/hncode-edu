@@ -7,6 +7,7 @@ import unicodedata
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.cache import cache
+from django.db import transaction
 from django.utils.translation import gettext as _
 
 from celery import shared_task
@@ -27,17 +28,29 @@ descriptions = [
 ]
 
 MAX_ROWS = 5000
-# Stop scanning a sheet after this many empty rows in a row: formatting that
-# reaches far down makes openpyxl walk up to ~1M blank rows otherwise.
+MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+# Formatting that reaches far down makes openpyxl walk up to ~1M blank rows.
+# After this many blank rows in a row the sheet is taken to have ended...
 XLSX_MAX_EMPTY_RUN = 1000
+# ...but this many more rows are still checked, so data after a long gap is
+# reported instead of being dropped silently.
+XLSX_LOOKAHEAD_ROWS = 20000
+# Non-empty rows scanned at most (users plus notes/totals rows).
+XLSX_MAX_SCANNED_ROWS = 2 * MAX_ROWS
 MAX_REPORTED_PROBLEMS = 5
 
 # Passwords are kept exactly as typed: no trimming, no Unicode normalisation.
 RAW_FIELDS = {"password"}
+# Columns where a number cell is refused: Excel drops leading zeros (0123).
+TEXT_ONLY_FIELDS = {"username", "password"}
+# Database limits of auth.User.
+FIELD_MAX_LENGTH = {"username": 150, "name": 150, "school": 150, "email": 254}
+# Rows whose username starts with this are notes, e.g. the sample's example.
+COMMENT_PREFIX = "#"
 
-# Example row for the downloadable Excel sample.
+# Example row for the downloadable Excel sample; skipped on import.
 xlsx_example = [
-    "hs_nguyenvana",
+    COMMENT_PREFIX + "hs_nguyenvana",
     "MatKhau@123",
     "Nguyễn Văn An",
     "THPT Chuyên Hà Nội - Amsterdam",
@@ -47,7 +60,8 @@ xlsx_example = [
 
 
 class ImportFileError(Exception):
-    """The uploaded file cannot be imported; the message is shown to the admin."""
+    """The uploaded file cannot be imported; the message is shown to the admin
+    as plain text (it may quote cell values)."""
 
 
 class _CellTypeError(Exception):
@@ -58,6 +72,23 @@ def _unreadable():
     return ImportFileError(
         _("The file cannot be read. Save it again as .xlsx (Excel) or CSV UTF-8.")
     )
+
+
+def _too_many_rows():
+    return ImportFileError(
+        _(
+            "The file has more than %(limit)d users. Split it into several "
+            "files of at most %(limit)d users and import them one by one."
+        )
+        % {"limit": MAX_ROWS}
+    )
+
+
+def _shorten(items):
+    shown = ", ".join(items[:MAX_REPORTED_PROBLEMS])
+    if len(items) > MAX_REPORTED_PROBLEMS:
+        shown += ", …"
+    return shown
 
 
 def _clean_text(field, value):
@@ -86,50 +117,51 @@ def _rows_to_dict(rows):
             if header[i] not in fields:
                 continue
             cur_dict[header[i]] = _clean_text(header[i], row[i])
-        if cur_dict["username"]:
+        username = cur_dict["username"]
+        if username and not username.startswith(COMMENT_PREFIX):
             res.append(cur_dict)
             if len(res) > MAX_ROWS:
                 raise _too_many_rows()
     return res
 
 
-def _too_many_rows():
-    return ImportFileError(
-        _(
-            "The file has more than %(limit)d users. Split it into several "
-            "files of at most %(limit)d users and import them one by one."
-        )
-        % {"limit": MAX_ROWS}
-    )
-
-
 def _decode_csv(raw):
     # Excel saves "CSV UTF-8" with a BOM; plain "CSV" on Vietnamese Windows
     # uses code page 1258 (tones as combining marks, composed later by NFC).
-    try:
-        return raw.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        return raw.decode("cp1258", errors="replace")
+    # Both strictly: a guessed wrong character in a password locks a student
+    # out without anyone noticing.
+    for encoding in ("utf-8-sig", "cp1258"):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    raise _unreadable()
 
 
 def csv_to_dict(csv_file):
     text = _decode_csv(csv_file.read())
-    return _rows_to_dict(csv.reader(io.StringIO(text, newline="")))
+    try:
+        return _rows_to_dict(list(csv.reader(io.StringIO(text, newline=""))))
+    except csv.Error:
+        raise _unreadable()
 
 
-def _cell_to_str(value):
+def _cell_to_str(value, text_only=False):
     """Text of a cell as the admin typed it. Raises _CellTypeError for values
-    whose text Excel has already changed (dates, long or decimal numbers)."""
+    whose text Excel may have changed: dates, long or decimal numbers, and any
+    number in a text-only column (leading zeros are gone)."""
     if value is None:
         return ""
     if isinstance(value, str):
         return value
     if isinstance(value, bool):
         return "TRUE" if value else "FALSE"
+    if isinstance(value, (int, float)) and text_only:
+        raise _CellTypeError
     if isinstance(value, int):
         return str(value)
     if isinstance(value, float):
-        # Numbers typed in a General cell come back as 123456.0. Beyond 15
+        # Numbers typed in a General cell come back as 123.0. Beyond 15
         # digits Excel has already lost precision, so the text is unknown.
         if value.is_integer() and abs(value) < 1e15:
             return str(int(value))
@@ -150,16 +182,26 @@ def _read_sheet(sheet):
     sheet.reset_dimensions()
     rows = []
     empty_run = 0
+    gap_start = None
     for number, values in enumerate(sheet.iter_rows(values_only=True), start=1):
         if _is_empty(values):
             empty_run += 1
-            if rows and empty_run >= XLSX_MAX_EMPTY_RUN:
+            if rows and gap_start is None and empty_run >= XLSX_MAX_EMPTY_RUN:
+                gap_start = number - empty_run + 1
+            if gap_start is not None and number - gap_start >= XLSX_LOOKAHEAD_ROWS:
                 break
             continue
+        if gap_start is not None:
+            raise ImportFileError(
+                _(
+                    "Rows %(start)d to %(end)d are empty and there is more data "
+                    "below them. Delete the empty rows and re-upload."
+                )
+                % {"start": gap_start, "end": number - 1}
+            )
         empty_run = 0
         rows.append((number, values))
-        # Header plus MAX_ROWS users at most.
-        if len(rows) > MAX_ROWS + 1:
+        if len(rows) > XLSX_MAX_SCANNED_ROWS:
             raise _too_many_rows()
     return rows
 
@@ -182,9 +224,8 @@ def xlsx_to_dict(xlsx_file):
 
     if not rows:
         return []
-    header_values = rows[0][1]
     header = []
-    for value in header_values:
+    for value in rows[0][1]:
         try:
             header.append(_cell_to_str(value).strip())
         except _CellTypeError:
@@ -192,7 +233,7 @@ def xlsx_to_dict(xlsx_file):
     while header and not header[-1]:
         header.pop()
     width = len(header)
-    known = [h.lower() in fields for h in header]
+    columns = [h.lower() for h in header]
 
     table = [header]
     problems = []
@@ -201,60 +242,96 @@ def xlsx_to_dict(xlsx_file):
         for i in range(width):
             value = values[i] if i < len(values) else None
             try:
-                row.append(_cell_to_str(value))
+                row.append(_cell_to_str(value, columns[i] in TEXT_ONLY_FIELDS))
             except _CellTypeError:
                 row.append("")
-                if known[i]:
+                if columns[i] in fields:
                     problems.append((number, header[i]))
         table.append(row)
 
     if problems:
-        shown = ", ".join(
-            _("row %(row)d (%(column)s)") % {"row": r, "column": c}
-            for r, c in problems[:MAX_REPORTED_PROBLEMS]
-        )
-        if len(problems) > MAX_REPORTED_PROBLEMS:
-            shown += ", …"
+        cells = [
+            _("row %(row)d (%(column)s)") % {"row": r, "column": c} for r, c in problems
+        ]
         raise ImportFileError(
             _(
-                "Some cells hold a date or a number that Excel has changed: "
-                "%(cells)s. Format these columns as Text, type the values "
-                "again and re-upload."
+                "Some cells hold a date or a number that Excel may have "
+                "changed: %(cells)s. Format these columns as Text, type the "
+                "values again and re-upload."
             )
-            % {"cells": shown}
+            % {"cells": _shorten(cells)}
         )
     return _rows_to_dict(table)
 
 
-def check_new_users_have_passwords(users):
-    """New accounts must come with a password; there is no default one.
-    Existing accounts may leave it empty to keep their current password."""
-    missing = [u["username"] for u in users if not u["password"]]
-    if not missing:
-        return
-    existing = set(
-        User.objects.filter(username__in=missing).values_list("username", flat=True)
-    )
-    new = [name for name in missing if name not in existing]
-    if not new:
-        return
-    shown = ", ".join(new[:MAX_REPORTED_PROBLEMS])
-    if len(new) > MAX_REPORTED_PROBLEMS:
-        shown += ", …"
-    raise ImportFileError(
-        _(
-            "New accounts need a password: %(users)s. Fill in the password "
-            "column for them and re-upload."
-        )
-        % {"users": shown}
-    )
-
-
 def file_to_dict(uploaded_file):
+    if (getattr(uploaded_file, "size", 0) or 0) > MAX_UPLOAD_BYTES:
+        raise ImportFileError(
+            _("The file is larger than %(size)d MB.")
+            % {"size": MAX_UPLOAD_BYTES // (1024 * 1024)}
+        )
     name = (getattr(uploaded_file, "name", "") or "").lower()
     if name.endswith(".xlsx"):
         return xlsx_to_dict(uploaded_file)
     return csv_to_dict(uploaded_file)
+
+
+def is_valid_username(username):
+    match = re.match(r"\w+", username)
+    return match is not None and match.group() == username
+
+
+def _existing_usernames(usernames):
+    """Lower-cased usernames among these that already have an account. The
+    lookup is case-insensitive under MariaDB's *_ci collation, so compare
+    lower-cased on both sides."""
+    if not usernames:
+        return set()
+    found = User.objects.filter(username__in=list(usernames)).values_list(
+        "username", flat=True
+    )
+    return {name.lower() for name in found}
+
+
+def validate_users(users):
+    """Check the rows before anything is imported; raises ImportFileError
+    listing what to fix. New accounts must come with a password (there is no
+    default one); existing accounts may leave it empty to keep theirs."""
+    invalid = [u["username"] for u in users if not is_valid_username(u["username"])]
+    if invalid:
+        raise ImportFileError(
+            _(
+                "Invalid usernames (use only letters, digits and _): %(users)s. "
+                "Fix them and re-upload."
+            )
+            % {"users": _shorten(invalid)}
+        )
+
+    too_long = []
+    for u in users:
+        for field, limit in FIELD_MAX_LENGTH.items():
+            if len(u[field]) > limit:
+                too_long.append(
+                    _("%(user)s (%(column)s, max %(limit)d)")
+                    % {"user": u["username"], "column": field, "limit": limit}
+                )
+    if too_long:
+        raise ImportFileError(
+            _("Some values are too long: %(cells)s. Shorten them and re-upload.")
+            % {"cells": _shorten(too_long)}
+        )
+
+    missing = [u["username"] for u in users if not u["password"]]
+    existing = _existing_usernames(missing)
+    new = [name for name in missing if name.lower() not in existing]
+    if new:
+        raise ImportFileError(
+            _(
+                "New accounts need a password: %(users)s. Fill in the password "
+                "column for them and re-upload."
+            )
+            % {"users": _shorten(new)}
+        )
 
 
 def _xlsx_guide():
@@ -321,8 +398,9 @@ def sample_xlsx_bytes():
             "",
             str(
                 _(
-                    "Only the first sheet (users) is read. Keep the header row, "
-                    "delete the example row and fill in from row 2. Save as .xlsx."
+                    "Only the first sheet (users) is read. Keep the header row "
+                    "and fill in from row 3. Rows whose username starts with # "
+                    "are skipped, like the example in row 2. Save as .xlsx."
                 )
             ),
         ]
@@ -336,95 +414,104 @@ def sample_xlsx_bytes():
     return buffer.getvalue()
 
 
-def is_valid_username(username):
-    match = re.match(r"\w+", username)
-    return match is not None and match.group() == username
+def _import_row(row, existing, muted, lock_display_name):
+    """Import one row; returns its log text (without the leading number)."""
+    username = row["username"]
+    pwd = row["password"]
+    if not pwd and username.lower() not in existing:
+        return "Missing password for a new account, skipped"
+
+    log = ""
+    user, created = User.objects.get_or_create(
+        username=username,
+        defaults={
+            "is_active": True,
+        },
+    )
+    profile, _profile_created = Profile.objects.get_or_create(
+        user=user,
+        defaults={
+            "language": Language.get_python3(),
+            "timezone": settings.DEFAULT_USER_TIME_ZONE,
+            "mute": muted,
+        },
+    )
+
+    if created:
+        log += "Create new - "
+    else:
+        log += "Edit - "
+        profile.mute = muted
+
+    if pwd:
+        user.set_password(pwd)
+
+    if row.get("name"):
+        user.first_name = row["name"]
+
+    # Only ever lock, and only rows that set the name: re-importing without
+    # the option must not unlock names locked earlier, and a row without a
+    # name must not freeze an empty or self-chosen name.
+    if lock_display_name and row.get("name") and not profile.lock_display_name:
+        profile.lock_display_name = True
+        log += "Name locked - "
+
+    if row.get("school"):
+        user.last_name = row["school"]
+
+    if row["organizations"]:
+        orgs = row["organizations"].split("&")
+        added_orgs = []
+        for o in orgs:
+            try:
+                org = Organization.objects.get(slug=o)
+                profile.organizations.add(org)
+                added_orgs.append(org.name)
+            except Organization.DoesNotExist:
+                continue
+        if added_orgs:
+            log += "Added to " + ", ".join(added_orgs) + " - "
+
+    if row["email"]:
+        user.email = row["email"]
+
+    user.save()
+    profile.save()
+    return log + "Saved"
 
 
 @shared_task(bind=True)
 def import_users(self, users, profile_id=None, muted=True, lock_display_name=False):
     log = ""
     processed_count = 0
+    try:
+        existing = _existing_usernames(
+            {row["username"] for row in users if not row["password"]}
+        )
+        with Progress(self, len(users), stage="Importing users") as progress:
+            for i, row in enumerate(users):
+                username = row["username"]
+                if not is_valid_username(username):
+                    log += username + ": Invalid username\n"
+                    continue
 
-    with Progress(self, len(users), stage="Importing users") as progress:
-        for i, row in enumerate(users):
-            cur_log = str(i + 1) + ". "
-
-            username = row["username"]
-            if not is_valid_username(username):
-                log += username + ": Invalid username\n"
-                continue
-
-            cur_log += username + ": "
-            pwd = row["password"]
-            if not pwd and not User.objects.filter(username=username).exists():
-                log += cur_log + "Missing password for a new account, skipped\n"
+                cur_log = f"{i + 1}. {username}: "
+                try:
+                    with transaction.atomic():
+                        result = _import_row(row, existing, muted, lock_display_name)
+                except Exception as e:
+                    # One bad row must not stop the rest of the import.
+                    result = f"Error ({type(e).__name__}), skipped"
+                else:
+                    if result.endswith("Saved"):
+                        processed_count += 1
+                log += cur_log + result + "\n"
                 progress.did(1)
-                continue
-            user, created = User.objects.get_or_create(
-                username=username,
-                defaults={
-                    "is_active": True,
-                },
-            )
-            profile, _profile_created = Profile.objects.get_or_create(
-                user=user,
-                defaults={
-                    "language": Language.get_python3(),
-                    "timezone": settings.DEFAULT_USER_TIME_ZONE,
-                    "mute": muted,
-                },
-            )
-
-            if created:
-                cur_log += "Create new - "
-            else:
-                cur_log += "Edit - "
-                profile.mute = muted
-
-            # Only ever lock: re-importing without the option must not unlock
-            # names locked earlier (by an import or by hand in the admin).
-            if lock_display_name and not profile.lock_display_name:
-                profile.lock_display_name = True
-                cur_log += "Name locked - "
-
-            if pwd:
-                user.set_password(pwd)
-
-            if "name" in row.keys() and row["name"]:
-                user.first_name = row["name"]
-
-            if "school" in row.keys() and row["school"]:
-                user.last_name = row["school"]
-
-            if row["organizations"]:
-                orgs = row["organizations"].split("&")
-                added_orgs = []
-                for o in orgs:
-                    try:
-                        org = Organization.objects.get(slug=o)
-                        profile.organizations.add(org)
-                        added_orgs.append(org.name)
-                    except Organization.DoesNotExist:
-                        continue
-                if added_orgs:
-                    cur_log += "Added to " + ", ".join(added_orgs) + " - "
-
-            if row["email"]:
-                user.email = row["email"]
-
-            user.save()
-            profile.save()
-            processed_count += 1
-            cur_log += "Saved\n"
-            log += cur_log
-            progress.did(1)
-
-    log += "FINISH"
-
-    # Store the log in cache if a profile_id was provided
-    if profile_id:
-        cache_key = f"import_users_log_{profile_id}"
-        cache.set(cache_key, log, timeout=3600)  # Cache for 1 hour
+        log += "FINISH"
+    finally:
+        # Store the log even when the import stops part-way.
+        if profile_id:
+            cache_key = f"import_users_log_{profile_id}"
+            cache.set(cache_key, log, timeout=3600)  # Cache for 1 hour
 
     return processed_count

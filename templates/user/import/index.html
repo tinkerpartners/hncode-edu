@@ -29,7 +29,8 @@
               $('#submit-form').show();
             } else {
               window.import_users = [];
-              $('#table_csv').html(response.msg);
+              // Plain text: the message may quote cell values from the file.
+              $('#table_csv').empty().append($('<caption>').text(response.msg));
               $('#submit-form').hide();
             }
           },
@@ -95,6 +96,7 @@
         <li>{{ _('organizations: group slugs from the URL, separated by &.') }}</li>
         <li>{{ _('CSV files must be saved as "CSV UTF-8".') }}</li>
         <li>{{ _('At most %(limit)d users per file.', limit=max_rows) }}</li>
+        <li>{{ _('Rows whose username starts with # are skipped, like the example row of the sample.') }}</li>
       </ul>
     </div>
 
@@ -118,7 +120,7 @@
         <label>
           <input type="checkbox" id="lock_display_name" name="lock_display_name">
           {{ _('Lock full name') }}
-          <span class="note">{{ _('(imported users cannot change their full name in their profile; names locked earlier stay locked when this is unchecked, unlock them in the Profile admin)') }}</span>
+          <span class="note">{{ _('(only rows with a name are locked; imported users then cannot change their full name in their profile. Unchecking does not unlock names locked earlier: unlock them in the Profile admin)') }}</span>
         </label>
       </div>
       <button type="submit" id="confirm_button" class="btn">{{ _('Import Users') }}</button>

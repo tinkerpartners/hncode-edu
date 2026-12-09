@@ -16730,11 +16730,12 @@ msgstr "Họ tên do quản trị viên đặt, bạn không thể tự thay đ�
 
 #: judge/views/user.py
 msgid ""
-"No valid row found. Make sure the first row is the header and contains a "
-"username column."
+"No user rows found. The first row must be the header with a username column; "
+"rows whose username starts with # (like the sample's example row) are skipped."
 msgstr ""
-"Không có dòng hợp lệ. Hãy để dòng đầu tiên là dòng tiêu đề và có cột "
-"username."
+"Không có dòng người dùng nào. Dòng đầu tiên phải là dòng tiêu đề có cột "
+"username; dòng có username bắt đầu bằng # (như dòng ví dụ của tệp mẫu) được "
+"bỏ qua."
 
 #: templates/user/import/index.html
 msgid "Download Excel sample"
@@ -16782,11 +16783,13 @@ msgstr "Không cho đổi tên hiển thị"
 
 #: templates/user/import/index.html
 msgid ""
-"(imported users cannot change their full name in their profile; names locked "
-"earlier stay locked when this is unchecked, unlock them in the Profile admin)"
+"(only rows with a name are locked; imported users then cannot change their "
+"full name in their profile. Unchecking does not unlock names locked earlier: "
+"unlock them in the Profile admin)"
 msgstr ""
-"(người dùng được nhập không tự sửa họ tên trong trang hồ sơ; bỏ tích thì người "
-"đã bị khóa trước đó vẫn bị khóa, mở khóa trong trang quản trị Profile)"
+"(chỉ khóa các dòng có họ tên; người dùng được nhập khi đó không tự sửa họ tên "
+"trong trang hồ sơ. Bỏ tích không mở khóa người đã bị khóa trước đó: mở khóa "
+"trong trang quản trị Profile)"
 
 #: templates/user/import/index.html
 msgid "At most %(limit)d users per file."
@@ -16810,11 +16813,11 @@ msgstr "dòng %(row)d (%(column)s)"
 
 #: judge/tasks/import_users.py
 msgid ""
-"Some cells hold a date or a number that Excel has changed: %(cells)s. Format "
-"these columns as Text, type the values again and re-upload."
+"Some cells hold a date or a number that Excel may have changed: %(cells)s. "
+"Format these columns as Text, type the values again and re-upload."
 msgstr ""
-"Một số ô là ngày tháng hoặc số đã bị Excel tự đổi: %(cells)s. Hãy định dạng "
-"các cột này là Text (Văn bản), gõ lại giá trị rồi tải lên lại."
+"Một số ô là ngày tháng hoặc số mà Excel có thể đã tự đổi: %(cells)s. Hãy định "
+"dạng các cột này là Text (Văn bản), gõ lại giá trị rồi tải lên lại."
 
 #: judge/tasks/import_users.py
 msgid "Required"
@@ -16879,11 +16882,13 @@ msgstr "Ghi chú"
 
 #: judge/tasks/import_users.py
 msgid ""
-"Only the first sheet (users) is read. Keep the header row, delete the example "
-"row and fill in from row 2. Save as .xlsx."
+"Only the first sheet (users) is read. Keep the header row and fill in from "
+"row 3. Rows whose username starts with # are skipped, like the example in "
+"row 2. Save as .xlsx."
 msgstr ""
-"Chỉ trang tính đầu tiên (users) được đọc. Giữ nguyên dòng tiêu đề, xóa dòng "
-"ví dụ rồi điền từ dòng 2. Lưu dưới dạng .xlsx."
+"Chỉ trang tính đầu tiên (users) được đọc. Giữ nguyên dòng tiêu đề và điền từ "
+"dòng 3. Dòng có username bắt đầu bằng # được bỏ qua, như dòng ví dụ ở dòng 2. "
+"Lưu dưới dạng .xlsx."
 
 #: judge/tasks/import_users.py
 msgid ""
@@ -16892,3 +16897,38 @@ msgid ""
 msgstr ""
 "Tài khoản mới cần có mật khẩu: %(users)s. Hãy điền cột password cho các tài "
 "khoản này rồi tải lên lại."
+
+#: templates/user/import/index.html
+msgid ""
+"Rows whose username starts with # are skipped, like the example row of the "
+"sample."
+msgstr ""
+"Dòng có username bắt đầu bằng # được bỏ qua, như dòng ví dụ trong tệp mẫu."
+
+#: judge/tasks/import_users.py
+msgid ""
+"Rows %(start)d to %(end)d are empty and there is more data below them. "
+"Delete the empty rows and re-upload."
+msgstr ""
+"Các dòng %(start)d đến %(end)d trống nhưng bên dưới còn dữ liệu. Hãy xóa các "
+"dòng trống rồi tải lên lại."
+
+#: judge/tasks/import_users.py
+msgid "The file is larger than %(size)d MB."
+msgstr "Tệp lớn hơn %(size)d MB."
+
+#: judge/tasks/import_users.py
+msgid ""
+"Invalid usernames (use only letters, digits and _): %(users)s. Fix them and "
+"re-upload."
+msgstr ""
+"Username không hợp lệ (chỉ dùng chữ cái, số và _): %(users)s. Hãy sửa rồi tải "
+"lên lại."
+
+#: judge/tasks/import_users.py
+msgid "%(user)s (%(column)s, max %(limit)d)"
+msgstr "%(user)s (%(column)s, tối đa %(limit)d)"
+
+#: judge/tasks/import_users.py
+msgid "Some values are too long: %(cells)s. Shorten them and re-upload."
+msgstr "Một số giá trị quá dài: %(cells)s. Hãy rút ngắn rồi tải lên lại."

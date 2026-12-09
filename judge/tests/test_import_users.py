@@ -64,7 +64,7 @@ class ReadXlsxTest(TestCase):
         data = make_xlsx(
             [
                 ["Username", "password", "name", "school", "email", "organizations"],
-                ["hs01", 123456, VN_NAME, VN_SCHOOL, None, "lop10&clb"],
+                ["hs01", "0123", VN_NAME, VN_SCHOOL, None, "lop10&clb"],
                 [None, None, None, None, None, None],
                 ["hs02", "abc", "Đặng Văn Đức", None, "d@x.com", None],
             ]
@@ -72,7 +72,7 @@ class ReadXlsxTest(TestCase):
         users = import_task.xlsx_to_dict(io.BytesIO(data))
         self.assertEqual(len(users), 2)
         self.assertEqual(users[0]["username"], "hs01")
-        self.assertEqual(users[0]["password"], "123456")
+        self.assertEqual(users[0]["password"], "0123")
         self.assertEqual(users[0]["name"], VN_NAME)
         self.assertEqual(users[0]["school"], VN_SCHOOL)
         self.assertEqual(users[0]["email"], "")
@@ -123,11 +123,41 @@ class ReadXlsxTest(TestCase):
                 import_task.csv_to_dict(io.BytesIO(b"username\na\nb\nc\nd\n"))
         self.assertEqual(len(import_task.xlsx_to_dict(io.BytesIO(data))), 4)
 
-    def test_long_blank_tail_stops_scanning(self):
+    def test_data_after_long_gap_is_reported(self):
         rows = [["username"], ["hs01"]] + [[None]] * 5 + [["hs02"]]
         with mock.patch.object(import_task, "XLSX_MAX_EMPTY_RUN", 3):
+            with self.assertRaisesRegex(import_task.ImportFileError, "3 .* 7"):
+                import_task.xlsx_to_dict(io.BytesIO(make_xlsx(rows)))
+
+    def test_long_blank_tail_stops_scanning(self):
+        # Data within the look-ahead after the gap is reported; past it the
+        # sheet is taken to have ended.
+        rows = [["username"], ["hs01"]] + [[None]] * 10 + [["hs02"]]
+        with mock.patch.multiple(
+            import_task, XLSX_MAX_EMPTY_RUN=3, XLSX_LOOKAHEAD_ROWS=4
+        ):
             users = import_task.xlsx_to_dict(io.BytesIO(make_xlsx(rows)))
         self.assertEqual([u["username"] for u in users], ["hs01"])
+
+    def test_number_in_username_or_password_is_reported(self):
+        data = make_xlsx([["username", "password"], ["hs01", 123456]])
+        with self.assertRaisesRegex(import_task.ImportFileError, r"2 \(password\)"):
+            import_task.xlsx_to_dict(io.BytesIO(data))
+        # Numbers elsewhere are fine.
+        data = make_xlsx([["username", "school"], ["hs01", 10]])
+        self.assertEqual(import_task.xlsx_to_dict(io.BytesIO(data))[0]["school"], "10")
+
+    def test_note_rows_do_not_count_as_users(self):
+        rows = [["username"]] + [[f"hs{i}"] for i in range(3)] + [["#tong: 3"]]
+        with mock.patch.object(import_task, "MAX_ROWS", 3):
+            users = import_task.xlsx_to_dict(io.BytesIO(make_xlsx(rows)))
+        self.assertEqual(len(users), 3)
+
+    def test_upload_size_limit(self):
+        upload = SimpleUploadedFile("ds.xlsx", b"x" * 20)
+        with mock.patch.object(import_task, "MAX_UPLOAD_BYTES", 10):
+            with self.assertRaises(import_task.ImportFileError):
+                import_task.file_to_dict(upload)
 
     def test_password_kept_exactly(self):
         data = make_xlsx([["username", "password"], ["hs01", " a b "]])
@@ -156,9 +186,10 @@ class ReadXlsxTest(TestCase):
         self.assertEqual(header, import_task.fields)
         self.assertEqual(users_sheet["C2"].value, "Nguyễn Văn An")
         self.assertEqual(len(workbook.sheetnames), 2)
-        # The sample itself is a valid import file.
+        # The example row is a note: importing the sample as is creates nobody.
+        self.assertTrue(users_sheet["A2"].value.startswith("#"))
         users = import_task.xlsx_to_dict(io.BytesIO(import_task.sample_xlsx_bytes()))
-        self.assertEqual(users[0]["name"], "Nguyễn Văn An")
+        self.assertEqual(users, [])
 
 
 class ReadCsvTest(TestCase):
@@ -174,6 +205,11 @@ class ReadCsvTest(TestCase):
     def test_plain_utf8(self):
         users = self.csv(f"username,name\nhs01,{VN_NAME}\n", "utf-8")
         self.assertEqual(users[0]["name"], VN_NAME)
+
+    def test_undecodable_csv_is_an_error(self):
+        # 0x81 is undefined in both UTF-8 (as a lead byte) and cp1258.
+        with self.assertRaises(import_task.ImportFileError):
+            import_task.csv_to_dict(io.BytesIO(b"username,name\nhs01,a\x81b\n"))
 
     def test_windows_1258_falls_back(self):
         # Excel's plain "CSV" on Vietnamese Windows: ỗ = ô + combining tilde.
@@ -218,6 +254,12 @@ class ImportTaskLockTest(TestCase):
             Profile.objects.get(user__username="lock_keep").lock_display_name
         )
 
+    def test_row_without_name_is_not_locked(self):
+        run_import([self.row("lock_noname", name="")], lock_display_name=True)
+        self.assertFalse(
+            Profile.objects.get(user__username="lock_noname").lock_display_name
+        )
+
 
 class ImportTaskPasswordTest(TestCase):
     fixtures = ["language_small"]
@@ -239,6 +281,23 @@ class ImportTaskPasswordTest(TestCase):
         user = User.objects.get(username="pw_old")
         self.assertTrue(user.check_password("pw"))
         self.assertEqual(user.first_name, VN_NAME)
+
+    def test_one_failing_row_does_not_stop_the_import(self):
+        real = import_task._import_row
+
+        def flaky(row, *args):
+            if row["username"] == "row_bad":
+                raise ValueError("boom")
+            return real(row, *args)
+
+        rows = [self.row(n, "pw") for n in ("row_a", "row_bad", "row_b")]
+        with mock.patch.object(import_task, "_import_row", side_effect=flaky):
+            count = run_import(rows, profile_id=987654)
+        self.assertEqual(count, 2)
+        self.assertTrue(User.objects.filter(username="row_b").exists())
+        log = import_task.cache.get("import_users_log_987654")
+        self.assertIn("row_bad: Error (ValueError), skipped", log)
+        self.assertTrue(log.endswith("FINISH"))
 
 
 @override_settings(LANGUAGE_CODE="en")
@@ -290,6 +349,33 @@ class ImportViewsTest(TestCase):
     def test_preview_allows_existing_account_without_password(self):
         body = self.preview_csv("username,password\nimport_normal,\n")
         self.assertTrue(body["done"])
+
+    def test_existing_account_check_ignores_case(self):
+        with mock.patch.object(
+            import_task.User.objects,
+            "filter",
+            return_value=mock.Mock(values_list=lambda *a, **k: ["import_normal"]),
+        ):
+            body = self.preview_csv("username,password\nIMPORT_NORMAL,\n")
+        self.assertTrue(body["done"])
+
+    def test_preview_rejects_invalid_usernames(self):
+        body = self.preview_csv(
+            'username,password\n"<img src=x onerror=alert(1)>",pw\n'
+        )
+        self.assertFalse(body["done"])
+        self.assertIn("Invalid usernames", body["msg"])
+
+    def test_preview_rejects_too_long_values(self):
+        body = self.preview_csv("username,password,name\nhs01,pw," + "a" * 151 + "\n")
+        self.assertFalse(body["done"])
+        self.assertIn("too long", body["msg"])
+
+    def test_page_renders_messages_as_text(self):
+        self.client.force_login(self.root)
+        content = self.client.get(reverse("import_users")).content.decode()
+        self.assertIn(".text(response.msg)", content)
+        self.assertNotIn(".html(response.msg)", content)
 
     def test_preview_reports_file_errors(self):
         self.client.force_login(self.root)

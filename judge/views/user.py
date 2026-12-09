@@ -640,7 +640,7 @@ def import_users_post_file(request):
         return HttpResponseBadRequest()
     try:
         users = import_users.file_to_dict(uploaded)
-        import_users.check_new_users_have_passwords(users)
+        import_users.validate_users(users)
     except import_users.ImportFileError as e:
         return JsonResponse({"done": False, "msg": str(e)})
 
@@ -649,8 +649,9 @@ def import_users_post_file(request):
             {
                 "done": False,
                 "msg": _(
-                    "No valid row found. Make sure the first row is the header "
-                    "and contains a username column."
+                    "No user rows found. The first row must be the header with "
+                    "a username column; rows whose username starts with # (like "
+                    "the sample's example row) are skipped."
                 ),
             }
         )
