@@ -16715,3 +16715,139 @@ msgid ""
 msgstr ""
 "Chỉ hiện %(limit)d trên %(total)d khoá học. Lọc theo kỳ thi hoặc tìm kiếm "
 "để sắp xếp các khoá còn lại."
+
+#: content system V1
+msgid "Interactive figure “%s” is not available."
+msgstr "Minh họa tương tác “%s” không khả dụng."
+
+#: content system V1
+msgid "Run interactive figure"
+msgstr "Chạy minh họa tương tác"
+
+#: content system V1
+msgid "Stop"
+msgstr "Dừng"
+
+#: content system V1
+msgid "Lowercase letters, digits, '-' and '_' only."
+msgstr "Chỉ dùng chữ thường, chữ số, '-' và '_'."
+
+#: content system V1
+msgid "Referenced from Markdown as a ```widget fence containing this slug."
+msgstr "Tham chiếu trong Markdown bằng khối ```widget chứa slug này."
+
+#: content system V1
+msgid "title"
+msgstr "tiêu đề"
+
+#: content system V1
+msgid "notes"
+msgstr "ghi chú"
+
+#: content system V1
+msgid "For reviewers; not shown."
+msgstr "Dành cho người duyệt; không hiển thị."
+
+#: content system V1
+msgid "HTML document"
+msgstr "tài liệu HTML"
+
+#: content system V1
+msgid "One self-contained HTML document with inline <style> and <script>. It runs in a sandbox: no network, no cookies, no access to the page."
+msgstr "Một tài liệu HTML tự chứa, <style> và <script> viết trực tiếp. Chạy trong sandbox: không mạng, không cookie, không truy cập trang."
+
+#: content system V1
+msgid "static fallback (Markdown)"
+msgstr "bản tĩnh thay thế (Markdown)"
+
+#: content system V1
+msgid "Shown in place of the widget until a reader runs it, on pages where interactive figures are off, and in print."
+msgstr "Hiển thị thay cho minh họa khi người đọc chưa bấm chạy, trên trang tắt minh họa tương tác và khi in."
+
+#: content system V1
+msgid "initial height (px)"
+msgstr "chiều cao ban đầu (px)"
+
+#: content system V1
+msgid "enabled"
+msgstr "bật"
+
+#: content system V1
+msgid "Off: every page shows the fallback only (kill switch)."
+msgstr "Tắt: mọi trang chỉ hiện bản tĩnh (công tắc khẩn cấp)."
+
+#: content system V1
+msgid "approved revision"
+msgstr "phiên bản đã duyệt"
+
+#: content system V1
+msgid "approved by"
+msgstr "người duyệt"
+
+#: content system V1
+msgid "approved at"
+msgstr "thời điểm duyệt"
+
+#: content system V1
+msgid "author"
+msgstr "tác giả"
+
+#: content system V1
+msgid "interactive figure"
+msgstr "minh họa tương tác"
+
+#: content system V1
+msgid "interactive figures"
+msgstr "minh họa tương tác"
+
+#: content system V1
+msgid "The HTML document is larger than 512 KB."
+msgstr "Tài liệu HTML lớn hơn 512 KB."
+
+#: content system V1
+msgid "Static fallback"
+msgstr "Bản tĩnh thay thế"
+
+#: content system V1
+msgid "review"
+msgstr "duyệt"
+
+#: content system V1
+msgid "approved"
+msgstr "đã duyệt"
+
+#: content system V1
+msgid "changed since approval (r%d)"
+msgstr "đã sửa sau khi duyệt (r%d)"
+
+#: content system V1
+msgid "not reviewed"
+msgstr "chưa duyệt"
+
+#: content system V1
+msgid "usage"
+msgstr "cách dùng"
+
+#: content system V1
+msgid "sandbox preview (current revision)"
+msgstr "xem thử trong sandbox (phiên bản hiện tại)"
+
+#: content system V1
+msgid "Save first to preview."
+msgstr "Lưu trước để xem thử."
+
+#: content system V1
+msgid "The code changed: revision %d is not shown to readers until it is approved again."
+msgstr "Mã đã thay đổi: phiên bản %d chưa hiển thị cho người đọc cho đến khi được duyệt lại."
+
+#: content system V1
+msgid "Approve the current revision"
+msgstr "Duyệt phiên bản hiện tại"
+
+#: content system V1
+msgid "Approved %d widget(s)."
+msgstr "Đã duyệt %d minh họa."
+
+#: content system V1
+msgid "Disable (show fallback only)"
+msgstr "Tắt (chỉ hiện bản tĩnh)"

@@ -52,7 +52,7 @@
       <div class="course-info">
         <h3>{{ _('About This Course') }}</h3>
         <div>
-          {{ course.about|markdown|reference|str|safe }}
+          {{ course.about|markdown(profile="rich")|reference|str|safe }}
         </div>
       </div>
     {% endif %}
