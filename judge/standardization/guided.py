@@ -357,11 +357,12 @@ def failed_dispatch(run_id):
 
 
 def _close_failed_run(batch, reason):
-    """Give rework notes back and route the problem to RETRY_INFRA, so the
-    autopilot retries it after its cool-down. A run that only answered a
-    note needs no route while rework runs are on: the released note brings
-    the problem back through the autopilot's ``rework`` step as a rework
-    run, not as a full one."""
+    """Give unsent rework notes back and route the problem to RETRY_INFRA,
+    so the autopilot retries it after its cool-down. A run that only
+    answered a note needs no route while rework runs are on: an unsent note
+    brings the problem back through the autopilot's ``rework`` step as a
+    rework run, not as a full one, and a note the model already received
+    stays consumed (``release_feedback``), so it buys no second run."""
     from judge.standardization.routing import record_run_outcome
 
     set_progress(batch, "needs_review", reason=reason)
@@ -408,21 +409,34 @@ def _mark_active(batch):
 
 
 STALE_RUN_SECONDS = 2 * 3600
+# A run no worker has taken yet may just wait behind a long queue (a form
+# can queue dozens, and subtask checks hold workers for minutes): only a far
+# longer wait means its message was lost.
+STALE_QUEUED_SECONDS = 24 * 3600
 
 
 def reap_stale_runs():
     """Close runs a dead worker left active (killed mid-run, task lost, broker
     lost the message). Active runs hold an autopilot slot and hide their
     problem from every candidate step, so without this a few worker restarts
-    would stop the autopilot for good. A run counts as dead after
+    would stop the autopilot for good. A started run counts as dead after
     ``STANDARDIZATION_STALE_RUN_SECONDS`` (default two hours, far beyond
-    three model calls and their judging) since it was queued or started.
+    three model calls and their judging) since it started. A run still
+    QUEUED is only given up after ``STANDARDIZATION_STALE_QUEUED_SECONDS``
+    (default a day; reason ``queue_stale``), since it may be waiting behind
+    a backlog rather than lost.
     Runs a budget cap paused (left by older code) are ended the same way as
     ``end_budget_stop``. Returns the run ids."""
     from datetime import datetime, timedelta
 
     limit = getattr(settings, "STANDARDIZATION_STALE_RUN_SECONDS", STALE_RUN_SECONDS)
+    queued_limit = getattr(
+        settings, "STANDARDIZATION_STALE_QUEUED_SECONDS", STALE_QUEUED_SECONDS
+    )
     cutoff = timezone.now() - timedelta(seconds=limit)
+    # Never shorter than ``limit``: the query below only reads runs older
+    # than ``cutoff``.
+    queued_cutoff = timezone.now() - timedelta(seconds=queued_limit)
     closing = {
         BatchStatus.QUEUED: BatchStatus.FAILED,
         BatchStatus.RUNNING: BatchStatus.FAILED,
@@ -439,7 +453,7 @@ def reap_stale_runs():
             since = datetime.fromisoformat(stamp) if stamp else batch.created_at
         except (TypeError, ValueError):
             since = batch.created_at
-        if since > cutoff:
+        if since > (queued_cutoff if batch.status == BatchStatus.QUEUED else cutoff):
             continue
         if batch.status == BatchStatus.PAUSED:
             from judge.standardization.routing import record_run_outcome
@@ -459,7 +473,14 @@ def reap_stale_runs():
             continue
         logger.warning("closed standardization run %s left %s", batch.pk, batch.status)
         if closing[batch.status] == BatchStatus.FAILED:
-            _close_failed_run(batch, "workflow_error")
+            _close_failed_run(
+                batch,
+                (
+                    "queue_stale"
+                    if batch.status == BatchStatus.QUEUED
+                    else "workflow_error"
+                ),
+            )
         else:
             release_feedback(batch)
         reaped.append(batch.pk)
@@ -518,10 +539,21 @@ def release_feedback(batch):
     """Give rework notes back when this run never sent them to a model for a
     passing reason (broker failure, budget stop, judge outage): the next run
     takes them up. Structural early exits keep them consumed (see
-    ``note_unused_feedback``), so a note cannot loop on the same exit."""
-    ids = (batch.counters_json or {}).get("options", {}).get(
-        "review_feedback_ids"
-    ) or []
+    ``note_unused_feedback``), so a note cannot loop on the same exit.
+
+    A note the model already received (``feedback_sent``) stays consumed
+    whatever stopped the run afterwards (worker death, budget, outage): it
+    has bought its run, and releasing it would buy another for every crash.
+    Returns how many notes were given back."""
+    info = (
+        StandardizationBatch.objects.filter(pk=batch.pk)
+        .values_list("counters_json", flat=True)
+        .first()
+    ) or (batch.counters_json or {})
+    if info.get("feedback_sent"):
+        return 0
+    ids = info.get("options", {}).get("review_feedback_ids") or []
+    released = 0
     for proposal in StandardizationProposal.objects.filter(pk__in=ids):
         evidence = dict(proposal.evidence_json or {})
         if evidence.get("feedback_run") == batch.pk:
@@ -529,6 +561,8 @@ def release_feedback(batch):
             StandardizationProposal.objects.filter(pk=proposal.pk).update(
                 evidence_json=evidence
             )
+            released += 1
+    return released
 
 
 def settle_feedback(batch):

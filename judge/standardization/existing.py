@@ -29,6 +29,9 @@ HEADING = re.compile(
     r"^(?:#{1,4}\s+(.+?)\s*#*|\*\*(.+?)\*\*:?|<h[1-6][^>]*>(.+?)</h[1-6]>)\s*$",
     re.MULTILINE | re.IGNORECASE,
 )
+# Markdown headings only: the shape automation writes. A bold line is a
+# heading for the generous teacher-work check, never for reuse.
+STRICT_HEADING = re.compile(r"^#{1,4}\s+(.+?)\s*#*\s*$", re.MULTILINE)
 NUMBERING = re.compile(r"^(?:\d+|[ivxIVX]+|[a-zA-Z])[.)]\s*")
 SECTION_NAMES = {
     "algorithm": (
@@ -63,12 +66,17 @@ def _blank_fences(text):
     return FENCE.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
 
 
-def editorial_sections(markdown):
+def editorial_sections(markdown, *, loose=True):
     """``{normalised title: body}`` for every heading outside code fences,
-    numbering stripped."""
-    # Legacy HTML often has several <hN> on one line: give each its own line.
-    text = HTML_HEADING.sub(lambda m: "\n" + m.group(1) + "\n", markdown or "")
-    matches = list(HEADING.finditer(_blank_fences(text)))
+    numbering stripped. ``loose`` also reads bold lines and HTML headings as
+    headings (teacher texts); otherwise only Markdown headings count, so a
+    bold step line inside a section never cuts it."""
+    text = markdown or ""
+    if loose:
+        # Legacy HTML often has several <hN> on one line: one per line.
+        text = HTML_HEADING.sub(lambda m: "\n" + m.group(1) + "\n", text)
+    pattern = HEADING if loose else STRICT_HEADING
+    matches = list(pattern.finditer(_blank_fences(text)))
     sections = {}
     for match, nxt in zip(matches, matches[1:] + [None]):
         raw = next(g for g in match.groups() if g is not None)
@@ -91,7 +99,7 @@ def reusable_editorial(content):
     ``editorial_is_complete``: protecting a teacher's text from overwrites
     should be generous, skipping verification should not.
     """
-    sections = editorial_sections(content)
+    sections = editorial_sections(content, loose=False)
     needed = ("thuật toán", "tính đúng", "độ phức tạp")
     return all(len((sections.get(name) or "").split()) >= 3 for name in needed)
 
@@ -138,37 +146,68 @@ def applied_text(proposal):
 
 
 def _applied(problem, group):
-    return (
-        StandardizationProposal.objects.filter(
-            problem=problem, field_group=group, status=ProposalStatus.APPLIED
-        )
-        .order_by("-created_at", "-pk")
-        .first()
+    """Every proposal of the group that automation applied, newest apply
+    first. All of them count: a reviewer may re-apply an older draft after
+    a newer one, so the newest by creation is not what the field holds."""
+    return StandardizationProposal.objects.filter(
+        problem=problem, field_group=group, status=ProposalStatus.APPLIED
+    ).order_by("-applied_at", "-pk")
+
+
+def _applied_points(proposal):
+    payload = proposal.payload_json
+    try:
+        return float(payload.get("points")) if isinstance(payload, dict) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _human_solution(problem):
+    try:
+        solution = problem.solution
+    except Exception:  # RelatedObjectDoesNotExist
+        return False
+    if not teacher_editorial(solution.content):
+        return False
+    return not any(
+        applied_text(p) == solution.content
+        for p in _applied(problem, FieldGroup.SOLUTION)
     )
+
+
+def _human_tags(problem):
+    names = set(problem.types.values_list("name", flat=True))
+    return (
+        bool(names - {UNCLASSIFIED}) and not _applied(problem, FieldGroup.TAGS).exists()
+    )
+
+
+def _human_points(problem):
+    if not points_on_difficulty_scale(problem.points):
+        return False
+    current = float(problem.points)
+    return not any(
+        _applied_points(p) == current for p in _applied(problem, FieldGroup.POINTS)
+    )
+
+
+HUMAN_CHECKS = {
+    FieldGroup.SOLUTION: _human_solution,
+    FieldGroup.TAGS: _human_tags,
+    FieldGroup.POINTS: _human_points,
+}
+
+
+def human_group(problem, group):
+    """Whether people already completed this one group (cheaper than
+    ``human_groups`` when only one group matters, e.g. per policy check)."""
+    check = HUMAN_CHECKS.get(group)
+    return bool(check and check(problem))
 
 
 def human_groups(problem):
     """The groups of ``HUMAN_GROUPS`` that people have already completed."""
-    done = set()
-    try:
-        solution = problem.solution
-    except Exception:  # RelatedObjectDoesNotExist
-        solution = None
-    if solution and teacher_editorial(solution.content):
-        applied = _applied(problem, FieldGroup.SOLUTION)
-        if not (applied and applied_text(applied) == solution.content):
-            done.add(FieldGroup.SOLUTION)
-    names = set(problem.types.values_list("name", flat=True))
-    if names - {UNCLASSIFIED} and not _applied(problem, FieldGroup.TAGS):
-        done.add(FieldGroup.TAGS)
-    if points_on_difficulty_scale(problem.points):
-        applied = _applied(problem, FieldGroup.POINTS)
-        if not (
-            applied
-            and float(applied.payload_json.get("points", -1)) == float(problem.points)
-        ):
-            done.add(FieldGroup.POINTS)
-    return done
+    return {group for group, check in HUMAN_CHECKS.items() if check(problem)}
 
 
 def protect_enabled():

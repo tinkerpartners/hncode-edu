@@ -363,7 +363,7 @@ def _cond_validators(ev, policy, proposal, problem):
     if (
         group in existing.PROTECTED_GROUPS
         and existing.protect_enabled()
-        and group in existing.human_groups(problem)
+        and existing.human_group(problem, group)
     ):
         # Teacher-written editorial/difficulty: only a person may replace it.
         # Tags stay additive (AI never removes a teacher's tag), so not here.

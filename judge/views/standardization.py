@@ -105,6 +105,7 @@ REASONS = {
     "policy_blocked": "Chờ policy, hạn mức áp dụng hoặc xử lý bản mới nhất.",
     "subtask_programs_pending": "Code subtask đang chờ chấm; hướng dẫn chưa được xét áp dụng.",
     "human_work_open_draft": "Giáo viên đã làm phần này; bản nháp AI còn mở, chỉ áp dụng nếu người duyệt chọn thay.",
+    "queue_stale": "Lượt chạy chờ trong hàng đợi quá lâu mà chưa worker nào nhận; sẽ thử lại.",
     "budget:day": "Hết ngân sách trong ngày; autopilot thử lại khi còn ngân sách.",
     "budget:batch": "Lượt chạy chạm trần ngân sách; tăng trần hoặc chạy tay.",
     "budget:problem": "Bài đã dùng hết ngân sách cho mỗi bài; tăng trần hoặc chạy tay.",

@@ -6,7 +6,11 @@ from judge.models.standardization import (
     StandardizationProposal,
 )
 from judge.standardization.enums import FieldGroup, ProposalStatus
-from judge.standardization.readiness import fingerprint, readiness_version
+from judge.standardization.readiness import (
+    fingerprint,
+    quick_fingerprint,
+    readiness_version,
+)
 from judge.standardization import format_v1
 
 INFRA_REASONS = {
@@ -18,6 +22,7 @@ INFRA_REASONS = {
     "pending_submission_missing",
     "workflow_error",
     "dispatch_failed",
+    "queue_stale",
     "provider:config",
     "provider:credentials",
     "provider:rate_limit",
@@ -237,9 +242,22 @@ def refresh_routes(problem, batch=None, *, report=None):
 
     from judge.standardization import existing
 
+    from judge.standardization.verification import subtask_test_hash
+
+    # Classifying the statement and hashing the tests is the costly part:
+    # do it before taking the row lock, then check under the lock, from file
+    # revisions and judge settings only, that nothing it read has changed.
+    if report is None:
+        report = source_readiness(problem)
+    seen = quick_fingerprint(problem)
+    # The per-draft checks below read the subtask test hash (a walk of the
+    # test tree): warm its cache here so they do not walk it under the lock.
+    subtask_test_hash(problem)
     with transaction.atomic():
         problem = Problem.objects.select_for_update().get(pk=problem.pk)
-        report = report or source_readiness(problem)
+        if quick_fingerprint(problem) != seen:
+            report = source_readiness(problem)
+        before = Route.objects.filter(problem=problem, field_group="").first()
         whole = save_readiness(problem, report, batch)
         human = existing.human_groups(problem) if existing.protect_enabled() else set()
         latest = {}
@@ -462,6 +480,15 @@ def refresh_routes(problem, batch=None, *, report=None):
             )
         )
         whole.reason_code = ""
+        # The outcome of the problem's last finished run (outage to retry,
+        # failed verification to recheck when the data changes) is what the
+        # autopilot acts on. Groups completed by rules or teachers must not
+        # hide it, until every group is done.
+        outcome = _last_run_outcome(problem, before)
+        if outcome and not set(completed) >= required:
+            whole.state = outcome["state"]
+            whole.reason_code = outcome["reason"]
+            whole.fingerprint = outcome["fingerprint"]
         from judge.standardization.hashing import compute_source_hash
 
         whole.details_json = {
@@ -474,9 +501,37 @@ def refresh_routes(problem, batch=None, *, report=None):
             "review_groups": deferred,
             "infrastructure_groups": infra,
             "policy_groups": policy_waiting,
+            "run_outcome": outcome,
         }
-        whole.save(update_fields=["state", "reason_code", "details_json", "updated_at"])
+        whole.save(
+            update_fields=[
+                "state",
+                "reason_code",
+                "fingerprint",
+                "details_json",
+                "updated_at",
+            ]
+        )
         return whole
+
+
+def _last_run_outcome(problem, route):
+    """The run outcome ``record_run_outcome`` stored on the whole-problem
+    route, while it belongs to the problem's latest finished guided run."""
+    from judge.models.standardization import StandardizationBatch
+    from judge.standardization.guided import ACTIVE, VERSION
+
+    kept = (route.details_json or {}).get("run_outcome") if route else None
+    if not kept:
+        return None
+    latest = (
+        StandardizationBatch.objects.filter(config_version=VERSION, id_from=problem.pk)
+        .exclude(status__in=ACTIVE)
+        .order_by("-pk")
+        .values_list("pk", flat=True)
+        .first()
+    )
+    return kept if latest == kept.get("batch_id") else None
 
 
 def record_run_outcome(batch):
@@ -493,41 +548,38 @@ def record_run_outcome(batch):
         "grading_contract_conflict",
         "special_judge_requires_review",
     }:
-        Route.objects.update_or_create(
-            problem=problem,
-            field_group="",
-            defaults={
-                "state": Route.State.DEFERRED_SOURCE,
-                "reason_code": reason,
-                "fingerprint": version,
-                "details_json": {
-                    **info.get("source_readiness", {}),
-                    "phase": phase,
-                    "readiness_version": readiness_version(),
-                    "batch_id": batch.pk,
-                },
-                "batch": batch,
-            },
-        )
+        state = Route.State.DEFERRED_SOURCE
+        details = {**info.get("source_readiness", {}), "batch_id": batch.pk}
     else:
-        Route.objects.update_or_create(
-            problem=problem,
-            field_group="",
-            defaults={
-                "state": (
-                    Route.State.RETRY_INFRA
-                    if reason in RETRY_REASONS or reason.startswith("provider:")
-                    else Route.State.DEFERRED_VERIFICATION
-                ),
-                "reason_code": reason,
-                "fingerprint": version,
-                "details_json": {
-                    "phase": phase,
-                    "readiness_version": readiness_version(),
-                },
-                "batch": batch,
-            },
+        state = (
+            Route.State.RETRY_INFRA
+            if reason in RETRY_REASONS or reason.startswith("provider:")
+            else Route.State.DEFERRED_VERIFICATION
         )
+        details = {}
+    Route.objects.update_or_create(
+        problem=problem,
+        field_group="",
+        defaults={
+            "state": state,
+            "reason_code": reason,
+            "fingerprint": version,
+            "details_json": {
+                **details,
+                "phase": phase,
+                "readiness_version": readiness_version(),
+                # Kept by ``refresh_routes`` (finalize, reviewer actions) while
+                # this is the problem's latest finished run.
+                "run_outcome": {
+                    "batch_id": batch.pk,
+                    "state": state,
+                    "reason": reason,
+                    "fingerprint": version,
+                },
+            },
+            "batch": batch,
+        },
+    )
 
 
 def save_field_outcome(proposal, evaluation, *, applied=False):

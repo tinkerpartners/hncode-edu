@@ -611,17 +611,17 @@ def check_subtask_programs(proposal, *, max_programs=None):
         language = Language.objects.get(key="CPP17")
         batches = subtask_batches(problem, len(guides))
         timeout = getattr(settings, "STANDARDIZATION_SUBTASK_JUDGE_TIMEOUT", 600)
-        judged = 0
+        judged_now = 0
         for index, item in programs:
             source_hash = sha256(item["cpp_code"].encode()).hexdigest()
             reused = partial.get(str(index))
             if reused and reused.get("source_hash") == source_hash:
                 checks[str(index)] = reused
                 continue
-            if max_programs and judged >= max_programs:
+            if max_programs and judged_now >= max_programs:
                 _keep_partial(proposal, checks, tests)
-                raise SubtaskChecksContinue(judged)
-            judged += 1
+                raise SubtaskChecksContinue(judged_now)
+            judged_now += 1
             level, details, fields = check_candidate(
                 problem,
                 language,

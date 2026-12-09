@@ -721,6 +721,9 @@ STANDARDIZATION_SUBTASK_PROGRAMS_PER_TASK = 1
 # A guided run still queued/running this long after it was queued or started
 # was left by a dead worker; housekeeping closes it and routes it to a retry.
 STANDARDIZATION_STALE_RUN_SECONDS = 2 * 3600
+# A run no worker has started after this long (queued behind a backlog or its
+# message lost) is closed as `queue_stale` and retried.
+STANDARDIZATION_STALE_QUEUED_SECONDS = 24 * 3600
 # Opt-in: accepted full-score submissions by the problem's authors/curators or
 # site admins (visible to the run's actor) may serve as the verified reference,
 # published verbatim in the private editorial. Students' code never does.

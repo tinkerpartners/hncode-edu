@@ -72,7 +72,7 @@ Chỉ đọc dữ liệu bền: lượt chạy, đề xuất, kết quả chấm
 - **Phễu lời giải**: đạt ngay, dùng code tác giả, cứu bởi lượt sửa, cứu bởi Sol, chưa đạt; tỷ lệ đạt theo bước/model; lỗi chấm thường gặp; chi phí theo model và chi phí cho mỗi lời giải đạt.
 - **Người duyệt**: tỷ lệ chấp nhận theo nhóm, góp ý làm lại/từ chối gần đây.
 - **Khuyến nghị** có nêu căn cứ: Sol hiệu quả thấp; nhóm đủ điều kiện mở policy (≥30 lượt duyệt, ≥90% chấp nhận); nhóm cần sửa prompt (<60% chấp nhận); máy chấm lỗi nhiều; số bài thiếu nguồn; hậu kiểm phát hiện sai.
-- **Tự điều chỉnh có giới hạn**: với `allow_sol: "auto"`, khi Sol đã thử ≥10 lượt trong 30 ngày mà cứu <10%, autopilot tạm không gọi Sol. Đây là điều chỉnh duy nhất được tự động hoá vì nó chỉ giảm chi phí, không nới cửa kiểm tra.
+- **Tự điều chỉnh có giới hạn**: với `allow_sol: "auto"`, khi Sol đã thử ≥10 lượt trong 30 ngày mà cứu <10%, autopilot tạm không gọi Sol. Tick chỉ đọc báo cáo đã lưu cache; khi cache trống, tick xếp lệnh làm mới (một lần) và tạm tắt Sol cho tới khi có báo cáo. Đây là điều chỉnh duy nhất được tự động hoá vì nó chỉ giảm chi phí, không nới cửa kiểm tra.
 - **Không tự sửa prompt**: prompt đổi phải tăng `PROMPT_VERSION` để hiệu chuẩn, chống trùng và policy còn ý nghĩa. Báo cáo chỉ ra chỗ cần sửa; người quyết định phiên bản mới.
 
 Xem trên trang `/internal/standardization/` (mục "Tự vận hành và kinh nghiệm rút ra", cache 10 phút) hoặc:
@@ -248,7 +248,7 @@ Review lần 4 (10 góp ý trên `dec03c2`) đã sửa:
 - Khoá tick dùng token và thời hạn 900 s, tick tự dừng sau 240 s và tiếp tục theo con trỏ.
 - Code subtask i được so với nhóm test số i+1, nhóm không có dòng kết quả coi là không đạt.
 - Bộ tách mục hướng dẫn bỏ qua dòng `#` trong khối code.
-- `sol_enabled` chỉ tính báo cáo một lần, chịu được `STANDARDIZATION_AUTOPILOT = None`.
+- `sol_enabled` không tính báo cáo hai lần, chịu được `STANDARDIZATION_AUTOPILOT = None` (từ vòng 8: chỉ đọc cache).
 - `standardize_autopilot survey --no-storage` chỉ kiểm tra đề (không đọc test); bản đầy đủ nên chạy trên bản sao hoặc ngoài giờ.
 - Tham chiếu từ bài nộp của admin/tác giả: **mặc định tắt** (chủ dự án chốt ngày 02/12/2026), khi bật thì đi qua cùng kiểm tra quyền `is_accessible_by` như bài nộp nhập tay.
 - Hướng dẫn ghi "độ khó hiện tại của bài" thay vì khẳng định giáo viên đã đặt.
@@ -277,7 +277,7 @@ Review lần 6 (9 góp ý + 1 ngoài dòng trên `d0a23a8`) đã sửa:
 - Nhóm Cấu hình có nhánh riêng: bản nháp còn khớp hồ sơ cấu hình là "chờ policy", hồ sơ không xác định được hoặc kế hoạch đã đổi là "Cấu hình chưa xác định".
 - Báo cáo kinh nghiệm phân loại theo loại lượt (bản nháp đầu / sửa / Sol), không theo vị trí.
 - Lượt sửa tiếp tục sau khi chấm muộn, và lượt sửa JSON lỗi, vẫn mang góp ý của người duyệt.
-- Tự rà soát thêm trước khi gửi: lượt chạy bị bỏ dở (worker bị kill, mất tác vụ) quá `STANDARDIZATION_STALE_RUN_SECONDS` (mặc định 2 giờ) được vòng quét nền đóng lại và chuyển sang thử lại, không còn chiếm slot autopilot mãi; lượt sửa tiếp tục sau chấm muộn gặp lỗi broker được đóng thay vì treo ở hàng đợi; lượt chỉ trả lời góp ý gửi hỏng thì trả góp ý lại cho bước rework, không biến thành lượt chạy đầy đủ.
+- Tự rà soát thêm trước khi gửi: lượt chạy bị bỏ dở (worker bị kill, mất tác vụ) quá `STANDARDIZATION_STALE_RUN_SECONDS` (mặc định 2 giờ; lượt chưa được worker nhận: `STANDARDIZATION_STALE_QUEUED_SECONDS`, mặc định 1 ngày) được vòng quét nền đóng lại và chuyển sang thử lại, không còn chiếm slot autopilot mãi; lượt sửa tiếp tục sau chấm muộn gặp lỗi broker được đóng thay vì treo ở hàng đợi; lượt chỉ trả lời góp ý gửi hỏng thì trả góp ý lại cho bước rework, không biến thành lượt chạy đầy đủ.
 
 Review lần 7 (10 góp ý trên `8af4418`) đã sửa:
 
@@ -291,10 +291,23 @@ Review lần 7 (10 góp ý trên `8af4418`) đã sửa:
 - Chấm code subtask từng chương trình một tác vụ, không giữ worker dùng chung hàng chục phút.
 - Ghi chú trên Đề/Cấu hình (hoặc không có ghi chú) không còn được báo là "giữ lại cho lượt sau".
 
+Review lần 8 (13 góp ý trên `665f360`) đã sửa:
+
+- **[High]** Kết quả của lượt chạy (máy chấm lỗi → thử lại; WA/TLE → chờ dữ liệu đổi) không còn bị bước cập nhật phân luồng ngay sau đó đổi thành "xong một phần" khi Đề/Cấu hình/phần của giáo viên đã xong. Kết quả được giữ cho tới lượt chạy kế tiếp hoặc tới khi mọi phần xong, kể cả qua thao tác của người duyệt.
+- **[High]** Đếm số chương trình subtask đã chấm trong một tác vụ không còn bị ghi đè bằng cờ đạt/không đạt.
+- **[High]** Ghi chú làm lại mà mô hình đã nhận không được trả lại khi lượt chạy chết, tạm dừng vì ngân sách hay bị huỷ, nên không mua thêm lượt cho cùng một ghi chú.
+- **[High]** Nhận biết bản AI đã áp dụng theo mọi bản đã áp dụng (không chỉ bản tạo mới nhất), nên áp dụng lại bản cũ không biến Hướng dẫn/Độ khó thành "của giáo viên"; bản ghi Points không có giá trị dùng được thì bỏ qua thay vì làm lỗi.
+- Dòng in đậm chỉ là tiêu đề với kiểm tra bảo vệ bài giáo viên; kiểm tra dùng lại Hướng dẫn máy viết chỉ đọc tiêu đề Markdown, nên dòng "**Bước 1:**" không cắt mục.
+- Tick không tự tính báo cáo 30 ngày (xem mục Sol ở trên).
+- Khoá tick chỉ được tick nhả khi chắc chắn khoá chưa hết hạn; tick chạy quá giờ để khoá tự hết hạn.
+- `refresh_routes` phân loại nguồn và băm test trước khi lấy khoá dòng Problem; dưới khoá chỉ so revision tệp và cấu hình chấm.
+- Gộp logic trùng: giới hạn ngày dùng `runs_today`, ba vòng con trỏ dùng `wrapped_window`; policy chỉ kiểm tra phần của chính bản nháp (`human_group`).
+- Lượt chạy còn QUEUED (chưa worker nào nhận) chỉ bị đóng sau `STANDARDIZATION_STALE_QUEUED_SECONDS` (mặc định 1 ngày), lý do `queue_stale`, để hàng đợi dài không bị coi là worker chết.
+
 ## 6. Kiểm thử
 
 - `judge/tests/test_standardization_autonomy.py`: 37 test cho nhãn phân luồng, danh sách để riêng, vòng góp ý (prompt, hết hiệu lực sau khi trả lời, opt-in, nút trên giao diện), autopilot (tắt mặc định, dry-run, chống trùng, giới hạn đồng thời, ưu tiên, bài đổi dữ liệu, giới hạn ngày, ngân sách, quyền actor, lệnh CLI) và báo cáo kinh nghiệm (gồm chỉ đếm kết quả máy chấm thật).
-- Toàn bộ `test_standardization*.py`: 482/482 đạt trên DB kiểm thử riêng (trước thay đổi: 320/320). Mỗi bản sửa của các vòng review được kiểm tra chéo bằng cách gỡ bản sửa: test tương ứng báo lỗi (vòng 7: 26/26). Hồi quy từng vòng nằm trong `test_standardization_review206*.py`.
+- Toàn bộ `test_standardization*.py`: 510/510 đạt trên DB kiểm thử riêng (trước thay đổi: 320/320). Mỗi bản sửa của các vòng review được kiểm tra chéo bằng cách gỡ bản sửa: test tương ứng báo lỗi (vòng 7: 26/26; vòng 8: 21/21). Hồi quy từng vòng nằm trong `test_standardization_review206*.py`.
 - `judge/tests/test_standardization_editorial.py`: 15 test cho bố cục 4 phần, chấm code subtask, cổng policy, tham chiếu của admin/tác giả (không dùng bài học sinh).
 - Black 26.3.1, Ruff 0.9.4, `git diff --check` đạt.
 

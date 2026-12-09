@@ -572,7 +572,7 @@ class StaleRunTest(autonomy.AutonomyBase):
         self.assertIn("active_since", batch.counters_json)
 
     def test_housekeeping_closes_dead_runs(self):
-        batch = self.run_left(BatchStatus.QUEUED, 3)
+        batch = self.run_left(BatchStatus.RUNNING, 3)
         result = std_tasks.standardization_housekeeping()
         self.assertEqual(result["stale_runs_closed"], [batch.pk])
 

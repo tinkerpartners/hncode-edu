@@ -71,6 +71,14 @@ def fingerprint(problem):
     return compute_judge_hash(problem, _fingerprint_language())
 
 
+def quick_fingerprint(problem):
+    """``fingerprint`` from file revisions instead of contents: no test file
+    is read. Equal values mean nothing the fingerprint covers has changed
+    (any write changes a file's ctime); different values only mean it may
+    have."""
+    return compute_judge_hash(problem, _fingerprint_language(), read_files=False)
+
+
 PARKED_QUICK_KEY = "standardization:parked-quick:{}"
 
 
@@ -86,7 +94,7 @@ def parked_data_changed(route):
 
     problem = route.problem
     key = PARKED_QUICK_KEY.format(route.pk)
-    quick = compute_judge_hash(problem, _fingerprint_language(), read_files=False)
+    quick = quick_fingerprint(problem)
     if cache.get(key) == (quick, route.fingerprint):
         return False
     changed = fingerprint(problem) != route.fingerprint

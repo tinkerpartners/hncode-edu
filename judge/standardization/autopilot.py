@@ -58,6 +58,7 @@ PARKED_CURSOR_KEY = "standardization:autopilot:parked-cursor"
 NEW_CURSOR_KEY = "standardization:autopilot:new-cursor"
 LOCK_KEY = "standardization:autopilot:lock"
 LOCK_SECONDS = 900  # well beyond TICK_SECONDS, so the lock cannot lapse mid-tick
+LOCK_MARGIN = 60  # release only while the lock surely has not expired
 TICK_SECONDS = 240  # stop examining candidates after this; the cursor resumes
 
 
@@ -92,6 +93,15 @@ def _in_scope(cfg):
     return problems
 
 
+def wrapped_window(queryset, cursor, size):
+    """Up to ``size`` rows after ``cursor`` in pk order, wrapping to the
+    start: successive calls that move the cursor reach every row."""
+    rows = list(queryset.filter(pk__gt=cursor).order_by("pk")[:size])
+    if len(rows) < size:
+        rows += list(queryset.filter(pk__lte=cursor).order_by("pk")[: size - len(rows)])
+    return rows
+
+
 def _runs(problem_id=None):
     from judge.standardization.guided import VERSION
 
@@ -121,8 +131,7 @@ def candidates(cfg, limit, *, record_cursor=False, deadline=None):
     now = timezone.now()
 
     def under_daily_limit(problem_id):
-        recent = _runs(problem_id).filter(created_at__gte=now - timedelta(days=1))
-        return recent.count() < cfg["max_retries_per_day"]
+        return runs_today(problem_id) < cfg["max_retries_per_day"]
 
     # 1. Rework notes on AI drafts that no run has taken up. Queuing the run
     # consumes the note, so a note buys at most one run. Notes only buy runs
@@ -154,12 +163,9 @@ def candidates(cfg, limit, *, record_cursor=False, deadline=None):
         .select_related("problem")
         .order_by("pk")
     )
-    cursor = cache.get(PARKED_CURSOR_KEY) or 0
-    parked = list(parked_qs.filter(pk__gt=cursor)[: cfg["recheck_parked"]])
-    if len(parked) < cfg["recheck_parked"]:
-        parked += list(
-            parked_qs.filter(pk__lte=cursor)[: cfg["recheck_parked"] - len(parked)]
-        )
+    parked = wrapped_window(
+        parked_qs, cache.get(PARKED_CURSOR_KEY) or 0, cfg["recheck_parked"]
+    )
     last_checked = None
     for route in parked:
         if len(picked) >= limit:
@@ -212,11 +218,9 @@ def candidates(cfg, limit, *, record_cursor=False, deadline=None):
             .exclude(pk__in=seen)
             .order_by("pk")
         )
-        wanted = limit - len(picked)
-        cursor = cache.get(NEW_CURSOR_KEY) or 0
-        batch = list(fresh.filter(pk__gt=cursor)[:wanted])
-        if len(batch) < wanted:
-            batch += list(fresh.filter(pk__lte=cursor)[: wanted - len(batch)])
+        batch = wrapped_window(
+            fresh, cache.get(NEW_CURSOR_KEY) or 0, limit - len(picked)
+        )
         for problem in batch:
             take(problem, "new")
     return picked
@@ -263,7 +267,8 @@ def tick(*, dry_run=False, force=False):
     if not dry_run and not cache.add(LOCK_KEY, token, LOCK_SECONDS):
         summary["skipped"] = "another_tick_running"
         return summary
-    deadline = time.monotonic() + TICK_SECONDS
+    started = time.monotonic()
+    deadline = started + TICK_SECONDS
     try:
         actor = _actor(cfg)
         if actor is None:
@@ -345,8 +350,15 @@ def tick(*, dry_run=False, force=False):
             cache.set(NEW_CURSOR_KEY, last_new, None)
         return _save(summary, dry_run)
     finally:
-        # Compare-and-delete: never release a lock another tick now holds.
-        if not dry_run and cache.get(LOCK_KEY) == token:
+        # Compare-and-delete is two cache calls, not one atomic step. It is
+        # safe while our lock cannot have expired, since then no other tick
+        # can hold the key. Past that, leave the key to expire rather than
+        # risk deleting a lock another tick took in between.
+        if (
+            not dry_run
+            and time.monotonic() - started < LOCK_SECONDS - LOCK_MARGIN
+            and cache.get(LOCK_KEY) == token
+        ):
             cache.delete(LOCK_KEY)
 
 

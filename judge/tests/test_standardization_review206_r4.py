@@ -229,16 +229,20 @@ class FenceTest(SimpleTestCase):
 
 
 class LessonsAndSurveyTest(autonomy.AutonomyBase):
-    def test_sol_enabled_computes_once_and_tolerates_none_setting(self):
+    def test_sol_enabled_reads_the_cache_and_tolerates_none_setting(self):
+        # Round 8: the tick never computes the 30-day report itself.
         cache.clear()
         with override_settings(STANDARDIZATION_AUTOPILOT=None), mock.patch.object(
-            lessons, "refresh_cache", wraps=lessons.refresh_cache
-        ) as refresh, mock.patch(
+            lessons, "collect", wraps=lessons.collect
+        ) as collect, mock.patch(
             "judge.tasks.standardization.standardization_housekeeping.delay"
         ) as schedule:
+            self.assertFalse(lessons.sol_enabled())
+            self.assertFalse(lessons.sol_enabled())
+            collect.assert_not_called()
+            schedule.assert_called_once()
+            lessons.refresh_cache(30)
             self.assertTrue(lessons.sol_enabled())
-        refresh.assert_called_once()
-        schedule.assert_not_called()
 
     def test_survey_can_skip_storage_reads(self):
         with mock.patch(

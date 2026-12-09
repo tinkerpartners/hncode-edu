@@ -296,12 +296,9 @@ def standardization_housekeeping(limit=50):
     ).select_related("problem")
     # Walk every checkable draft across runs (cursor by pk, wrapping), so an
     # old draft with a lost check is reached however many newer ones exist.
-    cursor = cache.get(HOUSEKEEPING_CURSOR_KEY) or 0
-    window = list(drafts.filter(pk__gt=cursor).order_by("pk")[: limit * 4])
-    if len(window) < limit * 4:
-        window += list(
-            drafts.filter(pk__lte=cursor).order_by("pk")[: limit * 4 - len(window)]
-        )
+    from judge.standardization.autopilot import wrapped_window
+
+    window = wrapped_window(drafts, cache.get(HOUSEKEEPING_CURSOR_KEY) or 0, limit * 4)
     last = None
     for proposal in window:
         if len(queued) >= limit:

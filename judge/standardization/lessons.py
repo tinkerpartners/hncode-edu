@@ -349,9 +349,13 @@ def sol_enabled(days=30):
     configured = config()["allow_sol"]
     if configured != "auto":
         return bool(configured)
-    # Worker/beat context: read the cache, or compute once here; never also
-    # queue the housekeeping task that would compute it a second time.
-    report = cache.get(CACHE_KEY.format(days=days)) or refresh_cache(days)
+    # Asked by the autopilot tick, which must not spend its time budget and
+    # lock on a 30-day scan: read the cached report only. On a miss the
+    # refresh is queued (single flight, see ``cached``) and Sol stays off,
+    # the cheaper choice, until the report exists.
+    report = cached(days)
+    if report is None:
+        return False
     funnel = report["solution_funnel"]
     rate = report["sol_rescue_rate"]
     return not (

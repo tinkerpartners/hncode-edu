@@ -475,6 +475,7 @@ class LessonsTest(AutonomyBase):
         self.assertEqual(funnel["rescued_by_sol"], 1)
         self.assertEqual(report["sol_rescue_rate"], 1.0)
         self.assertEqual(report["judge_failures"], {"WA": 2})
+        lessons.refresh_cache(30)
         self.assertTrue(lessons.sol_enabled())
 
     def test_reviews_and_imported_history_are_not_judge_results(self):
