@@ -355,6 +355,15 @@ CSP_FRAME_ALLOWED_HOSTS = [
     "challenges.cloudflare.com",  # Cloudflare Turnstile widget
 ]
 
+# Content system V1 (docs/content/). Interactive figures ("```widget" fences)
+# run only in a sandboxed iframe; until the security checklist in
+# docs/content/BAO_CAO_V1.md has been run on the target deployment, keep this
+# off: pages then show each widget's static fallback.
+CONTENT_WIDGETS_ENABLED = False
+CONTENT_WIDGET_MAX_PER_PAGE = 10  # widget fences resolved per rendered text
+CONTENT_WIDGET_MAX_ACTIVE = 3  # iframes running at once on one page
+CONTENT_SVG_MAX_BYTES = 200 * 1024  # one ```svg block / inline <svg> in HTML mode
+
 LANGUAGE_COOKIE_AGE = 8640000
 
 FORM_RENDERER = "django.forms.renderers.TemplatesSetting"

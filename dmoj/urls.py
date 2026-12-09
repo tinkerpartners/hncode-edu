@@ -70,6 +70,7 @@ from judge.views import quiz_import
 from judge.views import document_library
 from judge.views import exam_library
 from judge.views import pagedown_upload
+from judge.views import content_widget
 from judge.views import review as problem_review
 from judge.views import contest_review
 from judge.views import contest_strict
@@ -684,6 +685,11 @@ urlpatterns = [
     ),
     re_path(r"^run/(?P<run_id>\d+)$", ide.code_run_status, name="code_run_status"),
     re_path(r"^run/(?P<run_id>\d+)/abort$", ide.code_run_abort, name="code_run_abort"),
+    path(
+        "content-widget/<slug:slug>/<int:revision>/",
+        content_widget.widget_frame,
+        name="content_widget_frame",
+    ),
     re_path(
         r"^markdown_editor/",
         markdown_editor.MarkdownEditor.as_view(),

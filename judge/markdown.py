@@ -1,3 +1,6 @@
+import base64
+import re
+import secrets
 import threading
 
 import markdown as _markdown
@@ -56,6 +59,24 @@ EXTENSION_CONFIGS = {
                 "name": "math",
                 "class": "arithmatex",
                 "format": arithmatex.arithmatex_fenced_format(which="generic"),
+            },
+            # Content system V1 (docs/content/): a static SVG figure and a
+            # reference to a reviewed interactive widget. Both leave only an
+            # inert placeholder here; markdown() swaps in the real markup after
+            # bleach, so nothing they produce is ever user-controlled HTML.
+            {
+                "name": "svg",
+                "class": "md-svg",
+                "format": lambda *args, **kwargs: _fence_placeholder(
+                    "svg", *args, **kwargs
+                ),
+            },
+            {
+                "name": "widget",
+                "class": "content-widget",
+                "format": lambda *args, **kwargs: _fence_placeholder(
+                    "widget", *args, **kwargs
+                ),
             },
         ],
     },
@@ -207,6 +228,30 @@ SAFE_CSS_PROPERTIES = [
     "list-style",
     "list-style-position",
     "list-style-type",
+    # flex/grid layout (content system V1: responsive static HTML). These only
+    # arrange an element's own children, so like display they cannot reach
+    # outside the content box.
+    "align-content",
+    "align-items",
+    "align-self",
+    "column-gap",
+    "flex",
+    "flex-basis",
+    "flex-direction",
+    "flex-flow",
+    "flex-grow",
+    "flex-shrink",
+    "flex-wrap",
+    "gap",
+    "grid-column",
+    "grid-row",
+    "grid-template-columns",
+    "grid-template-rows",
+    "justify-content",
+    "justify-items",
+    "order",
+    "overflow-x",
+    "row-gap",
 ]
 
 try:
@@ -397,9 +442,269 @@ def _get_markdown_instance():
     return inst
 
 
-def markdown(value, lazy_load=False):
-    md = _get_markdown_instance()
-    html = md.reset().convert(value)
+# ---------------------------------------------------------------------------
+# Content system V1: profiles, HTML mode, SVG figures, widget references.
+# See docs/content/ for the author-facing description.
+# ---------------------------------------------------------------------------
+
+# Profiles decide what a piece of content may *activate*, never what it may
+# contain: every profile goes through the same sanitizer.
+#   basic  problem statements, contests, comments, chat, tickets, profiles...
+#          A widget reference shows its static fallback only.
+#   rich   editorials, blog posts, lessons, courses, flat pages. A reviewed
+#          widget may additionally be started by the reader (click-to-run),
+#          when settings.CONTENT_WIDGETS_ENABLED is on.
+PROFILE_BASIC = "basic"
+PROFILE_RICH = "rich"
+
+# First line of a source that should skip Markdown processing (nl2br,
+# indented-code, emphasis...) and go straight to the HTML sanitizer.
+HTML_MODE_RE = re.compile(r"\A\s*<!--\s*format:\s*html\s*-->[ \t]*(\r?\n)?", re.I)
+
+WIDGET_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+SVG_TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.I | re.S)
+SVG_OPEN_RE = re.compile(r"<svg\b[^>]*>", re.I)
+PLACEHOLDER_PREFIX = "hnc-"
+
+
+def _content_setting(name, default):
+    return getattr(settings, name, default)
+
+
+def is_html_mode(value):
+    return bool(value) and HTML_MODE_RE.match(value) is not None
+
+
+def _new_stash():
+    return {"nonce": secrets.token_hex(6), "items": {}}
+
+
+def _stash_item(stash, kind, payload):
+    key = "%s%s-%d" % (PLACEHOLDER_PREFIX, stash["nonce"], len(stash["items"]))
+    stash["items"][key] = (kind, payload)
+    # An empty div with an id is all bleach needs to keep; the nonce makes the
+    # id unguessable, so an author cannot forge a placeholder by hand.
+    return '<div id="%s"></div>' % key
+
+
+def _fence_placeholder(kind, source, language, class_name, options, md, **kwargs):
+    stash = getattr(md, "_content_stash", None)
+    if stash is None:  # rendered outside markdown(): keep it as a code block
+        return superfences.fence_code_format(
+            source, language, class_name, options, md, **kwargs
+        )
+    return _stash_item(stash, kind, source)
+
+
+def _extract_html_mode_svgs(html, stash):
+    """Pull top-level <svg>...</svg> blocks out of HTML-mode source.
+
+    Not a sanitizer: the extracted markup is only ever shown through
+    <img src="data:...">, where the browser runs no script and loads nothing.
+    Done on the raw text because an HTML parser would lowercase viewBox.
+    """
+    out = []
+    pos = 0
+    lower = html.lower()
+    while True:
+        start = lower.find("<svg", pos)
+        if start < 0:
+            break
+        nxt = lower[start + 4 : start + 5]
+        if nxt and not (nxt.isspace() or nxt in ">/"):
+            out.append(html[pos : start + 4])
+            pos = start + 4
+            continue
+        depth = 0
+        i = start
+        end = -1
+        while i < len(lower):
+            o = lower.find("<svg", i)
+            c = lower.find("</svg>", i)
+            if c < 0:
+                break
+            if 0 <= o < c:
+                depth += 1
+                i = o + 4
+            else:
+                depth -= 1
+                i = c + 6
+                if depth == 0:
+                    end = i
+                    break
+        if end < 0:
+            break
+        out.append(html[pos:start])
+        out.append(_stash_item(stash, "svg", html[start:end]))
+        pos = end
+    out.append(html[pos:])
+    return "".join(out)
+
+
+def _svg_markup(soup, source):
+    source = (source or "").strip()
+    limit = _content_setting("CONTENT_SVG_MAX_BYTES", 200 * 1024)
+    lowered = source.lower()
+    problem = None
+    if len(source.encode("utf-8")) > limit:
+        problem = "SVG is larger than %d KB." % (limit // 1024)
+    elif "<svg" not in lowered:
+        problem = "The svg block does not contain an <svg> element."
+    elif "<!entity" in lowered or "<!doctype" in lowered:
+        problem = "DOCTYPE and ENTITY declarations are not allowed in SVG."
+    if problem:
+        note = soup.new_tag("div", attrs={"class": "md-svg md-svg-error"})
+        note.string = problem
+        return note
+
+    opening = SVG_OPEN_RE.search(source)
+    if opening and "xmlns=" not in opening.group(0):
+        tag = opening.group(0)
+        source = (
+            source[: opening.start()]
+            + tag[:4]
+            + ' xmlns="http://www.w3.org/2000/svg"'
+            + tag[4:]
+            + source[opening.end() :]
+        )
+    title = SVG_TITLE_RE.search(source)
+    alt = (
+        BeautifulSoup(title.group(1), "html.parser").get_text(" ", strip=True)
+        if title
+        else ""
+    )
+    data = base64.b64encode(source.encode("utf-8")).decode("ascii")
+
+    figure = soup.new_tag("figure", attrs={"class": "md-svg"})
+    img = soup.new_tag(
+        "img",
+        attrs={
+            "src": "data:image/svg+xml;base64," + data,
+            "alt": alt or "SVG",
+            "loading": "lazy",
+            "decoding": "async",
+        },
+    )
+    figure.append(img)
+    return figure
+
+
+def _widget_markup(soup, source, profile, counter, nested=False):
+    from django.templatetags.static import static
+    from django.utils.translation import gettext as _
+
+    from judge.models.content_widget import ContentWidget
+
+    slug = next((line.strip() for line in source.splitlines() if line.strip()), "")
+    widget = None
+    counter["widgets"] += 1
+    if (
+        not nested
+        and WIDGET_SLUG_RE.match(slug)
+        and counter["widgets"] <= _content_setting("CONTENT_WIDGET_MAX_PER_PAGE", 10)
+    ):
+        widget = ContentWidget.objects.filter(slug=slug).first()
+
+    # Unreviewed code shows nothing of the widget. A reviewed but disabled
+    # widget (kill switch) still shows its static fallback.
+    if widget is None or not widget.is_approved:
+        missing = soup.new_tag(
+            "div", attrs={"class": "content-widget content-widget-missing"}
+        )
+        missing.string = _("Interactive figure \u201c%s\u201d is not available.") % (
+            slug or "?"
+        )
+        return missing
+
+    root = soup.new_tag("div", attrs={"class": "content-widget"})
+    fallback = soup.new_tag("div", attrs={"class": "content-widget-fallback"})
+    if widget.fallback.strip():
+        fallback.append(
+            BeautifulSoup(
+                # nested: a fallback never expands widget fences itself,
+                # which would recurse when it names its own widget.
+                render_content_html(
+                    widget.fallback, profile=PROFILE_BASIC, _nested=True
+                ),
+                "html.parser",
+            )
+        )
+    else:
+        caption = soup.new_tag("p", attrs={"class": "content-widget-caption"})
+        caption.string = widget.title
+        fallback.append(caption)
+    root.append(fallback)
+
+    runnable = (
+        widget.is_enabled
+        and profile == PROFILE_RICH
+        and _content_setting("CONTENT_WIDGETS_ENABLED", False)
+    )
+    if not runnable:
+        return root
+
+    root["data-src"] = widget.frame_url()
+    root["data-height"] = str(widget.height)
+    root["data-title"] = widget.title
+    root["data-run-label"] = _("Run interactive figure")
+    root["data-stop-label"] = _("Stop")
+    root["data-max-active"] = str(_content_setting("CONTENT_WIDGET_MAX_ACTIVE", 3))
+    bar = soup.new_tag("div", attrs={"class": "content-widget-bar"})
+    run = soup.new_tag(
+        "button", attrs={"type": "button", "class": "content-widget-run"}
+    )
+    run.string = root["data-run-label"]
+    bar.append(run)
+    title = soup.new_tag("span", attrs={"class": "content-widget-title"})
+    title.string = widget.title
+    bar.append(title)
+    root.insert(0, bar)
+    counter["active"] += 1
+    if counter["active"] == 1:
+        counter["loader"] = static("content-widget.js")
+    return root
+
+
+def _replace_placeholders(soup, stash, profile, nested=False):
+    counter = {"widgets": 0, "active": 0, "loader": None}
+    if not stash["items"]:
+        return counter
+    for key, (kind, payload) in stash["items"].items():
+        node = soup.find(id=key)
+        if node is None:
+            continue
+        if kind == "svg":
+            replacement = _svg_markup(soup, payload)
+        else:
+            replacement = _widget_markup(soup, payload, profile, counter, nested)
+        # Markdown may have wrapped the placeholder in a <p>; a <figure> or
+        # <div> inside <p> is invalid, so replace the lone wrapper instead.
+        parent = node.parent
+        if (
+            parent is not None
+            and parent.name == "p"
+            and len([c for c in parent.contents if str(c).strip()]) == 1
+        ):
+            parent.replace_with(replacement)
+        else:
+            node.replace_with(replacement)
+    return counter
+
+
+def render_content_html(value, lazy_load=False, profile=PROFILE_BASIC, _nested=False):
+    """Render authored content to sanitized HTML, without the outer wrapper."""
+    stash = _new_stash()
+    if is_html_mode(value):
+        html = HTML_MODE_RE.sub("", value, count=1)
+        html = _extract_html_mode_svgs(html, stash)
+    else:
+        md = _get_markdown_instance()
+        md.reset()
+        md._content_stash = stash
+        try:
+            html = md.convert(value)
+        finally:
+            md._content_stash = None
 
     html = bleach.clean(
         html,
@@ -420,6 +725,15 @@ def markdown(value, lazy_load=False):
     soup = _sanitize_iframe_sources(soup)
     soup = _sanitize_iframe_autoplay(soup)
     soup = _strip_unsafe_style_functions(soup)
+    # After every user-content transform, so the trusted markup that replaces
+    # the placeholders is never touched (or re-sanitized away) by them.
+    counter = _replace_placeholders(soup, stash, profile, _nested)
     html = str(soup)
+    if counter["loader"]:
+        html += '<script src="%s" defer></script>' % escape(counter["loader"])
+    return html
 
+
+def markdown(value, lazy_load=False, profile=PROFILE_BASIC):
+    html = render_content_html(value, lazy_load=lazy_load, profile=profile)
     return '<div class="md-typeset content-description">%s</div>' % html

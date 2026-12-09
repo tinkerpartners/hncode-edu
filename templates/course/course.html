@@ -41,7 +41,7 @@
 
     <h3 class="course-content-title">{{_("About")}}</h3>
     <div>
-      {{ course.about|markdown|reference|str|safe }}
+      {{ course.about|markdown(profile="rich")|reference|str|safe }}
     </div>
     {% if lessons %}
       <br>

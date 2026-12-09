@@ -170,7 +170,7 @@
       {% endif %}
     {% endwith %}
     {% cache 86400 'solution_content' solution.id %}
-      {{ solution.content|markdown(lazy_load=True)|reference|str|safe }}
+      {{ solution.content|markdown(lazy_load=True, profile="rich")|reference|str|safe }}
     {% endcache %}
   </div>
   {% include "actionbar/list.html" %}
