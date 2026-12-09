@@ -16715,3 +16715,220 @@ msgid ""
 msgstr ""
 "Chỉ hiện %(limit)d trên %(total)d khoá học. Lọc theo kỳ thi hoặc tìm kiếm "
 "để sắp xếp các khoá còn lại."
+
+#: judge/models/profile.py
+msgid "lock display name"
+msgstr "khóa tên hiển thị"
+
+#: judge/models/profile.py
+msgid "If set, the user cannot change their own full name."
+msgstr "Nếu bật, người dùng không tự sửa được họ tên của mình."
+
+#: templates/user/edit-profile.html
+msgid "Your full name was set by an administrator and cannot be changed."
+msgstr "Họ tên do quản trị viên đặt, bạn không thể tự thay đổi."
+
+#: judge/views/user.py
+msgid ""
+"No user rows found. The first row must be the header with a username column; "
+"rows whose username starts with # (like the sample's example row) are skipped."
+msgstr ""
+"Không có dòng người dùng nào. Dòng đầu tiên phải là dòng tiêu đề có cột "
+"username; dòng có username bắt đầu bằng # (như dòng ví dụ của tệp mẫu) được "
+"bỏ qua."
+
+#: templates/user/import/index.html
+msgid "Download Excel sample"
+msgstr "Tải tệp mẫu Excel"
+
+#: templates/user/import/index.html
+msgid "Download CSV sample"
+msgstr "Tải tệp mẫu CSV"
+
+#: templates/user/import/index.html
+msgid ""
+"Excel (.xlsx) is recommended: Vietnamese names keep their accents. Only the "
+"first sheet is read."
+msgstr ""
+"Nên dùng tệp Excel (.xlsx) để tên tiếng Việt giữ nguyên dấu. Chỉ trang tính "
+"đầu tiên được đọc."
+
+#: templates/user/import/index.html
+msgid ""
+"First row is the header: username, password, name, school, email, "
+"organizations. Only username and password are required."
+msgstr ""
+"Dòng đầu là tiêu đề: username, password, name (họ tên), school (trường), "
+"email, organizations (nhóm). Chỉ username và password là bắt buộc."
+
+#: templates/user/import/index.html
+msgid ""
+"An existing username is updated instead of created. New accounts must have a "
+"password; for an existing account an empty password keeps the old one."
+msgstr ""
+"Username đã có sẽ được cập nhật thay vì tạo mới. Tài khoản mới bắt buộc có "
+"mật khẩu; tài khoản đã có để trống mật khẩu thì giữ mật khẩu cũ."
+
+#: templates/user/import/index.html
+msgid "organizations: group slugs from the URL, separated by &."
+msgstr "organizations: mã nhóm trong URL, nhiều nhóm nối bằng dấu &."
+
+#: templates/user/import/index.html
+msgid "CSV files must be saved as \"CSV UTF-8\"."
+msgstr "Tệp CSV cần lưu dạng \"CSV UTF-8\"."
+
+#: templates/user/import/index.html
+msgid "Lock full name"
+msgstr "Không cho đổi tên hiển thị"
+
+#: templates/user/import/index.html
+msgid ""
+"(only rows with a name are locked; imported users then cannot change their "
+"full name in their profile. Unchecking does not unlock names locked earlier: "
+"unlock them in the Profile admin)"
+msgstr ""
+"(chỉ khóa các dòng có họ tên; người dùng được nhập khi đó không tự sửa họ tên "
+"trong trang hồ sơ. Bỏ tích không mở khóa người đã bị khóa trước đó: mở khóa "
+"trong trang quản trị Profile)"
+
+#: templates/user/import/index.html
+msgid "At most %(limit)d users per file."
+msgstr "Tối đa %(limit)d người dùng mỗi tệp."
+
+#: judge/tasks/import_users.py
+msgid "The file cannot be read. Save it again as .xlsx (Excel) or CSV UTF-8."
+msgstr "Không đọc được tệp. Hãy lưu lại dưới dạng .xlsx (Excel) hoặc CSV UTF-8."
+
+#: judge/tasks/import_users.py
+msgid ""
+"The file has more than %(limit)d users. Split it into several files of at "
+"most %(limit)d users and import them one by one."
+msgstr ""
+"Tệp có hơn %(limit)d người dùng. Hãy chia thành nhiều tệp, mỗi tệp tối đa "
+"%(limit)d người, rồi nhập lần lượt."
+
+#: judge/tasks/import_users.py
+msgid "row %(row)d (%(column)s)"
+msgstr "dòng %(row)d (%(column)s)"
+
+#: judge/tasks/import_users.py
+msgid ""
+"Some cells hold a date or a number that Excel may have changed: %(cells)s. "
+"Format these columns as Text, type the values again and re-upload."
+msgstr ""
+"Một số ô là ngày tháng hoặc số mà Excel có thể đã tự đổi: %(cells)s. Hãy định "
+"dạng các cột này là Text (Văn bản), gõ lại giá trị rồi tải lên lại."
+
+#: judge/tasks/import_users.py
+msgid "Required"
+msgstr "Bắt buộc"
+
+#: judge/tasks/import_users.py
+msgid "Required for new accounts"
+msgstr "Bắt buộc với tài khoản mới"
+
+#: judge/tasks/import_users.py
+msgid "Optional"
+msgstr "Không bắt buộc"
+
+#: judge/tasks/import_users.py
+msgid ""
+"Login name: unaccented letters, digits and _. An existing username is "
+"updated instead of created."
+msgstr ""
+"Tên đăng nhập: chữ cái không dấu, số, dấu _. Nếu đã có tài khoản này thì tài "
+"khoản sẽ được cập nhật."
+
+#: judge/tasks/import_users.py
+msgid ""
+"Password, kept exactly as typed. Required for new accounts; empty keeps the "
+"password of an existing account."
+msgstr ""
+"Mật khẩu, giữ nguyên như đã gõ. Bắt buộc với tài khoản mới; tài khoản đã có "
+"để trống thì giữ mật khẩu cũ."
+
+#: judge/tasks/import_users.py
+msgid "Full name, Vietnamese with accents is fine."
+msgstr "Họ và tên hiển thị, gõ tiếng Việt có dấu bình thường."
+
+#: judge/tasks/import_users.py
+msgid "School or unit."
+msgstr "Trường/đơn vị."
+
+#: judge/tasks/import_users.py
+msgid "Email address."
+msgstr "Địa chỉ email."
+
+#: judge/tasks/import_users.py
+msgid ""
+"Group slugs from the URL, several joined by &, for example lop10tin&clb-tin."
+msgstr "Mã nhóm (slug trong URL), nhiều nhóm nối bằng dấu &, ví dụ: lop10tin&clb-tin."
+
+#: judge/tasks/import_users.py
+msgid "Guide"
+msgstr "Hướng dẫn"
+
+#: judge/tasks/import_users.py
+msgid "Column"
+msgstr "Cột"
+
+#: judge/tasks/import_users.py
+msgid "Requirement"
+msgstr "Yêu cầu"
+
+#: judge/tasks/import_users.py
+msgid "Notes"
+msgstr "Ghi chú"
+
+#: judge/tasks/import_users.py
+msgid ""
+"Only the first sheet (users) is read. Keep the header row and fill in from "
+"row 3. Rows whose username starts with # are skipped, like the example in "
+"row 2. Save as .xlsx."
+msgstr ""
+"Chỉ trang tính đầu tiên (users) được đọc. Giữ nguyên dòng tiêu đề và điền từ "
+"dòng 3. Dòng có username bắt đầu bằng # được bỏ qua, như dòng ví dụ ở dòng 2. "
+"Lưu dưới dạng .xlsx."
+
+#: judge/tasks/import_users.py
+msgid ""
+"New accounts need a password: %(users)s. Fill in the password column for "
+"them and re-upload."
+msgstr ""
+"Tài khoản mới cần có mật khẩu: %(users)s. Hãy điền cột password cho các tài "
+"khoản này rồi tải lên lại."
+
+#: templates/user/import/index.html
+msgid ""
+"Rows whose username starts with # are skipped, like the example row of the "
+"sample."
+msgstr ""
+"Dòng có username bắt đầu bằng # được bỏ qua, như dòng ví dụ trong tệp mẫu."
+
+#: judge/tasks/import_users.py
+msgid ""
+"Rows %(start)d to %(end)d are empty and there is more data below them. "
+"Delete the empty rows and re-upload."
+msgstr ""
+"Các dòng %(start)d đến %(end)d trống nhưng bên dưới còn dữ liệu. Hãy xóa các "
+"dòng trống rồi tải lên lại."
+
+#: judge/tasks/import_users.py
+msgid "The file is larger than %(size)d MB."
+msgstr "Tệp lớn hơn %(size)d MB."
+
+#: judge/tasks/import_users.py
+msgid ""
+"Invalid usernames (use only letters, digits and _): %(users)s. Fix them and "
+"re-upload."
+msgstr ""
+"Username không hợp lệ (chỉ dùng chữ cái, số và _): %(users)s. Hãy sửa rồi tải "
+"lên lại."
+
+#: judge/tasks/import_users.py
+msgid "%(user)s (%(column)s, max %(limit)d)"
+msgstr "%(user)s (%(column)s, tối đa %(limit)d)"
+
+#: judge/tasks/import_users.py
+msgid "Some values are too long: %(cells)s. Shorten them and re-upload."
+msgstr "Một số giá trị quá dài: %(cells)s. Hãy rút ngắn rồi tải lên lại."

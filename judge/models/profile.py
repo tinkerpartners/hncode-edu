@@ -465,6 +465,11 @@ class Profile(CacheableModel):
         blank=True,
         help_text=_("Reason shown to the muted user."),
     )
+    lock_display_name = models.BooleanField(
+        verbose_name=_("lock display name"),
+        help_text=_("If set, the user cannot change their own full name."),
+        default=False,
+    )
     is_unlisted = models.BooleanField(
         verbose_name=_("unlisted user"),
         help_text=_("User will not be ranked."),
