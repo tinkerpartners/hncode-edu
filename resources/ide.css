@@ -539,6 +539,44 @@ button.hn-toast-action {
 
 .hn-btn-submit:hover:not(:disabled) { filter: brightness(1.08); color: #fff; }
 
+.hn-btn-danger {
+    background: var(--hn-bad);
+    color: #fff;
+}
+
+.hn-btn-danger:hover:not(:disabled) { filter: brightness(1.08); color: #fff; }
+
+/* In-page confirmation (ide.js confirmInPage): a native confirm() would take
+   focus from the page, which strict proctoring counts as leaving the exam. */
+.hn-confirm-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 2000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: rgba(16, 24, 40, 0.45);
+}
+
+.hn-confirm {
+    width: min(420px, 100%);
+    padding: 18px 20px;
+    border: 1px solid var(--hn-border);
+    border-radius: var(--hn-radius);
+    background: var(--hn-surface);
+    color: var(--hn-text);
+    box-shadow: var(--hn-shadow);
+}
+
+.hn-confirm-text { margin: 0 0 16px; line-height: 1.5; }
+
+.hn-confirm-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
 .hn-btn-ghost {
     background: transparent;
     color: var(--hn-muted);

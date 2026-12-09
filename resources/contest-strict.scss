@@ -6,7 +6,8 @@
 // in resources/darkmode.css regenerated for this file.
 
 #strict-arm,
-#strict-overlay {
+#strict-overlay,
+#strict-message {
     position: fixed;
     inset: 0;
     z-index: 100000;
@@ -80,6 +81,20 @@
             outline: 3px solid #ffcf5c;
             outline-offset: 2px;
         }
+    }
+}
+
+// A page message (clarification, form error) shown in place of window.alert().
+// Below the arm/overlay blockers, which must win if both are up.
+#strict-message {
+    z-index: 99999;
+    background: rgba(9, 12, 20, 0.75);
+
+    .strict-body {
+        white-space: pre-line;
+        text-align: start;
+        max-height: 60vh;
+        overflow: auto;
     }
 }
 
