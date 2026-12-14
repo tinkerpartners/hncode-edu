@@ -345,18 +345,18 @@
         if (!document.hidden && state && state.path === location.pathname && Date.now() - state.lastAt > 2000) update_ranking();
       });
     }
-    $('.leaving-forever').click(function () {
-      return confirm('{{ _('Are you sure you want to leave?') }}\n' +
+    $('.leaving-forever').click(function (e) {
+      return hn_confirm_submit(e, '{{ _('Are you sure you want to leave?') }}\n' +
         '{{ _('You cannot come back to a virtual participation. You will have to start a new one.') }}');
     });
 
-    $('.first-join').click(function () {
+    $('.first-join').click(function (e) {
       let q = '{{ _('Are you sure you want to join?') }}\n' +
       '{{ _('Joining a contest starts your timer, after which it becomes unstoppable.') }}';
       {% if current_contest %}
         q += " {{ _('By joining in this contest, you will automatically leave contest') }} \"{{ current_contest.name }}\". ";
       {% endif %}
-      return confirm(q);
+      return hn_confirm_submit(e, q);
     });
 
     var url = '{{ url('contest_participation', contest.key, '__username__') }}';

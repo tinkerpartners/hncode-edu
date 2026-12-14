@@ -49,9 +49,15 @@ class StrictClockTest(SimpleTestCase):
         # the header clock; all of them follow an extension.
         self.assertIn("$(document).on('hn:set-end'", read("common.js"))
         self.assertIn(
-            "$(document).trigger('hn:set-end', [data.end_time, given.replace(' ', 'T')])",
+            "$(document).trigger('hn:set-end', [data.end_time, state.shownEnd])",
             read("contest-strict.js"),
         )
+
+    def test_a_countdown_follows_every_later_move(self):
+        # Matching only the rendered end broke the second extension for the
+        # header (and the first for screens opened after one).
+        self.assertIn("state.shownEnd = data.end_time;", read("contest-strict.js"))
+        self.assertIn("shown !== end_time.getTime()", read("common.js"))
 
     def test_only_a_running_armed_session_holds_the_clock(self):
         # Holding at zero used to follow the body class, which locked, banned
@@ -78,18 +84,48 @@ class StrictClockTest(SimpleTestCase):
         self.assertIn("data.ok === false && data.state === 'inactive'", read("contest-strict.js"))
 
 
+def read_template(name):
+    return (Path(settings.BASE_DIR) / "templates" / name).read_text(encoding="utf-8")
+
+
 class StrictDialogTest(SimpleTestCase):
-    def test_native_confirm_and_prompt_are_not_counted(self):
-        # Dozens of confirm() callers (leaving the contest among them) would
-        # each count as leaving the exam.
+    def test_no_focus_loss_is_exempted_for_native_dialogs(self):
+        # Exempting blur while a native confirm() was open let a contestant
+        # switch apps for as long as the dialog stayed up (and Chromium drops
+        # fullscreen for the dialog anyway).
         code = read("contest-strict.js")
-        self.assertIn("wrapNativeDialog('confirm');", code)
-        self.assertIn("wrapNativeDialog('prompt');", code)
-        self.assertIn("Date.now() < state.dialogUntil", code)
+        self.assertNotIn("dialogUntil", code)
+        self.assertNotIn("wrapNativeDialog", code)
+        self.assertIn("window.hnStrictConfirm = function", code)
+
+    def test_confirms_a_contestant_reaches_ask_in_page(self):
+        common = read("common.js")
+        self.assertIn("window.hnConfirm = function", common)
+        self.assertIn("function hn_confirm_submit(e, message)", common)
+        media = read_template("contest/media-js.html")
+        self.assertEqual(media.count("return hn_confirm_submit(e, "), 2)
+        self.assertNotIn("return confirm(", media)
+        self.assertIn(
+            "return hn_confirm_submit(event, ",
+            read_template("exam_library/leave-form.html"),
+        )
+        take = read_template("quiz/take.html")
+        self.assertIn("window.hnConfirm(deleteConfirmText).then(", take)
+        self.assertNotIn("confirm(deleteConfirmText)) return", take)
 
     def test_the_quiz_waits_for_its_time_up_message(self):
         self.assertIn("window.hnStrictAlert(expired).then(leave);", read("quiz.js"))
         self.assertIn("window.hnStrictAlert = function", read("contest-strict.js"))
+
+    def test_every_quiz_page_loads_the_same_quiz_js(self):
+        import re
+
+        versions = set()
+        for path in (Path(settings.BASE_DIR) / "templates").rglob("*.html"):
+            versions.update(
+                re.findall(r"static\('quiz\.js'\) }}\?v=(\w+)", path.read_text(encoding="utf-8"))
+            )
+        self.assertEqual(len(versions), 1, versions)
 
 
 class StrictBackLinkScriptTest(SimpleTestCase):

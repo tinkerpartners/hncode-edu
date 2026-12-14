@@ -240,6 +240,9 @@ msgstr "Kỳ thi này không cho phép mở mã từ file."
 msgid "OK"
 msgstr "Đồng ý"
 
+msgid "Cancel"
+msgstr "Hủy"
+
 #: resources/contest-strict.js:544
 msgid "Opening other pages is disabled during this contest."
 msgstr "Không được mở trang khác trong khi thi."

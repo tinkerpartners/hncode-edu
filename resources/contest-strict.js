@@ -52,8 +52,6 @@
         heartbeatTimer: null,
         lastReport: {},
         focusLost: false,
-        dialogUntil: 0,
-        dialogRecheck: null,
         violationNotice: false,
         navPending: false,
         navigating: false,
@@ -115,8 +113,15 @@
             return;
         }
         if (data.end_time) {
-            var given = $('#contest-time-remaining').attr('data-secs');
-            if (given) $(document).trigger('hn:set-end', [data.end_time, given.replace(' ', 'T')]);
+            // "from" is the end the page's countdowns currently show: the one
+            // they were rendered with, or the last one sent here. A screen
+            // opened in place after an extension was rendered with that one.
+            if (!state.shownEnd) {
+                var given = $('#contest-time-remaining').attr('data-secs');
+                state.shownEnd = given ? given.replace(' ', 'T') : null;
+            }
+            if (state.shownEnd) $(document).trigger('hn:set-end', [data.end_time, state.shownEnd]);
+            state.shownEnd = data.end_time;
         }
         if (typeof data.violations === 'number' && data.violations > state.violations) {
             state.violations = data.violations;
@@ -623,26 +628,52 @@
     var messageWaiters = [];
 
     /*
-     * confirm() and prompt() must return synchronously, so they cannot become
-     * in-page panels, and there are dozens of callers. The native dialog takes
-     * focus from the page, so focus lost while one is open, or just after it
-     * closes, is not counted -- unless the page is still unfocused once that
-     * has settled, i.e. the contestant really went elsewhere.
+     * A native confirm() cannot be used in a session: the dialog takes focus
+     * (and, in Chromium, fullscreen) from the page, which counts as leaving.
+     * Exempting it would let a contestant switch apps for as long as the
+     * dialog stays open, so the confirms a contestant can reach ask here
+     * instead, through window.hnConfirm / hn_confirm_submit (common.js).
      */
-    var DIALOG_SETTLE_MS = 1500;
+    var $confirm = null;
+    var confirmResolve = null;
 
-    function wrapNativeDialog(name) {
-        var native = window[name];
-        if (typeof native !== 'function') return;
-        window[name] = function () {
-            if (state.teardown) return native.apply(window, arguments);
-            state.dialogUntil = Infinity;
-            try {
-                return native.apply(window, arguments);
-            } finally {
-                state.dialogUntil = Date.now() + DIALOG_SETTLE_MS;
-            }
-        };
+    function closeConfirm(answer) {
+        if (!$confirm) return;
+        $confirm.hide();
+        var resolve = confirmResolve;
+        confirmResolve = null;
+        if (resolve) resolve(answer);
+    }
+
+    function askConfirm(text) {
+        if (!$confirm) {
+            $confirm = $(
+                '<div id="strict-confirm" class="strict-blocker" role="alertdialog" aria-modal="true">' +
+                '<div class="strict-panel">' +
+                '<p class="strict-body"></p>' +
+                '<div class="strict-actions">' +
+                '<button type="button" class="strict-button strict-button-secondary" data-answer="no"></button>' +
+                '<button type="button" class="strict-button" data-answer="yes"></button>' +
+                '</div></div></div>'
+            ).appendTo(document.body).hide();
+            $confirm.find('[data-answer="no"]').text(gettext('Cancel'));
+            $confirm.find('[data-answer="yes"]').text(gettext('OK'));
+            $confirm.on('click', '[data-answer]', function () {
+                closeConfirm($(this).attr('data-answer') === 'yes');
+            });
+            $confirm.on('keydown', function (e) {
+                if (e.key === 'Escape') {
+                    e.preventDefault();
+                    closeConfirm(false);
+                }
+            });
+        }
+        // A second question replaces an unanswered first one, which is declined.
+        closeConfirm(false);
+        $confirm.find('.strict-body').text(text);
+        $confirm.show();
+        $confirm.find('[data-answer="no"]').trigger('focus');
+        return new Promise(function (resolve) { confirmResolve = resolve; });
     }
 
     function bindEvents() {
@@ -658,8 +689,11 @@
             }
             return showMessage(message == null ? '' : String(message));
         };
-        wrapNativeDialog('confirm');
-        wrapNativeDialog('prompt');
+        var nativeConfirm = window.confirm;
+        window.hnStrictConfirm = function (message) {
+            if (state.teardown) return Promise.resolve(nativeConfirm.call(window, message));
+            return askConfirm(message == null ? '' : String(message));
+        };
 
         // The general AJAX router only calls this when it needs a full load.
         window.hnStrictNavigate = function (url) {
@@ -833,17 +867,6 @@
 
     function reportFocusLoss(detail) {
         if (state.teardown || state.navigating || state.focusLost || !state.armed) return;
-        if (!document.hidden && Date.now() < state.dialogUntil) {
-            // A native confirm()/prompt() of the page's own: look again once
-            // it has settled, and count it only if focus did not come back.
-            if (!state.dialogRecheck) {
-                state.dialogRecheck = window.setTimeout(function () {
-                    state.dialogRecheck = null;
-                    if (document.hidden || !document.hasFocus()) reportFocusLoss(detail);
-                }, Math.max(0, state.dialogUntil - Date.now()) + 50);
-            }
-            return;
-        }
         state.focusLost = true;
         report('focus_lost', detail, {bucket: 'focus', retry: true});
     }

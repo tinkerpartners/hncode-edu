@@ -7,7 +7,8 @@
 
 #strict-arm,
 #strict-overlay,
-#strict-message {
+#strict-message,
+#strict-confirm {
     position: fixed;
     inset: 0;
     z-index: 100000;
@@ -84,9 +85,11 @@
     }
 }
 
-// A page message (clarification, form error) shown in place of window.alert().
-// Below the arm/overlay blockers, which must win if both are up.
-#strict-message {
+// A page message (clarification, form error) shown in place of window.alert(),
+// and the in-page confirmation used instead of window.confirm(). Below the
+// arm/overlay blockers, which must win if both are up.
+#strict-message,
+#strict-confirm {
     z-index: 99999;
     background: rgba(9, 12, 20, 0.75);
 
@@ -123,4 +126,23 @@
     border-radius: 6px;
     padding: 0.8em 1.2em;
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+
+#strict-confirm {
+    .strict-actions {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 0.75em;
+    }
+
+    .strict-button-secondary {
+        background: transparent;
+        border: 1px solid rgba(242, 244, 248, 0.45);
+        color: inherit;
+
+        &:hover {
+            background: rgba(242, 244, 248, 0.12);
+        }
+    }
 }

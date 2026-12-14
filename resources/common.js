@@ -65,6 +65,39 @@ if (!Date.now) {
     };
 }
 
+// confirm() for code a proctored contestant can reach. A native dialog takes
+// focus and fullscreen from the page, which strict mode counts as leaving, so a
+// running session answers in-page instead (contest-strict.js). Resolves to the
+// answer; outside a session it is just window.confirm().
+window.hnConfirm = function (message) {
+    if (window.hnStrictConfirm) return window.hnStrictConfirm(message);
+    return Promise.resolve(window.confirm(message));
+};
+
+// For `onsubmit="return confirm(...)"` and submit-button click handlers that
+// returned confirm(): `return hn_confirm_submit(event, message)`. Outside a
+// session this is exactly confirm(); in one, the submit is held and replayed
+// once the in-page question is answered yes.
+function hn_confirm_submit(e, message) {
+    if (!window.hnStrictConfirm) return window.confirm(message);
+    var el = e.currentTarget || e.target;
+    var form = el.tagName === 'FORM' ? el : (el.form || $(el).closest('form')[0]);
+    if (form && form.getAttribute('data-hn-confirmed') === '1') return true;
+    e.preventDefault();
+    window.hnStrictConfirm(message).then(function (ok) {
+        if (!ok || !form) return;
+        var submitter = el !== form && el.type === 'submit' ? el : undefined;
+        form.setAttribute('data-hn-confirmed', '1');
+        try {
+            if (form.requestSubmit) form.requestSubmit(submitter);
+            else form.submit();
+        } finally {
+            form.removeAttribute('data-hn-confirmed');
+        }
+    });
+    return false;
+}
+
 function count_down(label) {
     var given = new Date(label.attr('data-secs').replace(' ', 'T'));
     var end_time = given;
@@ -75,7 +108,10 @@ function count_down(label) {
     // pages -- follows it.
     $(document).on('hn:set-end', function (e, value, from) {
         var next = new Date(value);
-        if (isNaN(next.getTime()) || new Date(from).getTime() !== given.getTime()) return;
+        var shown = new Date(from).getTime();
+        // Either the end this countdown was rendered with, or the one it
+        // follows now after an earlier move.
+        if (isNaN(next.getTime()) || (shown !== given.getTime() && shown !== end_time.getTime())) return;
         end_time = next;
         if (end_time > Date.now()) held = false;
     });

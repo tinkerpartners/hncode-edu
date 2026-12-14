@@ -232,30 +232,33 @@
         var fileId = $btn.data('file-id');
         var $item = $btn.closest('.file-item-collapsible');
 
-        if (!confirm(deleteConfirmText)) return;
+        // In a proctored contest a native confirm() counts as leaving.
+        window.hnConfirm(deleteConfirmText).then(function (ok) {
+          if (!ok) return;
 
-        $.ajax({
-          url: deleteUrlBase + fileId + '/delete/',
-          type: 'POST',
-          data: { csrfmiddlewaretoken: csrfToken },
-          success: function(response) {
-            if (response.success) {
-              $item.fadeOut(200, function() {
-                $(this).remove();
-                updateAnsweredIndicators();
-              });
-            } else {
-              alert('{{ _("Delete failed:") }} ' + (response.error || '{{ _("Unknown error") }}'));
+          $.ajax({
+            url: deleteUrlBase + fileId + '/delete/',
+            type: 'POST',
+            data: { csrfmiddlewaretoken: csrfToken },
+            success: function(response) {
+              if (response.success) {
+                $item.fadeOut(200, function() {
+                  $(this).remove();
+                  updateAnsweredIndicators();
+                });
+              } else {
+                alert('{{ _("Delete failed:") }} ' + (response.error || '{{ _("Unknown error") }}'));
+              }
+            },
+            error: function(xhr) {
+              var msg = '{{ _("Delete failed") }}';
+              try {
+                var resp = JSON.parse(xhr.responseText);
+                if (resp.error) msg = resp.error;
+              } catch(e) {}
+              alert(msg);
             }
-          },
-          error: function(xhr) {
-            var msg = '{{ _("Delete failed") }}';
-            try {
-              var resp = JSON.parse(xhr.responseText);
-              if (resp.error) msg = resp.error;
-            } catch(e) {}
-            alert(msg);
-          }
+          });
         });
       });
 
