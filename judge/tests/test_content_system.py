@@ -6,12 +6,14 @@ See docs/content/BAO_CAO_V1.md for the policy these tests pin down.
 import base64
 import os
 import re
+import time
+from unittest import mock
 
 from django.contrib.auth.models import Permission, User
 from django.test import Client, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
-from judge.markdown import markdown
+from judge.markdown import _extract_html_mode_svgs, _new_stash, markdown
 from judge.models import ContentWidget, Language, Profile
 
 LEGACY_STATEMENT = r"""Cho dãy $a_1, a_2, \ldots, a_n$. Tính $\sum a_i$.
@@ -51,6 +53,10 @@ SVG = (
 )
 
 
+def rich(value):
+    return markdown(value, profile="rich")
+
+
 def _decoded_svgs(html):
     return [
         base64.b64decode(m).decode("utf-8")
@@ -74,6 +80,25 @@ class LegacyMarkdownTest(SimpleTestCase):
         self.assertEqual(
             markdown(LEGACY_STATEMENT), markdown(LEGACY_STATEMENT, profile="basic")
         )
+
+
+class BasicProfileUnchangedTest(SimpleTestCase):
+    """basic is the pre-V1 renderer: none of the V1 syntax is active there."""
+
+    def test_svg_fence_is_a_code_block(self):
+        html = markdown("x\n\n```svg\nsource\n```\n")
+        self.assertIn("<pre><span></span><code>source", html)
+        self.assertNotIn("md-svg", html)
+        self.assertNotIn("data:image", html)
+
+    def test_html_marker_is_ignored(self):
+        html = markdown("<!-- format: html -->\na *b*")
+        self.assertIn("<em>b</em>", html)
+
+    def test_layout_css_is_dropped(self):
+        html = markdown('<div style="display:flex;gap:8px">x</div>')
+        self.assertIn("display:flex", html)
+        self.assertNotIn("gap", html)
 
 
 class SanitizerTest(SimpleTestCase):
@@ -116,33 +141,33 @@ class SanitizerTest(SimpleTestCase):
 class HtmlModeTest(SimpleTestCase):
     def test_marker_skips_markdown_processing(self):
         src = "<!-- format: html -->\n<p>a *b*\nc</p>\n\n    <p>indented</p>"
-        html = markdown(src)
+        html = rich(src)
         self.assertIn("a *b*", html)  # no emphasis
         self.assertNotIn("<br", html)  # no nl2br
         self.assertNotIn("<pre", html)  # indentation is not a code block
         self.assertNotIn("format: html", html)
 
     def test_without_marker_markdown_applies(self):
-        self.assertIn("<em>b</em>", markdown("<p>x</p>\n\na *b*"))
+        self.assertIn("<em>b</em>", rich("<p>x</p>\n\na *b*"))
 
     def test_marker_must_be_first(self):
-        html = markdown("text\n<!-- format: html -->\na *b*")
+        html = rich("text\n<!-- format: html -->\na *b*")
         self.assertIn("<em>b</em>", html)
 
     def test_inline_svg_becomes_image(self):
-        html = markdown("<!-- format: html -->\n<div>" + SVG + "</div>")
+        html = rich("<!-- format: html -->\n<div>" + SVG + "</div>")
         self.assertNotIn("<svg", html)
         (svg,) = _decoded_svgs(html)
         self.assertIn('viewBox="0 0 120 40"', svg)  # case preserved
 
     def test_allowed_inline_style_kept(self):
-        html = markdown('<!-- format: html -->\n<div style="color: red">x</div>')
+        html = rich('<!-- format: html -->\n<div style="color: red">x</div>')
         self.assertIn("color: red", html)
 
 
 class SvgFenceTest(SimpleTestCase):
     def test_svg_fence_becomes_data_image(self):
-        html = markdown("Trước\n\n```svg\n" + SVG + "\n```\n\nSau")
+        html = rich("Trước\n\n```svg\n" + SVG + "\n```\n\nSau")
         self.assertIn('<figure class="md-svg">', html)
         self.assertNotIn("<svg", html)
         self.assertNotIn("<script", html)
@@ -153,38 +178,56 @@ class SvgFenceTest(SimpleTestCase):
 
     def test_existing_xmlns_not_duplicated(self):
         src = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"></svg>'
-        (svg,) = _decoded_svgs(markdown("```svg\n" + src + "\n```"))
+        (svg,) = _decoded_svgs(rich("```svg\n" + src + "\n```"))
         self.assertEqual(svg.count("xmlns="), 1)
 
     @override_settings(CONTENT_SVG_MAX_BYTES=100)
     def test_size_limit(self):
-        html = markdown("```svg\n<svg>" + "x" * 200 + "</svg>\n```")
+        html = rich("```svg\n<svg>" + "x" * 200 + "</svg>\n```")
         self.assertIn("md-svg-error", html)
         self.assertEqual(_decoded_svgs(html), [])
 
     def test_doctype_rejected(self):
-        html = markdown(
-            '```svg\n<!DOCTYPE svg [<!ENTITY a "aaaa">]><svg>&a;</svg>\n```'
-        )
+        html = rich('```svg\n<!DOCTYPE svg [<!ENTITY a "aaaa">]><svg>&a;</svg>\n```')
         self.assertIn("md-svg-error", html)
 
     def test_not_an_svg(self):
-        self.assertIn("md-svg-error", markdown("```svg\nhello\n```"))
+        self.assertIn("md-svg-error", rich("```svg\nhello\n```"))
 
     def test_svg_inside_indented_code_is_literal(self):
-        html = markdown("    ```svg\n    <svg></svg>\n    ```")
+        html = rich("    ```svg\n    <svg></svg>\n    ```")
         self.assertIn("&lt;svg&gt;", html)
         self.assertEqual(_decoded_svgs(html), [])
 
     def test_forged_placeholder_is_not_replaced(self):
-        html = markdown(
-            '<div id="hnc-000000000000-0"></div>\n\n```svg\n' + SVG + "\n```"
-        )
+        html = rich('<div id="hnc-000000000000-0"></div>\n\n```svg\n' + SVG + "\n```")
         self.assertEqual(len(_decoded_svgs(html)), 1)
         self.assertIn('id="hnc-000000000000-0"', html)
 
+    def test_large_nested_input_is_linear(self):
+        # Review of #209: the first version rescanned the tail for every
+        # nested <svg>, O(n^2). One pass over 200k tags must stay fast.
+        source = "<svg>" * 200000 + "</svg>"
+        started = time.monotonic()
+        _extract_html_mode_svgs(source, _new_stash())
+        self.assertLess(time.monotonic() - started, 2.0)
+
+    def test_html_mode_document_size_cap(self):
+        with self.settings(CONTENT_HTML_MODE_MAX_CHARS=100):
+            html = rich("<!-- format: html -->\na *b*" + " " * 200)
+        self.assertIn("<em>b</em>", html)  # rendered as Markdown instead
+
+    @override_settings(CONTENT_SVG_MAX_PER_PAGE=2)
+    def test_inline_svg_count_cap(self):
+        html = rich("<!-- format: html -->\n" + SVG * 3)
+        self.assertEqual(len(_decoded_svgs(html)), 2)
+
+    def test_unclosed_and_stray_tags(self):
+        html = rich("<!-- format: html -->\n</svg>" + SVG + "<svg><rect/>")
+        self.assertEqual(len(_decoded_svgs(html)), 1)
+
     def test_two_figures(self):
-        html = markdown("```svg\n" + SVG + "\n```\n\n```svg\n" + SVG + "\n```")
+        html = rich("```svg\n" + SVG + "\n```\n\n```svg\n" + SVG + "\n```")
         self.assertEqual(len(_decoded_svgs(html)), 2)
 
 
@@ -219,8 +262,10 @@ class WidgetBase(TestCase):
         fields.update(kwargs)
         widget = ContentWidget.objects.create(**fields)
         if approved:
-            widget.approved_revision = widget.revision
-            widget.save()
+            ContentWidget.objects.filter(pk=widget.pk).update(
+                approved_revision=widget.revision
+            )
+            widget.refresh_from_db()
         return widget
 
 
@@ -240,14 +285,41 @@ class WidgetRenderTest(WidgetBase):
         self.assertIn("content-widget-missing", html)
         self.assertNotIn("data-src", html)
 
-    def test_basic_profile_shows_fallback_only(self):
+    def test_basic_profile_does_not_resolve_widgets(self):
         self.make_widget()
-        with self.settings(CONTENT_WIDGETS_ENABLED=True):
+        with self.settings(CONTENT_WIDGETS_ENABLED=True), self.assertNumQueries(0):
             html = markdown(FENCE)
-        self.assertIn("<strong>[4, 8, 9]</strong>", html)
+        self.assertIn("<pre><span></span><code>tram-k-nhom", html)
+        self.assertNotIn("content-widget", html)
         self.assertNotIn("data-src", html)
         self.assertNotIn("<script", html)
         self.assertNotIn("<iframe", html)
+
+    def test_fallback_may_contain_svg(self):
+        self.make_widget(fallback="```svg\n" + SVG + "\n```")
+        html = markdown(FENCE, profile="rich")
+        self.assertEqual(len(_decoded_svgs(html)), 1)
+
+    def test_full_save_keeps_a_concurrent_approval(self):
+        widget = self.make_widget(approved=False)
+        stale = ContentWidget.objects.get(pk=widget.pk)
+        ContentWidget.objects.filter(pk=widget.pk).update(approved_revision=1)
+        stale.title = "Sửa tiêu đề"
+        stale.save()  # a form loaded before the approval
+        stale.refresh_from_db()
+        self.assertTrue(stale.is_approved)
+
+    def test_revision_numbers_come_from_the_database(self):
+        widget = self.make_widget()
+        first = ContentWidget.objects.get(pk=widget.pk)
+        second = ContentWidget.objects.get(pk=widget.pk)
+        first.html += "<!-- a -->"
+        first.save()
+        second.html += "<!-- b -->"
+        second.save()
+        second.refresh_from_db()
+        self.assertEqual(second.revision, 3)
+        self.assertFalse(second.is_approved)
 
     def test_rich_profile_with_kill_switch_off(self):
         self.make_widget()
@@ -448,7 +520,7 @@ class ExampleFilesTest(WidgetBase):
         self.assertNotIn("<svg", html)
 
     def test_layout_properties_do_not_include_positioning(self):
-        html = markdown(
+        html = rich(
             '<div style="position: fixed; top: 0; z-index: 9; display: grid; '
             'grid-template-columns: 1fr 1fr">x</div>'
         )
@@ -474,10 +546,12 @@ class WidgetAdminTest(WidgetBase):
         client.force_login(user)
         return client
 
-    def approve(self, client, widget):
+    def approve(self, client, widget, revision=None):
         return client.post(
-            reverse("admin:judge_contentwidget_changelist"),
-            {"action": "approve_current_revision", "_selected_action": [widget.pk]},
+            reverse(
+                "admin:judge_contentwidget_approve",
+                args=[widget.pk, revision or widget.revision],
+            )
         )
 
     def test_superuser_creates_and_approves(self):
@@ -503,6 +577,11 @@ class WidgetAdminTest(WidgetBase):
         self.assertIsNotNone(widget.author)
         page = client.get(reverse("admin:judge_contentwidget_change", args=[widget.pk]))
         self.assertContains(page, 'sandbox="allow-scripts"')
+        self.assertContains(
+            page,
+            reverse("admin:judge_contentwidget_approve", args=[widget.pk, 1]),
+        )
+        self.assertContains(page, widget.html_sha256())
         self.approve(client, widget)
         widget.refresh_from_db()
         self.assertTrue(widget.is_approved)
@@ -511,9 +590,65 @@ class WidgetAdminTest(WidgetBase):
     def test_editor_without_approve_permission_cannot_approve(self):
         widget = self.make_widget(approved=False)
         client = self.login("editor", "view_contentwidget", "change_contentwidget")
-        self.approve(client, widget)
+        self.assertEqual(self.approve(client, widget).status_code, 403)
+        page = client.get(reverse("admin:judge_contentwidget_change", args=[widget.pk]))
+        self.assertNotContains(page, "/approve/")
         widget.refresh_from_db()
         self.assertFalse(widget.is_approved)
+
+    def test_approval_is_bound_to_the_reviewed_revision(self):
+        # Review of #209: the reviewer looked at r1, the code became r2.
+        widget = self.make_widget(approved=False)
+        widget.html += "<!-- swapped after review -->"
+        widget.save()
+        client = self.login("admin3", superuser=True)
+        self.approve(client, widget, revision=1)
+        widget.refresh_from_db()
+        self.assertEqual(widget.revision, 2)
+        self.assertIsNone(widget.approved_revision)
+        self.assertFalse(widget.is_approved)
+
+    def test_get_does_not_approve(self):
+        widget = self.make_widget(approved=False)
+        client = self.login("admin4", superuser=True)
+        url = reverse("admin:judge_contentwidget_approve", args=[widget.pk, 1])
+        self.assertEqual(client.get(url).status_code, 403)
+        widget.refresh_from_db()
+        self.assertFalse(widget.is_approved)
+
+    def _form_data(self, widget, **changes):
+        data = {
+            "slug": widget.slug,
+            "title": widget.title,
+            "description": widget.description,
+            "html": widget.html,
+            "fallback": widget.fallback,
+            "height": widget.height,
+        }
+        if widget.is_enabled:
+            data["is_enabled"] = "on"
+        data.update(changes)
+        return {k: v for k, v in data.items() if v is not None}
+
+    def test_editor_can_disable_but_not_re_enable(self):
+        widget = self.make_widget()
+        client = self.login("editor2", "view_contentwidget", "change_contentwidget")
+        url = reverse("admin:judge_contentwidget_change", args=[widget.pk])
+        client.post(url, self._form_data(widget, is_enabled=None))
+        widget.refresh_from_db()
+        self.assertFalse(widget.is_enabled)
+        client.post(url, self._form_data(widget, is_enabled="on"))
+        widget.refresh_from_db()
+        self.assertFalse(widget.is_enabled)
+        self.assertTrue(widget.is_approved)
+
+    def test_reviewer_can_re_enable(self):
+        widget = self.make_widget(is_enabled=False)
+        client = self.login("admin5", superuser=True)
+        url = reverse("admin:judge_contentwidget_change", args=[widget.pk])
+        client.post(url, self._form_data(widget, is_enabled="on"))
+        widget.refresh_from_db()
+        self.assertTrue(widget.is_enabled)
 
     def test_bad_slug_rejected(self):
         client = self.login("admin2", superuser=True)
@@ -522,3 +657,35 @@ class WidgetAdminTest(WidgetBase):
             {"slug": "Bad Slug", "title": "x", "html": "x", "height": 300},
         )
         self.assertFalse(ContentWidget.objects.exists())
+
+
+class OpenGraphTest(SimpleTestCase):
+    def test_data_uri_images_are_skipped(self):
+        from judge.utils import opengraph
+
+        html = (
+            '<div><p>Mô tả</p><img src="data:image/svg+xml;base64,AAAA">'
+            '<img src="/media/real.png"></div>'
+        )
+        with mock.patch.object(
+            opengraph, "markdown", return_value=html
+        ), mock.patch.object(
+            opengraph.cache, "get", return_value=None
+        ), mock.patch.object(
+            opengraph.cache, "set"
+        ):
+            _description, image = opengraph.generate_opengraph("k", "x")
+        self.assertEqual(image, "/media/real.png")
+
+    def test_only_data_images_gives_none(self):
+        from judge.utils import opengraph
+
+        html = '<div><p>x</p><img src="data:image/png;base64,AAAA"></div>'
+        with mock.patch.object(
+            opengraph, "markdown", return_value=html
+        ), mock.patch.object(
+            opengraph.cache, "get", return_value=None
+        ), mock.patch.object(
+            opengraph.cache, "set"
+        ):
+            self.assertIsNone(opengraph.generate_opengraph("k", "x")[1])

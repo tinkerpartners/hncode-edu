@@ -17,6 +17,13 @@ nên thứ gì hiện trong xem trước cũng là thứ người đọc thấy.
 | Trang trình bày tự do (giới thiệu, thông báo nhiều khối) | Chế độ HTML: dòng đầu `<!-- format: html -->` |
 | Hình tương tác (bấm, kéo, chạy từng bước) | Widget HTML/CSS/JS đã duyệt, nhúng bằng khối ` ```widget ` |
 
+**Nơi dùng được cú pháp mới (profile `rich`):** lời giải (editorial), bài viết
+blog/tin tức/feed, bài học, giới thiệu khóa học, flatpage Markdown. Ở **mọi nơi
+khác** (đề bài, contest, bình luận, chat, ticket, hồ sơ, quiz, tổ chức, trang
+duyệt bài chờ của tổ chức) nội dung hiển thị y như trước V1: ` ```svg ` và
+` ```widget ` chỉ là khối code, dòng `<!-- format: html -->` bị bỏ qua, CSS
+flex/grid bị lọc.
+
 Không cần viết lại cả bài bằng HTML chỉ để thêm một hình tương tác: viết bài
 bằng Markdown và nhúng widget.
 
@@ -51,8 +58,9 @@ Bị lọc bỏ ở mọi nơi: `<script>`, `<style>`, `<form>`, `<object>`, thu
 ```
 ````
 
-- Hình hiển thị như một ảnh: không chạy script, không tải tài nguyên ngoài, nên
-  an toàn ở mọi nơi (kể cả bình luận).
+- Hình hiển thị như một ảnh: không chạy script, không tải tài nguyên ngoài.
+- Chỉ dùng được ở nội dung `rich` (mục 1); ở đề bài, muốn có hình thì tải ảnh
+  (PNG/SVG) lên và chèn bằng `![...](...)`.
 - `<title>` trong SVG trở thành văn bản thay thế (alt). Nên luôn có.
 - Tối đa 200 KB mỗi hình (`CONTENT_SVG_MAX_BYTES`). Không dùng `<!DOCTYPE>` hay
   `<!ENTITY>`.
@@ -80,7 +88,10 @@ Bị lọc bỏ ở mọi nơi: `<script>`, `<style>`, `<form>`, `<object>`, thu
   khoảng cách, kích thước, `display`, flex/grid (`flex`, `flex-wrap`, `gap`,
   `grid-template-columns`, `justify-content`, `align-items`...). Không có
   `<style>`, không có `position`.
-- `<svg>` viết trực tiếp trong chế độ HTML được tự đổi thành ảnh như khối
+- Nội dung dài quá 512 KB ký tự (`CONTENT_HTML_MODE_MAX_CHARS`) không dùng chế
+  độ HTML mà render như Markdown.
+- `<svg>` viết trực tiếp trong chế độ HTML (tối đa 50 hình,
+  `CONTENT_SVG_MAX_PER_PAGE`) được tự đổi thành ảnh như khối
   ` ```svg `.
 - Bọc trong `<div class="html-verbatim" style="...">` nếu muốn phông/cỡ chữ của
   khối ngoài áp dụng cho cả tiêu đề bên trong.
@@ -116,19 +127,34 @@ lúc; chạy cái thứ tư thì cái chạy sớm nhất tự dừng.
    thay thế** (Markdown; nên có số liệu/hình tĩnh tương đương), chiều cao ban đầu.
 3. Lưu. Khung "xem thử trong sandbox" ở trang sửa chạy đúng phiên bản vừa lưu,
    trong cùng sandbox như người đọc.
-4. Người có quyền **"Approve interactive figures"** chọn widget trong danh sách →
-   hành động **"Duyệt phiên bản hiện tại"**.
+4. Người có quyền **"Approve interactive figures"** mở trang sửa của widget,
+   chạy thử trong khung sandbox, đối chiếu mã, rồi bấm nút **"Approve revision N
+   as previewed above"** ngay dưới khung đó (kèm 16 ký tự đầu mã SHA-256 của
+   tài liệu). Nút gắn với đúng phiên bản N đang hiển thị: nếu ai đó lưu mã mới
+   sau khi trang được mở, việc duyệt bị từ chối và phải xem lại. Không có duyệt
+   hàng loạt.
 5. Mỗi lần sửa tài liệu HTML, số phiên bản tăng và widget **tự hết duyệt**:
    người đọc thấy thông báo "không khả dụng" cho tới khi duyệt lại. Sửa tiêu đề,
    bản tĩnh hoặc chiều cao không cần duyệt lại.
 6. Tắt khẩn cấp một widget: bỏ chọn **bật** (hoặc hành động "Tắt"): mọi trang
-   chỉ còn bản tĩnh, không còn nút chạy, và địa chỉ sandbox trả 404.
+   chỉ còn bản tĩnh, không còn nút chạy, và địa chỉ sandbox trả 404. Ai được
+   sửa widget cũng tắt được; **bật lại** chỉ người có quyền duyệt.
 
 Lịch sử sửa và duyệt nằm ở nút "Lịch sử" của admin (django-reversion và nhật ký admin).
 
-Khi duyệt, kiểm tra: không có dữ liệu đề thi/lời giải bị hạn chế trong mã, không
-giả giao diện đăng nhập hay điều hướng của website, có bản tĩnh dùng được, chạy
-được trên điện thoại. Nội dung do AI sinh **không** được duyệt tự động.
+Khi duyệt, kiểm tra:
+
+- không có dữ liệu đề thi/lời giải bị hạn chế trong mã;
+- **widget không tự điều hướng**: tìm `location`, `href`, `<a `, `<meta`,
+  `http-equiv`, `refresh`, `open(`, `submit`, `URL` trong mã. Sandbox chặn
+  `fetch`, ảnh ngoài, form, popup và đổi trang cha, nhưng không chặn khung tự
+  chuyển sang trang khác (`location = 'https://...?data=...'`), nên dữ liệu
+  người đọc nhập có thể bị gửi đi theo URL. Trang sẽ gỡ khung khi phát hiện
+  điều này, nhưng request đã đi rồi: duyệt mã là lớp bảo vệ chính;
+- không giả giao diện đăng nhập hay điều hướng của website;
+- có bản tĩnh dùng được, chạy được trên điện thoại.
+
+Nội dung do AI sinh **không** được duyệt tự động.
 
 ### 5.3. Nhúng vào bài
 
@@ -144,8 +170,13 @@ Nơi widget được phép chạy (profile `rich`): **lời giải (editorial), 
 blog/tin tức, bài học, giới thiệu khóa học, flatpage Markdown**.
 
 Các nơi khác (profile `basic`): **đề bài, contest, bình luận, chat, ticket, hồ
-sơ, quiz, giới thiệu tổ chức**. Ở đó khối ` ```widget ` chỉ hiện bản tĩnh, không
-có nút chạy. Bản in đề/lời giải cũng chỉ in bản tĩnh.
+sơ, quiz, giới thiệu tổ chức, trang duyệt bài chờ của tổ chức**. Ở đó khối
+` ```widget ` chỉ là một khối code. Bản in lời giải in bản tĩnh của widget.
+
+Bài blog của tổ chức (thành viên, kể cả học sinh, có thể viết) dùng `rich` khi
+đã xuất bản: tác giả chỉ tham chiếu được widget **đã duyệt**, chạy trong
+sandbox, nên việc này tương đương đặt một liên kết tới hình đã duyệt. Trang
+duyệt bài chờ dùng `basic`.
 
 Toàn website chỉ chạy widget khi `CONTENT_WIDGETS_ENABLED = True` trong cấu hình.
 Khi tắt, mọi widget hiện bản tĩnh.

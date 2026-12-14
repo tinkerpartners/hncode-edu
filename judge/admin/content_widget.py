@@ -1,6 +1,8 @@
 from django import forms
 from django.contrib import admin, messages
-from django.urls import reverse_lazy
+from django.core.exceptions import PermissionDenied
+from django.shortcuts import get_object_or_404, redirect
+from django.urls import path, reverse, reverse_lazy
 from django.utils import timezone
 from django.utils.html import format_html
 from django.utils.translation import gettext, gettext_lazy as _
@@ -42,7 +44,9 @@ class ContentWidgetAdmin(VersionAdmin):
     """Write, review and switch off interactive figures.
 
     Editing the HTML creates a new revision that readers do not see until
-    someone with the approve permission approves it again.
+    someone with the approve permission approves it again. Approval happens
+    on the change page and names the revision the reviewer had in front of
+    them; if the code changed in the meantime the approval is refused.
     """
 
     form = ContentWidgetForm
@@ -62,8 +66,10 @@ class ContentWidgetAdmin(VersionAdmin):
         "approved_by",
         "approved_at",
         "author",
+        "fingerprint",
         "usage",
         "sandbox_preview",
+        "approve_button",
     )
     fieldsets = (
         (None, {"fields": ("slug", "title", "description", "is_enabled", "height")}),
@@ -77,13 +83,94 @@ class ContentWidgetAdmin(VersionAdmin):
                     "approved_revision",
                     "approved_by",
                     "approved_at",
+                    "fingerprint",
                     "author",
                     "usage",
                 )
             },
         ),
     )
-    actions = ("approve_current_revision", "disable_widgets", "enable_widgets")
+    actions = ("disable_widgets", "enable_widgets")
+
+    def get_fieldsets(self, request, obj=None):
+        fieldsets = super().get_fieldsets(request, obj)
+        if obj is None or not self.has_approve_permission(request):
+            return fieldsets
+        # The approve button sits next to the sandbox preview it refers to.
+        result = []
+        for name, options in fieldsets:
+            fields = tuple(options["fields"])
+            if "sandbox_preview" in fields:
+                fields += ("approve_button",)
+            result.append((name, dict(options, fields=fields)))
+        return result
+
+    def get_urls(self):
+        info = self.model._meta.app_label, self.model._meta.model_name
+        return [
+            path(
+                "<path:object_id>/approve/<int:revision>/",
+                self.admin_site.admin_view(self.approve_view),
+                name="%s_%s_approve" % info,
+            ),
+        ] + super().get_urls()
+
+    @admin.display(description=_("SHA-256 of the HTML"))
+    def fingerprint(self, obj):
+        return obj.html_sha256() if obj.pk else "-"
+
+    @admin.display(description=_("approve"))
+    def approve_button(self, obj):
+        if not obj.pk:
+            return "-"
+        if obj.is_approved:
+            return gettext("Revision %d is approved.") % obj.revision
+        url = reverse("admin:judge_contentwidget_approve", args=[obj.pk, obj.revision])
+        # formaction posts this page's form (and its CSRF token) to the approve
+        # view, which only reads the revision in the URL.
+        return format_html(
+            '<button type="submit" class="button" formaction="{}" formnovalidate>'
+            "{}</button> <code>sha256 {}…</code>",
+            url,
+            gettext("Approve revision %d as previewed above") % obj.revision,
+            obj.html_sha256()[:16],
+        )
+
+    def approve_view(self, request, object_id, revision):
+        if request.method != "POST" or not self.has_approve_permission(request):
+            raise PermissionDenied
+        widget = get_object_or_404(ContentWidget, pk=object_id)
+        profile = getattr(request, "profile", None) or getattr(
+            request.user, "profile", None
+        )
+        # Conditional on the revision the reviewer saw: if someone saved new
+        # code after the page was opened, nothing is approved.
+        updated = ContentWidget.objects.filter(pk=widget.pk, revision=revision).update(
+            approved_revision=revision,
+            approved_by=profile,
+            approved_at=timezone.now(),
+        )
+        widget.refresh_from_db()
+        if updated:
+            self.log_change(
+                request,
+                widget,
+                "Approved revision %d (sha256 %s)" % (revision, widget.html_sha256()),
+            )
+            self.message_user(
+                request, gettext("Approved revision %d.") % revision, messages.SUCCESS
+            )
+        else:
+            self.message_user(
+                request,
+                gettext(
+                    "Not approved: the code changed after you opened the page (now "
+                    "revision %d). Review it again."
+                )
+                % widget.revision,
+                messages.ERROR,
+            )
+        return redirect("admin:judge_contentwidget_change", widget.pk)
 
     @admin.display(description=_("review"))
     def approval_state(self, obj):
@@ -119,6 +206,20 @@ class ContentWidgetAdmin(VersionAdmin):
                 pk=obj.pk, approved_revision__isnull=False
             ).exists()
         )
+        if (
+            change
+            and obj.is_enabled
+            and "is_enabled" in form.changed_data
+            and not self.has_approve_permission(request)
+        ):
+            # Anyone who may edit may switch a widget off; switching it back on
+            # is a review decision.
+            obj.is_enabled = False
+            self.message_user(
+                request,
+                gettext("Only a reviewer can turn a disabled widget back on."),
+                messages.WARNING,
+            )
         super().save_model(request, obj, form, change)
         if was_approved and not obj.is_approved:
             self.message_user(
@@ -133,27 +234,6 @@ class ContentWidgetAdmin(VersionAdmin):
 
     def has_approve_permission(self, request):
         return request.user.has_perm("judge.approve_contentwidget")
-
-    @admin.action(
-        description=_("Approve the current revision"), permissions=("approve",)
-    )
-    def approve_current_revision(self, request, queryset):
-        profile = getattr(request, "profile", None) or getattr(
-            request.user, "profile", None
-        )
-        count = 0
-        for widget in queryset:
-            widget.approved_revision = widget.revision
-            widget.approved_by = profile
-            widget.approved_at = timezone.now()
-            widget.save(
-                update_fields=["approved_revision", "approved_by", "approved_at"]
-            )
-            self.log_change(
-                request, widget, "Approved revision %d" % widget.approved_revision
-            )
-            count += 1
-        self.message_user(request, gettext("Approved %d widget(s).") % count)
 
     @admin.action(
         description=_("Disable (show fallback only)"), permissions=("change",)

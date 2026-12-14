@@ -11,6 +11,8 @@ Editing the HTML bumps ``revision``; only the revision a reviewer approved is
 ever served to readers, so changed code always needs a fresh review.
 """
 
+import hashlib
+
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator
 from django.db import models
@@ -111,22 +113,42 @@ class ContentWidget(models.Model):
                 {"html": _("The HTML document is larger than 512 KB.")}
             )
 
+    APPROVAL_FIELDS = ("approved_revision", "approved_by", "approved_at")
+
     def save(self, *args, **kwargs):
-        if self.pk:
-            old_html = (
+        update_fields = kwargs.get("update_fields")
+        if self.pk and update_fields is None:
+            current = (
                 type(self)
                 .objects.filter(pk=self.pk)
-                .values_list("html", flat=True)
+                .values(
+                    "html",
+                    "revision",
+                    *[
+                        f + "_id" if f == "approved_by" else f
+                        for f in self.APPROVAL_FIELDS
+                    ]
+                )
                 .first()
             )
-            if old_html is not None and old_html != self.html:
-                # New code, new review: the old approval no longer matches.
-                self.revision += 1
-                if kwargs.get("update_fields") is not None:
-                    kwargs["update_fields"] = set(kwargs["update_fields"]) | {
-                        "revision"
-                    }
+            if current is not None:
+                # A full save (the admin form) must not overwrite a review made
+                # meanwhile with the values it loaded earlier: approval is
+                # only ever written by the approve view, with update_fields.
+                self.approved_revision = current["approved_revision"]
+                self.approved_by_id = current["approved_by_id"]
+                self.approved_at = current["approved_at"]
+                self.revision = current["revision"]
+                if current["html"] != self.html:
+                    # New code, new review. Numbered from the database, so two
+                    # concurrent edits never share a revision number.
+                    self.revision += 1
+        elif self.pk and "html" in update_fields:
+            raise ValueError("Save the widget HTML with a full save().")
         super().save(*args, **kwargs)
+
+    def html_sha256(self):
+        return hashlib.sha256((self.html or "").encode("utf-8")).hexdigest()
 
     @property
     def is_approved(self):

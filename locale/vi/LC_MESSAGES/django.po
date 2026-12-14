@@ -16841,12 +16841,32 @@ msgid "The code changed: revision %d is not shown to readers until it is approve
 msgstr "Mã đã thay đổi: phiên bản %d chưa hiển thị cho người đọc cho đến khi được duyệt lại."
 
 #: content system V1
-msgid "Approve the current revision"
-msgstr "Duyệt phiên bản hiện tại"
+msgid "SHA-256 of the HTML"
+msgstr "SHA-256 của tài liệu HTML"
 
 #: content system V1
-msgid "Approved %d widget(s)."
-msgstr "Đã duyệt %d minh họa."
+msgid "approve"
+msgstr "duyệt"
+
+#: content system V1
+msgid "Revision %d is approved."
+msgstr "Phiên bản %d đã được duyệt."
+
+#: content system V1
+msgid "Approve revision %d as previewed above"
+msgstr "Duyệt phiên bản %d như đã xem thử ở trên"
+
+#: content system V1
+msgid "Approved revision %d."
+msgstr "Đã duyệt phiên bản %d."
+
+#: content system V1
+msgid "Not approved: the code changed after you opened the page (now revision %d). Review it again."
+msgstr "Chưa duyệt: mã đã thay đổi sau khi bạn mở trang (nay là phiên bản %d). Hãy xem lại."
+
+#: content system V1
+msgid "Only a reviewer can turn a disabled widget back on."
+msgstr "Chỉ người duyệt mới bật lại được minh họa đã tắt."
 
 #: content system V1
 msgid "Disable (show fallback only)"

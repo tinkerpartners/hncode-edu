@@ -12,6 +12,10 @@
 // accept back is a height, from that iframe's own window, clamped and
 // rate-limited. "Stop" removes the iframe, which is the only reliable way to
 // halt arbitrary JS; a widget stuck in a busy loop may still slow the tab.
+// CSP cannot stop a frame from navigating itself (location = ..., meta
+// refresh, a link): any second "load" means the widget left its document, so
+// the iframe is removed. The request has been made by then; code review is
+// the control for that, this only keeps a foreign page out of the article.
 (function () {
   'use strict';
   if (window.__hncodeContentWidgets) return;
@@ -59,6 +63,17 @@
     iframe.setAttribute('title', root.getAttribute('data-title') || 'Interactive figure');
     iframe.className = 'content-widget-frame';
     iframe.style.height = Math.max(MIN_HEIGHT, Math.min(MAX_HEIGHT, height)) + 'px';
+    var loads = 0;
+    iframe.addEventListener('load', function () {
+      if (++loads > 1) {
+        for (var i = 0; i < running.length; i++) {
+          if (running[i].iframe === iframe) {
+            stop(running[i]);
+            break;
+          }
+        }
+      }
+    });
     iframe.src = src;
 
     var bar = root.querySelector('.content-widget-bar');

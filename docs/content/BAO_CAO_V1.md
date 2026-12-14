@@ -11,7 +11,7 @@ Hướng dẫn cho người soạn: [HUONG_DAN_SOAN_NOI_DUNG.md](HUONG_DAN_SOAN_
 |---|---|
 | Markdown hiện có (dialect, LaTeX, sample, admonition, details, tab...) | **Hoàn thành**, giữ nguyên; 391 nội dung thật render giống hệt trước |
 | Editor dùng chung + xem trước cùng chính sách | **Hoàn thành** (dùng lại `HeavyPreviewPageDownWidget`; xem trước blog tổ chức chuyển sang `blog_preview` để khớp profile) |
-| Profile theo loại nội dung (`basic` / `rich`) | **Hoàn thành** |
+| Profile theo loại nội dung (`basic` / `rich`) | **Hoàn thành**; sau review #209, `basic` chính là renderer trước V1 (mọi cú pháp mới chỉ có ở `rich`) |
 | SVG tĩnh (khối ` ```svg `, `<svg>` trong chế độ HTML) | **Hoàn thành** |
 | Chế độ HTML tĩnh (`<!-- format: html -->`) + CSS bố cục flex/grid | **Hoàn thành** |
 | Widget HTML/CSS/JS trong sandbox: model, duyệt, endpoint, loader | **Đã cài đặt, đã kiểm thử bảo mật, đang TẮT** (`CONTENT_WIDGETS_ENABLED = False`) chờ chạy checklist mục 6 trên môi trường thật |
@@ -42,15 +42,19 @@ Nội dung (Problem / Solution / BlogPost / Lesson / Course / FlatPage ...)
         ▼
 markdown(value, lazy_load, profile="basic" | "rich")      judge/markdown.py
         │
-        ├─ dòng đầu "<!-- format: html -->" ? ── bỏ qua Markdown
-        │                                         <svg> → placeholder
-        └─ Markdown (như cũ) + fence ```svg / ```widget → placeholder
+        ├─ basic: instance Markdown cấu hình gốc → bleach + CSS allowlist gốc
+        │         → hậu xử lý như cũ  (y hệt trước V1, dừng ở đây)
+        │
+        └─ rich:
+           ├─ dòng đầu "<!-- format: html -->" và ≤ 512 KB ? ── bỏ qua Markdown
+           │                         <svg> → placeholder (quét tuyến tính, ≤ 50)
+           └─ instance Markdown có thêm fence ```svg / ```widget → placeholder
         ▼
-bleach (allowlist như cũ, + thuộc tính flex/grid) → hậu xử lý như cũ
+bleach (allowlist như cũ; CSS thêm flex/grid) → hậu xử lý như cũ
         ▼
 thay placeholder (id có nonce ngẫu nhiên mỗi lần render) bằng markup tin cậy:
    svg    → <figure><img src="data:image/svg+xml;base64,..."></figure>
-   widget → bản tĩnh (Markdown basic); nếu profile rich + cờ bật + widget bật:
+   widget → bản tĩnh (Markdown rich, không lồng widget); nếu cờ bật + widget bật:
             thêm nút "Chạy" + <script src=content-widget.js> (1 lần/văn bản)
         ▼
 Người đọc bấm "Chạy" → <iframe sandbox="allow-scripts"
@@ -91,19 +95,33 @@ Không thêm dependency. Một migration additive (`0307_content_widget`: tạo 
 
 | Profile | Nơi dùng | Khối ` ```widget ` |
 |---|---|---|
-| `basic` (mặc định) | đề bài, contest, bình luận, chat, ticket, hồ sơ, quiz, tổ chức, bản in | chỉ bản tĩnh |
-| `rich` | lời giải, blog/feed, bài học, khóa học, flatpage Markdown, bookmark, xem trước blog/lời giải | bản tĩnh + nút chạy (nếu cờ bật) |
+| `basic` (mặc định) | đề bài, contest, bình luận, chat, ticket, hồ sơ, quiz, tổ chức, trang duyệt bài chờ của tổ chức | không có gì mới: ` ```svg `/` ```widget ` là khối code, không chế độ HTML, CSS allowlist gốc, không truy vấn DB |
+| `rich` | lời giải (cả bản in), blog/feed, bài học, khóa học, flatpage Markdown, bookmark, xem trước blog/lời giải | SVG, chế độ HTML, CSS flex/grid; widget: bản tĩnh + nút chạy (nếu cờ bật) |
 
-Mọi profile dùng **cùng** bộ lọc. Profile chỉ quyết định có được *khởi chạy*
-widget đã duyệt hay không. Chế độ HTML và SVG không cấp thêm quyền nào nên
-dùng được ở mọi profile.
+Hai profile dùng **cùng** allowlist thẻ/thuộc tính. `basic` không đổi một byte
+so với trước V1, nên nội dung cũ, bình luận và chat không bị ảnh hưởng, và các
+endpoint xem trước không đăng nhập (`comment_preview`...) không tiếp cận được
+phần xử lý mới.
+
+Bài blog của tổ chức do thành viên (kể cả học sinh) viết được render `rich` khi
+đã xuất bản: chấp nhận có chủ đích, vì tác giả chỉ *tham chiếu* được widget đã
+duyệt chạy trong sandbox. Trang duyệt bài chờ (`organization/blog/pending.html`)
+dùng `basic`.
 
 ### Widget
 
 - Chỉ phục vụ **revision đã duyệt**; sửa HTML → revision tăng → hết duyệt.
-- Quyền: `judge.change_contentwidget` (soạn, xem thử bản hiện tại),
+- Quyền: `judge.change_contentwidget` (soạn, xem thử bản hiện tại, tắt),
   `judge.approve_contentwidget` (duyệt, bật lại). Gán cho nhóm admin/giáo viên
   tin cậy; không gán cho người dùng thường.
+- Duyệt chỉ từ trang sửa, bằng nút gắn số revision đang hiển thị
+  (`/admin/judge/contentwidget/<id>/approve/<rev>/`, chỉ POST). View dùng
+  `UPDATE ... WHERE pk=? AND revision=?`: nếu mã đã đổi sau khi trang mở thì từ
+  chối. Nhật ký admin ghi revision và SHA-256 của HTML được duyệt. Không có duyệt
+  hàng loạt.
+- Số revision tính từ DB khi lưu, và một lần lưu cả form không ghi đè các cột
+  duyệt (chúng chỉ được ghi bởi view duyệt), nên hai người sửa cùng lúc không
+  tạo ra hai mã khác nhau cùng số revision và không làm mất/giả một lần duyệt.
 - Ai có thể *tham chiếu* widget trong bài? Mọi tác giả nội dung `rich`. Widget
   là mã đã duyệt, không gắn với bài/đề nào, không chứa dữ liệu riêng tư; tham
   chiếu nó tương đương đặt một liên kết. Quyền xem bài vẫn theo bài.
@@ -151,7 +169,7 @@ Kết quả widget tấn công chạy trong sandbox (cả 3 instance giống nha
 | `top.location = ...` | chặn (không có allow-top-navigation) |
 | `window.open` | chặn (trả `null`) |
 | `eval` | chặn (EvalError) |
-| `fetch('/')`, `fetch` ngoài, `fetch` kèm credentials | chặn bởi `connect-src 'none'`; **không request nào tới server** |
+| `fetch('/')`, `fetch` ngoài, `fetch` kèm credentials | chặn bởi `connect-src 'none'`; không request `fetch` nào tới server |
 | ảnh ngoài | chặn bởi `img-src` |
 | submit form | chặn (không có allow-forms); không request tới server |
 | 50 tin `resize` 100000 px + tin giả `navigate` | chiều cao bị kẹp ở 2000 px; tin lạ bị bỏ qua |
@@ -188,15 +206,17 @@ và loader).
    `examples/tram-k-nhom.fallback.md`), duyệt, bật cờ trên staging.
 4. Nhúng vào một lời giải; kiểm tra trên Chrome, Firefox, Safari/iOS: chạy,
    dừng, nhiều widget, chế độ tối, điện thoại, bản in.
-5. Tạo thêm một widget kiểm thử từ `examples/kiem-thu-sandbox.html` (nó thử đọc
+5. Thử một widget tự điều hướng (`location = 'https://example.com/'`) và xác nhận
+   khung bị gỡ, trang bài viết không hiển thị trang ngoài.
+6. Tạo thêm một widget kiểm thử từ `examples/kiem-thu-sandbox.html` (nó thử đọc
    cookie/localStorage/trang cha, gọi fetch, mở popup, submit form và tự liệt kê
    kết quả trong khung), duyệt **chỉ trên staging**, chạy và xác nhận mọi dòng là
    `blocked` (riêng `origin` là `null`, `window.open` trả `null`) trên **cả ba**
    trình duyệt. Xóa widget này sau khi kiểm tra.
-6. Chỉ gán `approve_contentwidget` cho người được tin cậy.
-7. Bật `CONTENT_WIDGETS_ENABLED = True` trong `local_settings.py` production.
+7. Chỉ gán `approve_contentwidget` cho người được tin cậy.
+8. Bật `CONTENT_WIDGETS_ENABLED = True` trong `local_settings.py` production.
 
-Đến khi xong 1–6: giữ cờ tắt. Markdown, SVG, chế độ HTML và bản tĩnh của widget
+Đến khi xong 1–7: giữ cờ tắt. Markdown, SVG, chế độ HTML và bản tĩnh của widget
 vẫn hoạt động bình thường khi cờ tắt.
 
 ## 7. Rollout / rollback
@@ -219,6 +239,13 @@ vẫn hoạt động bình thường khi cờ tắt.
   đặt endpoint trên domain riêng không chung cookie: chỉ cần đổi URL trong
   `ContentWidget.frame_url` và regex kiểm tra trong `content-widget.js`, thêm
   host vào `frame-src`.
+- **Widget tự điều hướng.** CSP không chặn được việc khung tự chuyển trang
+  (`location = ...`, `<meta http-equiv=refresh>`, bấm `<a href>`): dữ liệu người
+  đọc nhập trong widget có thể bị gửi đi theo URL. Loader gỡ iframe ngay khi có
+  sự kiện `load` thứ hai, nên trang ngoài không hiện trong bài, nhưng request đã
+  đi. Lớp bảo vệ chính là duyệt mã (checklist trong HUONG_DAN mục 5.2). Nhận
+  định "không request nào từ widget tới server" ở bản trước chỉ đúng với
+  `fetch`, ảnh ngoài và form.
 - Sandbox không giới hạn CPU/RAM: widget vòng lặp vô hạn vẫn có thể làm chậm
   tab; nút Dừng gỡ iframe nhưng không đảm bảo cứu được tab đang treo. Click-to-run
   và duyệt mã là biện pháp chính.
@@ -229,4 +256,24 @@ vẫn hoạt động bình thường khi cờ tắt.
   tiền tố cho `id` do người dùng viết, bỏ `name` ngoài `input`).
 - `msgfmt --check` báo lỗi plural ở dòng 7992 của `django.po`: có sẵn trên
   `origin/main`, không do V1; biên dịch thường vẫn đạt.
+- **Migration `0307`** trùng số với PR #207 (`0307_profile_lock_display_name`).
+  PR nào merge sau phải đổi migration của mình thành `0308` phụ thuộc vào
+  `0307` kia (chưa áp dụng ở đâu ngoài DB test).
+- Các endpoint xem trước (`judge/views/preview.py`) không yêu cầu đăng nhập: có
+  từ trước, ngoài phạm vi; profile `basic` của xem trước bình luận không chạy
+  phần xử lý mới.
 - Mermaid: hoãn. Nếu cần, tải lazy theo trang như KaTeX, `securityLevel: 'strict'`.
+
+## 9. Sửa theo review PR #209 (anhcx0209, 14/12/2026)
+
+| Mức | Vấn đề | Sửa |
+|---|---|---|
+| High | Tách `<svg>` ở chế độ HTML là O(n²), chạy ở mọi profile, tới được qua xem trước không đăng nhập | Quét một lượt (`re.finditer`, tuyến tính); chế độ HTML chỉ ở `rich` và chỉ khi ≤ 512 KB; tối đa 50 `<svg>`; test 200 000 thẻ lồng nhau < 2 s |
+| Medium | Duyệt hàng loạt duyệt mã đang có trong DB, không phải bản đã xem | Bỏ duyệt hàng loạt; nút duyệt trên trang sửa mang số revision; `UPDATE` có điều kiện; log SHA-256; revision tính từ DB, lưu form không ghi đè cột duyệt |
+| Low | `basic` không còn y hệt (fence `svg`/`widget`) | `basic` dùng instance Markdown cấu hình gốc; fence là khối code, 0 truy vấn DB |
+| Low | CSS flex/grid áp dụng cả `basic` | Hai CSS sanitizer; flex/grid chỉ ở `rich` |
+| Low | SVG thành `og:image` dạng `data:` | `generate_opengraph` bỏ qua `src` bắt đầu bằng `data:` (và `basic`, profile mà og dùng, không còn sinh SVG) |
+| Low | Người chỉ có quyền sửa bật lại được widget đã tắt | Bật lại (False → True) cần quyền duyệt; tắt vẫn ai sửa được cũng làm được |
+| Low | Widget tự điều hướng khung | Loader gỡ iframe ở `load` thứ hai; checklist duyệt mã; sửa nhận định trong báo cáo |
+| Low | `rich` ở trang duyệt bài chờ | `pending.html` dùng `basic`; `rich` cho blog tổ chức đã xuất bản là chấp nhận có chủ đích (mục 4) |
+| Low | Migration `0307` trùng #207 | Ghi lại quy tắc ở mục 8; đổi số khi PR kia merge trước |

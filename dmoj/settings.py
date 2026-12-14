@@ -363,6 +363,8 @@ CONTENT_WIDGETS_ENABLED = False
 CONTENT_WIDGET_MAX_PER_PAGE = 10  # widget fences resolved per rendered text
 CONTENT_WIDGET_MAX_ACTIVE = 3  # iframes running at once on one page
 CONTENT_SVG_MAX_BYTES = 200 * 1024  # one ```svg block / inline <svg> in HTML mode
+CONTENT_SVG_MAX_PER_PAGE = 50  # inline <svg> blocks extracted in HTML mode
+CONTENT_HTML_MODE_MAX_CHARS = 512 * 1024  # longer sources render as Markdown
 
 LANGUAGE_COOKIE_AGE = 8640000
 

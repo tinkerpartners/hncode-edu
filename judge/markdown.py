@@ -60,10 +60,27 @@ EXTENSION_CONFIGS = {
                 "class": "arithmatex",
                 "format": arithmatex.arithmatex_fenced_format(which="generic"),
             },
-            # Content system V1 (docs/content/): a static SVG figure and a
-            # reference to a reviewed interactive widget. Both leave only an
-            # inert placeholder here; markdown() swaps in the real markup after
-            # bleach, so nothing they produce is ever user-controlled HTML.
+        ],
+    },
+    "pymdownx.highlight": {
+        "auto_title": True,
+        "auto_title_map": {
+            "Text Only": "",
+        },
+        "guess_lang": False,
+    },
+}
+
+# Content system V1 (docs/content/), "rich" profile only: a static SVG figure
+# and a reference to a reviewed interactive widget. Both leave only an inert
+# placeholder; render_content_html() swaps in the real markup after bleach, so
+# nothing they produce is ever user-controlled HTML. The "basic" instance does
+# not know these fences and renders them as ordinary code, as before.
+RICH_EXTENSION_CONFIGS = {
+    **EXTENSION_CONFIGS,
+    "pymdownx.superfences": {
+        "custom_fences": EXTENSION_CONFIGS["pymdownx.superfences"]["custom_fences"]
+        + [
             {
                 "name": "svg",
                 "class": "md-svg",
@@ -79,13 +96,6 @@ EXTENSION_CONFIGS = {
                 ),
             },
         ],
-    },
-    "pymdownx.highlight": {
-        "auto_title": True,
-        "auto_title_map": {
-            "Text Only": "",
-        },
-        "guess_lang": False,
     },
 }
 
@@ -228,9 +238,13 @@ SAFE_CSS_PROPERTIES = [
     "list-style",
     "list-style-position",
     "list-style-type",
-    # flex/grid layout (content system V1: responsive static HTML). These only
-    # arrange an element's own children, so like display they cannot reach
-    # outside the content box.
+]
+
+# Added on top of SAFE_CSS_PROPERTIES for the "rich" profile only (content
+# system V1: responsive static HTML). They only arrange an element's own
+# children, so like display they cannot reach outside the content box. Kept
+# out of "basic" so statements, comments and chat render exactly as before.
+LAYOUT_CSS_PROPERTIES = [
     "align-content",
     "align-items",
     "align-self",
@@ -258,10 +272,14 @@ try:
     from bleach.css_sanitizer import CSSSanitizer
 
     _css_sanitizer = CSSSanitizer(allowed_css_properties=SAFE_CSS_PROPERTIES)
+    _css_sanitizer_rich = CSSSanitizer(
+        allowed_css_properties=SAFE_CSS_PROPERTIES + LAYOUT_CSS_PROPERTIES
+    )
 except ImportError:  # pragma: no cover - depends on tinycss2 being installed
     # Without tinycss2 bleach cannot filter declarations, and an unfiltered
     # style attribute is worse than an absent one. Fall back to dropping it.
     _css_sanitizer = None
+    _css_sanitizer_rich = None
     ALLOWED_ATTRS = [attr for attr in ALLOWED_ATTRS if attr != "style"]
 
 
@@ -432,13 +450,15 @@ def _sanitize_iframe_autoplay(soup):
 _markdown_local = threading.local()
 
 
-def _get_markdown_instance():
-    inst = getattr(_markdown_local, "instance", None)
+def _get_markdown_instance(rich=False):
+    attr = "rich_instance" if rich else "instance"
+    inst = getattr(_markdown_local, attr, None)
     if inst is None:
         inst = _markdown.Markdown(
-            extensions=EXTENSIONS, extension_configs=EXTENSION_CONFIGS
+            extensions=EXTENSIONS,
+            extension_configs=RICH_EXTENSION_CONFIGS if rich else EXTENSION_CONFIGS,
         )
-        _markdown_local.instance = inst
+        setattr(_markdown_local, attr, inst)
     return inst
 
 
@@ -447,13 +467,15 @@ def _get_markdown_instance():
 # See docs/content/ for the author-facing description.
 # ---------------------------------------------------------------------------
 
-# Profiles decide what a piece of content may *activate*, never what it may
-# contain: every profile goes through the same sanitizer.
+# Profiles:
 #   basic  problem statements, contests, comments, chat, tickets, profiles...
-#          A widget reference shows its static fallback only.
-#   rich   editorials, blog posts, lessons, courses, flat pages. A reviewed
-#          widget may additionally be started by the reader (click-to-run),
-#          when settings.CONTENT_WIDGETS_ENABLED is on.
+#          Exactly the renderer as it was before V1: no HTML mode, ```svg and
+#          ```widget stay ordinary code blocks, original CSS allowlist.
+#   rich   editorials, blog posts, lessons, courses, flat pages. Adds HTML
+#          mode, ```svg figures, flex/grid inline styles and ```widget
+#          references; a reviewed widget may be started by the reader
+#          (click-to-run) when settings.CONTENT_WIDGETS_ENABLED is on.
+# Both go through the same tag/attribute allowlist.
 PROFILE_BASIC = "basic"
 PROFILE_RICH = "rich"
 
@@ -496,47 +518,35 @@ def _fence_placeholder(kind, source, language, class_name, options, md, **kwargs
     return _stash_item(stash, kind, source)
 
 
+SVG_TAG_RE = re.compile(r"<svg(?=[\s>/]|$)|</svg\s*>")
+
+
 def _extract_html_mode_svgs(html, stash):
     """Pull top-level <svg>...</svg> blocks out of HTML-mode source.
 
     Not a sanitizer: the extracted markup is only ever shown through
     <img src="data:...">, where the browser runs no script and loads nothing.
     Done on the raw text because an HTML parser would lowercase viewBox.
+    One pass over the open/close tags, so linear in the input size.
     """
     out = []
     pos = 0
-    lower = html.lower()
-    while True:
-        start = lower.find("<svg", pos)
-        if start < 0:
-            break
-        nxt = lower[start + 4 : start + 5]
-        if nxt and not (nxt.isspace() or nxt in ">/"):
-            out.append(html[pos : start + 4])
-            pos = start + 4
-            continue
-        depth = 0
-        i = start
-        end = -1
-        while i < len(lower):
-            o = lower.find("<svg", i)
-            c = lower.find("</svg>", i)
-            if c < 0:
-                break
-            if 0 <= o < c:
-                depth += 1
-                i = o + 4
-            else:
-                depth -= 1
-                i = c + 6
-                if depth == 0:
-                    end = i
+    depth = 0
+    start = None
+    limit = _content_setting("CONTENT_SVG_MAX_PER_PAGE", 50)
+    for match in SVG_TAG_RE.finditer(html.lower()):
+        if match.group(0) == "<svg":
+            if depth == 0:
+                start = match.start()
+            depth += 1
+        elif depth:
+            depth -= 1
+            if depth == 0:
+                if len(stash["items"]) >= limit:
                     break
-        if end < 0:
-            break
-        out.append(html[pos:start])
-        out.append(_stash_item(stash, "svg", html[start:end]))
-        pos = end
+                out.append(html[pos:start])
+                out.append(_stash_item(stash, "svg", html[start : match.end()]))
+                pos = match.end()
     out.append(html[pos:])
     return "".join(out)
 
@@ -624,7 +634,7 @@ def _widget_markup(soup, source, profile, counter, nested=False):
                 # nested: a fallback never expands widget fences itself,
                 # which would recurse when it names its own widget.
                 render_content_html(
-                    widget.fallback, profile=PROFILE_BASIC, _nested=True
+                    widget.fallback, profile=PROFILE_RICH, _nested=True
                 ),
                 "html.parser",
             )
@@ -693,12 +703,20 @@ def _replace_placeholders(soup, stash, profile, nested=False):
 
 def render_content_html(value, lazy_load=False, profile=PROFILE_BASIC, _nested=False):
     """Render authored content to sanitized HTML, without the outer wrapper."""
-    stash = _new_stash()
-    if is_html_mode(value):
+    rich = profile == PROFILE_RICH
+    # In "basic" there is no stash, so the ```svg / ```widget fences fall back
+    # to ordinary code blocks and the output is the pre-V1 renderer's.
+    stash = _new_stash() if rich else None
+    html_mode = (
+        rich
+        and is_html_mode(value)
+        and len(value) <= _content_setting("CONTENT_HTML_MODE_MAX_CHARS", 512 * 1024)
+    )
+    if html_mode:
         html = HTML_MODE_RE.sub("", value, count=1)
         html = _extract_html_mode_svgs(html, stash)
     else:
-        md = _get_markdown_instance()
+        md = _get_markdown_instance(rich)
         md.reset()
         md._content_stash = stash
         try:
@@ -710,7 +728,7 @@ def render_content_html(value, lazy_load=False, profile=PROFILE_BASIC, _nested=F
         html,
         tags=ALLOWED_TAGS,
         attributes=ALLOWED_ATTRS,
-        css_sanitizer=_css_sanitizer,
+        css_sanitizer=_css_sanitizer_rich if rich else _css_sanitizer,
     )
 
     if not html:
@@ -727,6 +745,8 @@ def render_content_html(value, lazy_load=False, profile=PROFILE_BASIC, _nested=F
     soup = _strip_unsafe_style_functions(soup)
     # After every user-content transform, so the trusted markup that replaces
     # the placeholders is never touched (or re-sanitized away) by them.
+    if stash is None:
+        return str(soup)
     counter = _replace_placeholders(soup, stash, profile, _nested)
     html = str(soup)
     if counter["loader"]:

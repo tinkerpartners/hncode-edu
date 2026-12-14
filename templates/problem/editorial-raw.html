@@ -17,7 +17,7 @@
         {% endif %}
       {% endwith %}
       <div class="content-description printing">
-        {{ solution.content|markdown|reference|absolutify(request.build_absolute_uri())|str|safe }}
+        {{ solution.content|markdown(profile="rich")|reference|absolutify(request.build_absolute_uri())|str|safe }}
       </div>
     </main>
     {{ doc.scripts() }}
