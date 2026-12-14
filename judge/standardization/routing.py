@@ -531,16 +531,65 @@ def _last_run_outcome(problem, route):
         .values_list("pk", flat=True)
         .first()
     )
-    return kept if latest == kept.get("batch_id") else None
+    # The outcome is recorded just before its run leaves RUNNING: until then
+    # the latest finished run is an older one. Only a newer finished run
+    # replaces it.
+    return kept if latest is None or kept.get("batch_id", 0) >= latest else None
 
 
-def record_run_outcome(batch):
+def outcome_before_change(problem):
+    """Call before this pipeline writes the problem (apply, restore).
+
+    Returns the quick fingerprint of the data as it is now, or None when no
+    run outcome is stored (then nothing is computed). Pass it to
+    ``advance_run_outcome`` after the write, which advances the outcome only
+    if this value still equals the one the outcome was recorded with.
+    """
+    route = Route.objects.filter(problem=problem, field_group="").first()
+    kept = (route.details_json or {}).get("run_outcome") if route else None
+    if not kept or not kept.get("quick"):
+        return None
+    return quick_fingerprint(problem)
+
+
+def advance_run_outcome(problem, before):
+    """Move the stored run outcome to the data the pipeline itself just
+    wrote. Applying or restoring a standardization draft is not new
+    information for the failed run, so it must not look like a data fix
+    to the parked recheck (that would buy a run that fails the same way).
+    A change made by anyone else before the write (``before`` is None)
+    keeps the old fingerprint, so it is still noticed."""
+    if before is None:
+        return
+    after = quick_fingerprint(problem)
+    if after == before:
+        return
+    route = Route.objects.filter(problem=problem, field_group="").first()
+    kept = (route.details_json or {}).get("run_outcome") if route else None
+    # Equal only if nothing changed between the run and this write.
+    if not kept or kept.get("quick") != before:
+        return
+    old = kept.get("fingerprint")
+    kept = {**kept, "fingerprint": fingerprint(problem), "quick": after}
+    route.details_json = {**(route.details_json or {}), "run_outcome": kept}
+    fields = ["details_json", "updated_at"]
+    if route.fingerprint == old:
+        route.fingerprint = kept["fingerprint"]
+        fields.append("fingerprint")
+    route.save(update_fields=fields)
+
+
+def record_run_outcome(batch, *, park_reason=""):
+    """Route the problem by how its run ended. ``park_reason`` parks it for
+    a person (DEFERRED_VERIFICATION) under that reason instead of the
+    automatic retry the run's own reason would get."""
     info = batch.counters_json or {}
     reason, phase = info.get("reason", ""), info.get("phase", "")
     if phase not in ("needs_review", "needs_source"):
         return
     problem = Problem.objects.get(pk=batch.id_from)
     version = fingerprint(problem)
+    quick = quick_fingerprint(problem)
     # A semantic ambiguity in the task is as blocking as an unreadable PDF.
     # Do not retry it with a different model while the task data is unchanged.
     if phase == "needs_source" or reason in {
@@ -550,6 +599,10 @@ def record_run_outcome(batch):
     }:
         state = Route.State.DEFERRED_SOURCE
         details = {**info.get("source_readiness", {}), "batch_id": batch.pk}
+    elif park_reason:
+        state = Route.State.DEFERRED_VERIFICATION
+        details = {"run_reason": reason}
+        reason = park_reason
     else:
         state = (
             Route.State.RETRY_INFRA
@@ -575,6 +628,7 @@ def record_run_outcome(batch):
                     "state": state,
                     "reason": reason,
                     "fingerprint": version,
+                    "quick": quick,
                 },
             },
             "batch": batch,

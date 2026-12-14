@@ -304,10 +304,17 @@ Review lần 8 (13 góp ý trên `665f360`) đã sửa:
 - Gộp logic trùng: giới hạn ngày dùng `runs_today`, ba vòng con trỏ dùng `wrapped_window`; policy chỉ kiểm tra phần của chính bản nháp (`human_group`).
 - Lượt chạy còn QUEUED (chưa worker nào nhận) chỉ bị đóng sau `STANDARDIZATION_STALE_QUEUED_SECONDS` (mặc định 1 ngày), lý do `queue_stale`, để hàng đợi dài không bị coi là worker chết.
 
+Review lần 9 (4 góp ý trên `679b51a`) đã sửa:
+
+- Áp dụng hoặc hoàn tác bản nháp của chính hệ thống (kể cả tự áp dụng trong `finalize_run`) không còn bị coi là "dữ liệu đã sửa", nên không mua thêm một lượt chạy trả tiền. Thay đổi do người khác làm (trước hoặc sau khi áp dụng) vẫn được nhận ra.
+- Kết quả lượt chạy ghi khi lượt còn RUNNING không bị một lần cập nhật phân luồng chen vào làm mất; chỉ lượt mới hơn đã kết thúc mới thay nó.
+- Lượt chỉ trả lời góp ý chết sau khi mô hình đã nhận góp ý được để riêng cho người xem (`rework_note_used`), không tự chạy lại và không biến mất khỏi bảng điều khiển.
+- Sửa test khoá tick đọc đồng hồ giả hết giá trị (`test_time_budget_stops_examining`).
+
 ## 6. Kiểm thử
 
 - `judge/tests/test_standardization_autonomy.py`: 37 test cho nhãn phân luồng, danh sách để riêng, vòng góp ý (prompt, hết hiệu lực sau khi trả lời, opt-in, nút trên giao diện), autopilot (tắt mặc định, dry-run, chống trùng, giới hạn đồng thời, ưu tiên, bài đổi dữ liệu, giới hạn ngày, ngân sách, quyền actor, lệnh CLI) và báo cáo kinh nghiệm (gồm chỉ đếm kết quả máy chấm thật).
-- Toàn bộ `test_standardization*.py`: 510/510 đạt trên DB kiểm thử riêng (trước thay đổi: 320/320). Mỗi bản sửa của các vòng review được kiểm tra chéo bằng cách gỡ bản sửa: test tương ứng báo lỗi (vòng 7: 26/26; vòng 8: 21/21). Hồi quy từng vòng nằm trong `test_standardization_review206*.py`.
+- Toàn bộ `test_standardization*.py`: 519/519 đạt trên DB kiểm thử riêng (trước thay đổi: 320/320). Mỗi bản sửa của các vòng review được kiểm tra chéo bằng cách gỡ bản sửa: test tương ứng báo lỗi (vòng 7: 26/26; vòng 8: 21/21; vòng 9: 8/8). Hồi quy từng vòng nằm trong `test_standardization_review206*.py`.
 - `judge/tests/test_standardization_editorial.py`: 15 test cho bố cục 4 phần, chấm code subtask, cổng policy, tham chiếu của admin/tác giả (không dùng bài học sinh).
 - Black 26.3.1, Ruff 0.9.4, `git diff --check` đạt.
 

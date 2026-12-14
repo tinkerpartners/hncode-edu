@@ -364,9 +364,16 @@ def apply_proposal(
 def _do_apply(
     problem, proposal, group, current, actor, *, policy_version, conditions, note
 ):
+    from judge.standardization.routing import (
+        advance_run_outcome,
+        outcome_before_change,
+    )
+
     before = current
+    unchanged = outcome_before_change(problem)
     result = APPLIERS[group](problem, proposal.payload_json or {}, proposal)
     problem.refresh_from_db()
+    advance_run_outcome(problem, unchanged)
     after = capture_group(problem, group)
 
     if actor is not None:
@@ -461,7 +468,13 @@ def restore_proposal(proposal, actor=None, *, note=""):
 
 
 def _do_restore(problem, proposal, group, current, actor, *, note):
+    from judge.standardization.routing import (
+        advance_run_outcome,
+        outcome_before_change,
+    )
+
     needs_rescore, reason = False, ""
+    unchanged = outcome_before_change(problem)
     if group == FieldGroup.CONFIG:
         diff = config_profile.ConfigDiff.from_json(proposal.diff_json)
         config_profile.revert_config_diff(problem, diff)
@@ -474,6 +487,7 @@ def _do_restore(problem, proposal, group, current, actor, *, note):
         needs_rescore, reason = result.needs_rescore, result.rescore_reason
 
     problem.refresh_from_db()
+    advance_run_outcome(problem, unchanged)
     after = capture_group(problem, group)
     if actor is not None:
         reversion.set_user(actor.user)

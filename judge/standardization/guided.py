@@ -358,16 +358,19 @@ def failed_dispatch(run_id):
 
 def _close_failed_run(batch, reason):
     """Give unsent rework notes back and route the problem to RETRY_INFRA,
-    so the autopilot retries it after its cool-down. A run that only
-    answered a note needs no route while rework runs are on: an unsent note
-    brings the problem back through the autopilot's ``rework`` step as a
-    rework run, not as a full one, and a note the model already received
-    stays consumed (``release_feedback``), so it buys no second run."""
+    so the autopilot retries it after its cool-down.
+
+    A run that only answered a note is not retried as a full run while
+    rework runs are on. A note given back brings the problem back through
+    the autopilot's ``rework`` step. A note the model already received
+    stays consumed (``release_feedback``) so it buys no second run; the
+    problem is then parked for a person (``rework_note_used``) rather than
+    left with no route at all."""
     from judge.standardization.routing import record_run_outcome
 
     set_progress(batch, "needs_review", reason=reason)
     batch.refresh_from_db()
-    release_feedback(batch)
+    released = release_feedback(batch)
     options = (batch.counters_json or {}).get("options") or {}
     rework_only = (
         options.get("review_feedback_ids")
@@ -377,6 +380,8 @@ def _close_failed_run(batch, reason):
     )
     if not rework_only:
         record_run_outcome(batch)
+    elif not released:
+        record_run_outcome(batch, park_reason="rework_note_used")
 
 
 def end_budget_stop(batch):

@@ -1,5 +1,6 @@
 """Regressions from the fourth review of PR #206."""
 
+import itertools
 import json
 from io import StringIO
 from unittest import mock
@@ -206,7 +207,8 @@ class TickLockTest(autonomy.AutonomyBase):
 
     def test_time_budget_stops_examining(self):
         self.make_problem("late_one")
-        clock = iter([0, 10_000, 10_000, 10_000])
+        # Never runs out, whatever number of reads the tick makes.
+        clock = itertools.chain([0], itertools.repeat(10_000))
         with mock.patch.object(
             autopilot.time, "monotonic", side_effect=lambda: next(clock)
         ):
