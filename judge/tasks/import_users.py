@@ -1,12 +1,12 @@
 import csv
 import datetime
 import io
-import re
 import unicodedata
 
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.cache import cache
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils.translation import gettext as _
 
@@ -16,6 +16,7 @@ from openpyxl.styles import Font, PatternFill
 
 from judge.models import Profile, Language, Organization
 from judge.utils.celery import Progress
+from judge.validators import validate_username
 
 fields = ["username", "password", "name", "school", "email", "organizations"]
 descriptions = [
@@ -277,20 +278,35 @@ def file_to_dict(uploaded_file):
 
 
 def is_valid_username(username):
-    match = re.match(r"\w+", username)
-    return match is not None and match.group() == username
+    """Same rule as registration and social auth: Latin letters (with
+    Vietnamese accents), digits and _; Cyrillic/Greek look-alikes refused."""
+    try:
+        validate_username(username)
+    except ValidationError:
+        return False
+    return True
+
+
+def username_key(username):
+    """What the database treats as the same username: MariaDB's
+    utf8mb4_general_ci ignores case and most accents. Folding a little more
+    than the collation only makes the checks stricter."""
+    decomposed = unicodedata.normalize(
+        "NFD", username.replace("đ", "d").replace("Đ", "D")
+    )
+    stripped = "".join(c for c in decomposed if not unicodedata.combining(c))
+    return stripped.casefold()
 
 
 def _existing_usernames(usernames):
-    """Lower-cased usernames among these that already have an account. The
-    lookup is case-insensitive under MariaDB's *_ci collation, so compare
-    lower-cased on both sides."""
+    """username_key() of those among these usernames that already have an
+    account; the lookup itself is case- and accent-insensitive."""
     if not usernames:
         return set()
     found = User.objects.filter(username__in=list(usernames)).values_list(
         "username", flat=True
     )
-    return {name.lower() for name in found}
+    return {username_key(name) for name in found}
 
 
 def validate_users(users):
@@ -305,6 +321,20 @@ def validate_users(users):
                 "Fix them and re-upload."
             )
             % {"users": _shorten(invalid)}
+        )
+
+    groups = {}
+    for u in users:
+        groups.setdefault(username_key(u["username"]), []).append(u["username"])
+    duplicates = [" = ".join(names) for names in groups.values() if len(names) > 1]
+    if duplicates:
+        raise ImportFileError(
+            _(
+                "Some usernames appear more than once (letter case and accents "
+                "do not make them different): %(users)s. Give each student a "
+                "different username and re-upload."
+            )
+            % {"users": _shorten(duplicates)}
         )
 
     too_long = []
@@ -323,7 +353,7 @@ def validate_users(users):
 
     missing = [u["username"] for u in users if not u["password"]]
     existing = _existing_usernames(missing)
-    new = [name for name in missing if name.lower() not in existing]
+    new = [name for name in missing if username_key(name) not in existing]
     if new:
         raise ImportFileError(
             _(
@@ -418,7 +448,7 @@ def _import_row(row, existing, muted, lock_display_name):
     """Import one row; returns its log text (without the leading number)."""
     username = row["username"]
     pwd = row["password"]
-    if not pwd and username.lower() not in existing:
+    if not pwd and username_key(username) not in existing:
         return "Missing password for a new account, skipped"
 
     log = ""

@@ -16932,3 +16932,12 @@ msgstr "%(user)s (%(column)s, tối đa %(limit)d)"
 #: judge/tasks/import_users.py
 msgid "Some values are too long: %(cells)s. Shorten them and re-upload."
 msgstr "Một số giá trị quá dài: %(cells)s. Hãy rút ngắn rồi tải lên lại."
+
+#: judge/tasks/import_users.py
+msgid ""
+"Some usernames appear more than once (letter case and accents do not make "
+"them different): %(users)s. Give each student a different username and re-"
+"upload."
+msgstr ""
+"Một số username bị trùng (chữ hoa/thường và dấu không làm chúng khác nhau): "
+"%(users)s. Hãy đặt cho mỗi học sinh một username khác rồi tải lên lại."

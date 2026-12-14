@@ -261,6 +261,20 @@ class ImportTaskLockTest(TestCase):
         )
 
 
+class UsernameKeyTest(TestCase):
+    def test_folds_case_and_accents(self):
+        self.assertEqual(
+            import_task.username_key("HS_Đỗ"), import_task.username_key("hs_do")
+        )
+        self.assertNotEqual(
+            import_task.username_key("hs01"), import_task.username_key("hs02")
+        )
+
+    def test_task_skips_lookalike_username(self):
+        self.assertFalse(import_task.is_valid_username("\u0430dmin"))
+        self.assertTrue(import_task.is_valid_username("Phụng_Nguyễn"))
+
+
 class ImportTaskPasswordTest(TestCase):
     fixtures = ["language_small"]
 
@@ -351,13 +365,20 @@ class ImportViewsTest(TestCase):
         self.assertTrue(body["done"])
 
     def test_existing_account_check_ignores_case(self):
-        with mock.patch.object(
-            import_task.User.objects,
-            "filter",
-            return_value=mock.Mock(values_list=lambda *a, **k: ["import_normal"]),
-        ):
-            body = self.preview_csv("username,password\nIMPORT_NORMAL,\n")
+        # Real lookup: the test DB is MariaDB with a case-insensitive collation.
+        body = self.preview_csv("username,password\nIMPORT_NORMAL,\n")
         self.assertTrue(body["done"])
+
+    def test_preview_rejects_duplicate_usernames(self):
+        body = self.preview_csv("username,password\nhs_An,pw1\nHS_Ân,pw2\nhs02,pw\n")
+        self.assertFalse(body["done"])
+        self.assertIn("hs_An = HS_Ân", body["msg"])
+
+    def test_preview_rejects_lookalike_usernames(self):
+        # Cyrillic a (U+0430), refused at registration too.
+        body = self.preview_csv("username,password\nhs_\u0430n,pw\n")
+        self.assertFalse(body["done"])
+        self.assertIn("Invalid usernames", body["msg"])
 
     def test_preview_rejects_invalid_usernames(self):
         body = self.preview_csv(
