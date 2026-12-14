@@ -1,6 +1,7 @@
 from django import forms
 from django.contrib import admin, messages
 from django.core.exceptions import PermissionDenied
+from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import path, reverse, reverse_lazy
 from django.utils import timezone
@@ -46,7 +47,10 @@ class ContentWidgetAdmin(VersionAdmin):
     Editing the HTML creates a new revision that readers do not see until
     someone with the approve permission approves it again. Approval happens
     on the change page and names the revision the reviewer had in front of
-    them; if the code changed in the meantime the approval is refused.
+    them, and the SHA-256 of the HTML they saw; approval is refused unless
+    the stored HTML still has that hash. Reverting from the history view is
+    disabled: django-reversion writes a snapshot raw (bypassing save()), which
+    would restore approval and kill-switch state and reuse revision numbers.
     """
 
     form = ContentWidgetForm
@@ -109,7 +113,7 @@ class ContentWidgetAdmin(VersionAdmin):
         info = self.model._meta.app_label, self.model._meta.model_name
         return [
             path(
-                "<path:object_id>/approve/<int:revision>/",
+                "<path:object_id>/approve/<int:revision>/<str:sha256>/",
                 self.admin_site.admin_view(self.approve_view),
                 name="%s_%s_approve" % info,
             ),
@@ -125,9 +129,12 @@ class ContentWidgetAdmin(VersionAdmin):
             return "-"
         if obj.is_approved:
             return gettext("Revision %d is approved.") % obj.revision
-        url = reverse("admin:judge_contentwidget_approve", args=[obj.pk, obj.revision])
+        url = reverse(
+            "admin:judge_contentwidget_approve",
+            args=[obj.pk, obj.revision, obj.html_sha256()],
+        )
         # formaction posts this page's form (and its CSRF token) to the approve
-        # view, which only reads the revision in the URL.
+        # view, which only reads the revision and hash in the URL.
         return format_html(
             '<button type="submit" class="button" formaction="{}" formnovalidate>'
             "{}</button> <code>sha256 {}…</code>",
@@ -136,20 +143,32 @@ class ContentWidgetAdmin(VersionAdmin):
             obj.html_sha256()[:16],
         )
 
-    def approve_view(self, request, object_id, revision):
+    def approve_view(self, request, object_id, revision, sha256):
         if request.method != "POST" or not self.has_approve_permission(request):
             raise PermissionDenied
-        widget = get_object_or_404(ContentWidget, pk=object_id)
         profile = getattr(request, "profile", None) or getattr(
             request.user, "profile", None
         )
-        # Conditional on the revision the reviewer saw: if someone saved new
-        # code after the page was opened, nothing is approved.
-        updated = ContentWidget.objects.filter(pk=widget.pk, revision=revision).update(
-            approved_revision=revision,
-            approved_by=profile,
-            approved_at=timezone.now(),
-        )
+        with transaction.atomic():
+            widget = get_object_or_404(
+                ContentWidget.objects.select_for_update(), pk=object_id
+            )
+            # Bound to exactly what the reviewer had in front of them: the
+            # revision number and the hash of its HTML.
+            updated = widget.revision == revision and widget.html_sha256() == sha256
+            if updated:
+                widget.approved_revision = revision
+                widget.approved_sha256 = sha256
+                widget.approved_by = profile
+                widget.approved_at = timezone.now()
+                widget.save(
+                    update_fields=[
+                        "approved_revision",
+                        "approved_sha256",
+                        "approved_by",
+                        "approved_at",
+                    ]
+                )
         widget.refresh_from_db()
         if updated:
             self.log_change(
@@ -231,6 +250,15 @@ class ContentWidgetAdmin(VersionAdmin):
                 % obj.revision,
                 messages.WARNING,
             )
+
+    def revision_view(self, request, object_id, version_id, extra_context=None):
+        raise PermissionDenied
+
+    def recover_view(self, request, version_id, extra_context=None):
+        raise PermissionDenied
+
+    def recoverlist_view(self, request, extra_context=None):
+        raise PermissionDenied
 
     def has_approve_permission(self, request):
         return request.user.has_perm("judge.approve_contentwidget")

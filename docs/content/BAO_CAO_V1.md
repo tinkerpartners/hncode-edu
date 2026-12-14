@@ -114,14 +114,19 @@ dùng `basic`.
 - Quyền: `judge.change_contentwidget` (soạn, xem thử bản hiện tại, tắt),
   `judge.approve_contentwidget` (duyệt, bật lại). Gán cho nhóm admin/giáo viên
   tin cậy; không gán cho người dùng thường.
-- Duyệt chỉ từ trang sửa, bằng nút gắn số revision đang hiển thị
-  (`/admin/judge/contentwidget/<id>/approve/<rev>/`, chỉ POST). View dùng
-  `UPDATE ... WHERE pk=? AND revision=?`: nếu mã đã đổi sau khi trang mở thì từ
-  chối. Nhật ký admin ghi revision và SHA-256 của HTML được duyệt. Không có duyệt
+- **Duyệt gắn với nội dung.** Nút duyệt trên trang sửa mang số revision và
+  SHA-256 của HTML đang hiển thị (`/admin/judge/contentwidget/<id>/approve/<rev>/<sha256>/`,
+  chỉ POST). View khóa dòng (`select_for_update`) và chỉ duyệt khi cả hai còn
+  khớp; lưu `approved_sha256`. `is_approved` đòi revision **và** hash HTML hiện
+  tại khớp bản đã duyệt, nên mọi cách đổi HTML (kể cả ghi thẳng DB) đều làm mất
+  duyệt. Số revision chỉ còn là tên gọi và để làm mới cache. Không có duyệt
   hàng loạt.
-- Số revision tính từ DB khi lưu, và một lần lưu cả form không ghi đè các cột
-  duyệt (chúng chỉ được ghi bởi view duyệt), nên hai người sửa cùng lúc không
-  tạo ra hai mã khác nhau cùng số revision và không làm mất/giả một lần duyệt.
+- Lưu cả form chạy trong transaction có khóa dòng: số revision tăng tuần tự,
+  và các cột duyệt luôn lấy lại từ DB (chỉ view duyệt ghi chúng).
+- **Không revert/recover từ Lịch sử.** django-reversion ghi thẳng snapshot (bỏ
+  qua `save()`), khôi phục cả revision, trạng thái duyệt và `is_enabled`. Các
+  view `revision`/`recover`/`recoverlist` trả 403; lịch sử vẫn xem được, muốn
+  quay lại bản cũ thì chép HTML vào form và lưu (thành revision mới, phải duyệt).
 - Ai có thể *tham chiếu* widget trong bài? Mọi tác giả nội dung `rich`. Widget
   là mã đã duyệt, không gắn với bài/đề nào, không chứa dữ liệu riêng tư; tham
   chiếu nó tương đương đặt một liên kết. Quyền xem bài vẫn theo bài.
@@ -277,3 +282,12 @@ vẫn hoạt động bình thường khi cờ tắt.
 | Low | Widget tự điều hướng khung | Loader gỡ iframe ở `load` thứ hai; checklist duyệt mã; sửa nhận định trong báo cáo |
 | Low | `rich` ở trang duyệt bài chờ | `pending.html` dùng `basic`; `rich` cho blog tổ chức đã xuất bản là chấp nhận có chủ đích (mục 4) |
 | Low | Migration `0307` trùng #207 | Ghi lại quy tắc ở mục 8; đổi số khi PR kia merge trước |
+
+Re-review (`76a2e2e0` → commit kế tiếp):
+
+| Mức | Vấn đề | Sửa |
+|---|---|---|
+| Medium | Số revision có thể bị dùng lại (revert ghi thẳng, lưu đồng thời) nên duyệt theo số có thể duyệt mã chưa ai xem | Duyệt theo SHA-256: URL mang hash, view khóa dòng và so hash, `is_approved` so `approved_sha256` với hash HTML hiện tại; `save()` khóa dòng |
+| Low | Revert từ Lịch sử bật lại kill switch | Tắt revert/recover cho widget (403) |
+| Low | Cắt `html` bằng vị trí lấy từ `html.lower()` (`İ` dài ra) | Regex `IGNORECASE | ASCII` chạy thẳng trên `html` |
+| Low | Migration `0307` trùng #207 | Như trên, đổi số khi một PR merge |

@@ -518,7 +518,9 @@ def _fence_placeholder(kind, source, language, class_name, options, md, **kwargs
     return _stash_item(stash, kind, source)
 
 
-SVG_TAG_RE = re.compile(r"<svg(?=[\s>/]|$)|</svg\s*>")
+# ASCII-only case folding on the original text: str.lower() can change the
+# length (e.g. "İ"), which would shift every offset.
+SVG_TAG_RE = re.compile(r"<svg(?=[\s>/]|$)|</svg\s*>", re.IGNORECASE | re.ASCII)
 
 
 def _extract_html_mode_svgs(html, stash):
@@ -534,8 +536,8 @@ def _extract_html_mode_svgs(html, stash):
     depth = 0
     start = None
     limit = _content_setting("CONTENT_SVG_MAX_PER_PAGE", 50)
-    for match in SVG_TAG_RE.finditer(html.lower()):
-        if match.group(0) == "<svg":
+    for match in SVG_TAG_RE.finditer(html):
+        if not match.group(0).startswith("</"):
             if depth == 0:
                 start = match.start()
             depth += 1

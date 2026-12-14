@@ -130,8 +130,9 @@ lúc; chạy cái thứ tư thì cái chạy sớm nhất tự dừng.
 4. Người có quyền **"Approve interactive figures"** mở trang sửa của widget,
    chạy thử trong khung sandbox, đối chiếu mã, rồi bấm nút **"Approve revision N
    as previewed above"** ngay dưới khung đó (kèm 16 ký tự đầu mã SHA-256 của
-   tài liệu). Nút gắn với đúng phiên bản N đang hiển thị: nếu ai đó lưu mã mới
-   sau khi trang được mở, việc duyệt bị từ chối và phải xem lại. Không có duyệt
+   tài liệu). Nút gắn với đúng phiên bản N và đúng nội dung (SHA-256) đang hiển
+   thị: nếu mã khác đi sau khi trang được mở, việc duyệt bị từ chối và phải xem
+   lại. Không có duyệt
    hàng loạt.
 5. Mỗi lần sửa tài liệu HTML, số phiên bản tăng và widget **tự hết duyệt**:
    người đọc thấy thông báo "không khả dụng" cho tới khi duyệt lại. Sửa tiêu đề,
@@ -140,7 +141,9 @@ lúc; chạy cái thứ tư thì cái chạy sớm nhất tự dừng.
    chỉ còn bản tĩnh, không còn nút chạy, và địa chỉ sandbox trả 404. Ai được
    sửa widget cũng tắt được; **bật lại** chỉ người có quyền duyệt.
 
-Lịch sử sửa và duyệt nằm ở nút "Lịch sử" của admin (django-reversion và nhật ký admin).
+Lịch sử sửa và duyệt nằm ở nút "Lịch sử" của admin (django-reversion và nhật ký
+admin). Không khôi phục (revert) được từ Lịch sử: muốn quay lại bản cũ, chép HTML
+cũ vào form rồi lưu; đó là phiên bản mới và phải duyệt lại.
 
 Khi duyệt, kiểm tra:
 

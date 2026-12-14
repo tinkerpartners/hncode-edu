@@ -15,7 +15,7 @@ import hashlib
 
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator
-from django.db import models
+from django.db import models, transaction
 from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
 
@@ -86,6 +86,11 @@ class ContentWidget(models.Model):
     approved_at = models.DateTimeField(
         null=True, blank=True, editable=False, verbose_name=_("approved at")
     )
+    # What was actually reviewed. The revision number only names it (and
+    # busts caches); approval holds only while the HTML still has this hash.
+    approved_sha256 = models.CharField(
+        max_length=64, blank=True, default="", editable=False
+    )
     author = models.ForeignKey(
         Profile,
         null=True,
@@ -113,39 +118,38 @@ class ContentWidget(models.Model):
                 {"html": _("The HTML document is larger than 512 KB.")}
             )
 
-    APPROVAL_FIELDS = ("approved_revision", "approved_by", "approved_at")
+    APPROVAL_FIELDS = (
+        "approved_revision",
+        "approved_by_id",
+        "approved_at",
+        "approved_sha256",
+    )
 
     def save(self, *args, **kwargs):
         update_fields = kwargs.get("update_fields")
-        if self.pk and update_fields is None:
+        if not self.pk or update_fields is not None:
+            if self.pk and "html" in update_fields:
+                raise ValueError("Save the widget HTML with a full save().")
+            return super().save(*args, **kwargs)
+        with transaction.atomic():
+            # Locked, so two overlapping saves are numbered one after the other.
             current = (
                 type(self)
-                .objects.filter(pk=self.pk)
-                .values(
-                    "html",
-                    "revision",
-                    *[
-                        f + "_id" if f == "approved_by" else f
-                        for f in self.APPROVAL_FIELDS
-                    ]
-                )
+                .objects.select_for_update()
+                .filter(pk=self.pk)
+                .values("html", "revision", *self.APPROVAL_FIELDS)
                 .first()
             )
             if current is not None:
                 # A full save (the admin form) must not overwrite a review made
                 # meanwhile with the values it loaded earlier: approval is
-                # only ever written by the approve view, with update_fields.
-                self.approved_revision = current["approved_revision"]
-                self.approved_by_id = current["approved_by_id"]
-                self.approved_at = current["approved_at"]
+                # only ever written by the approve view.
+                for field in self.APPROVAL_FIELDS:
+                    setattr(self, field, current[field])
                 self.revision = current["revision"]
                 if current["html"] != self.html:
-                    # New code, new review. Numbered from the database, so two
-                    # concurrent edits never share a revision number.
-                    self.revision += 1
-        elif self.pk and "html" in update_fields:
-            raise ValueError("Save the widget HTML with a full save().")
-        super().save(*args, **kwargs)
+                    self.revision += 1  # new code, new review
+            super().save(*args, **kwargs)
 
     def html_sha256(self):
         return hashlib.sha256((self.html or "").encode("utf-8")).hexdigest()
@@ -155,6 +159,8 @@ class ContentWidget(models.Model):
         return (
             self.approved_revision is not None
             and self.approved_revision == self.revision
+            and bool(self.approved_sha256)
+            and self.approved_sha256 == self.html_sha256()
         )
 
     @property

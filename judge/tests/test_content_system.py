@@ -226,6 +226,19 @@ class SvgFenceTest(SimpleTestCase):
         html = rich("<!-- format: html -->\n</svg>" + SVG + "<svg><rect/>")
         self.assertEqual(len(_decoded_svgs(html)), 1)
 
+    def test_offsets_survive_length_changing_case(self):
+        # Review of #209: "İ".lower() is two characters; slicing the original
+        # with offsets from a lowercased copy cut the figure apart.
+        html = rich("<!-- format: html -->\n" + "İ" * 6 + SVG + "<b>after</b>")
+        (svg,) = _decoded_svgs(html)
+        self.assertTrue(svg.startswith("<svg"))
+        self.assertIn("<b>after</b>", html)
+        self.assertNotIn("<svg", html)
+
+    def test_uppercase_tags(self):
+        html = rich("<!-- format: html -->\n" + SVG.replace("svg", "SVG"))
+        self.assertEqual(len(_decoded_svgs(html)), 1)
+
     def test_two_figures(self):
         html = rich("```svg\n" + SVG + "\n```\n\n```svg\n" + SVG + "\n```")
         self.assertEqual(len(_decoded_svgs(html)), 2)
@@ -263,7 +276,8 @@ class WidgetBase(TestCase):
         widget = ContentWidget.objects.create(**fields)
         if approved:
             ContentWidget.objects.filter(pk=widget.pk).update(
-                approved_revision=widget.revision
+                approved_revision=widget.revision,
+                approved_sha256=widget.html_sha256(),
             )
             widget.refresh_from_db()
         return widget
@@ -303,11 +317,24 @@ class WidgetRenderTest(WidgetBase):
     def test_full_save_keeps_a_concurrent_approval(self):
         widget = self.make_widget(approved=False)
         stale = ContentWidget.objects.get(pk=widget.pk)
-        ContentWidget.objects.filter(pk=widget.pk).update(approved_revision=1)
+        ContentWidget.objects.filter(pk=widget.pk).update(
+            approved_revision=1, approved_sha256=widget.html_sha256()
+        )
         stale.title = "Sửa tiêu đề"
         stale.save()  # a form loaded before the approval
         stale.refresh_from_db()
         self.assertTrue(stale.is_approved)
+
+    def test_raw_html_change_drops_approval(self):
+        # Review of #209: anything writing html without save() (a reversion
+        # revert does) keeps the revision number but must not stay approved.
+        widget = self.make_widget()
+        ContentWidget.objects.filter(pk=widget.pk).update(html="<p>other</p>")
+        widget.refresh_from_db()
+        self.assertEqual(widget.revision, 1)
+        self.assertFalse(widget.is_approved)
+        with self.settings(CONTENT_WIDGETS_ENABLED=True):
+            self.assertIn("content-widget-missing", markdown(FENCE, profile="rich"))
 
     def test_revision_numbers_come_from_the_database(self):
         widget = self.make_widget()
@@ -546,11 +573,15 @@ class WidgetAdminTest(WidgetBase):
         client.force_login(user)
         return client
 
-    def approve(self, client, widget, revision=None):
+    def approve(self, client, widget, revision=None, sha256=None):
         return client.post(
             reverse(
                 "admin:judge_contentwidget_approve",
-                args=[widget.pk, revision or widget.revision],
+                args=[
+                    widget.pk,
+                    revision or widget.revision,
+                    sha256 or widget.html_sha256(),
+                ],
             )
         )
 
@@ -579,7 +610,10 @@ class WidgetAdminTest(WidgetBase):
         self.assertContains(page, 'sandbox="allow-scripts"')
         self.assertContains(
             page,
-            reverse("admin:judge_contentwidget_approve", args=[widget.pk, 1]),
+            reverse(
+                "admin:judge_contentwidget_approve",
+                args=[widget.pk, 1, widget.html_sha256()],
+            ),
         )
         self.assertContains(page, widget.html_sha256())
         self.approve(client, widget)
@@ -599,19 +633,64 @@ class WidgetAdminTest(WidgetBase):
     def test_approval_is_bound_to_the_reviewed_revision(self):
         # Review of #209: the reviewer looked at r1, the code became r2.
         widget = self.make_widget(approved=False)
+        reviewed = widget.html_sha256()
         widget.html += "<!-- swapped after review -->"
         widget.save()
         client = self.login("admin3", superuser=True)
-        self.approve(client, widget, revision=1)
+        self.approve(client, widget, revision=1, sha256=reviewed)
         widget.refresh_from_db()
         self.assertEqual(widget.revision, 2)
         self.assertIsNone(widget.approved_revision)
         self.assertFalse(widget.is_approved)
 
+    def test_same_revision_number_with_other_html_is_refused(self):
+        # Review of #209: a revision number may be reused, the hash may not.
+        widget = self.make_widget(approved=False)
+        reviewed = widget.html_sha256()
+        ContentWidget.objects.filter(pk=widget.pk).update(html="<p>unseen</p>")
+        client = self.login("admin6", superuser=True)
+        self.approve(client, widget, revision=1, sha256=reviewed)
+        widget.refresh_from_db()
+        self.assertFalse(widget.is_approved)
+        self.assertEqual(widget.approved_sha256, "")
+
+    def test_approval_records_the_hash(self):
+        widget = self.make_widget(approved=False)
+        client = self.login("admin7", superuser=True)
+        self.approve(client, widget)
+        widget.refresh_from_db()
+        self.assertEqual(widget.approved_sha256, widget.html_sha256())
+        self.assertTrue(widget.is_approved)
+
+    def test_revert_and_recover_are_disabled(self):
+        # Review of #209: reversion's revert writes revision, approval and
+        # is_enabled raw, bypassing save() and the kill-switch rule.
+        from reversion.models import Version
+
+        client = self.login("admin8", superuser=True)
+        widget = self.make_widget()
+        url = reverse("admin:judge_contentwidget_change", args=[widget.pk])
+        client.post(url, self._form_data(widget, title="v2"))
+        version = Version.objects.get_for_object(widget).first()
+        self.assertIsNotNone(version)
+        for name, args in (
+            ("revision", [widget.pk, version.pk]),
+            ("recover", [version.pk]),
+            ("recoverlist", []),
+        ):
+            with self.subTest(view=name):
+                response = client.get(
+                    reverse("admin:judge_contentwidget_%s" % name, args=args)
+                )
+                self.assertEqual(response.status_code, 403)
+
     def test_get_does_not_approve(self):
         widget = self.make_widget(approved=False)
         client = self.login("admin4", superuser=True)
-        url = reverse("admin:judge_contentwidget_approve", args=[widget.pk, 1])
+        url = reverse(
+            "admin:judge_contentwidget_approve",
+            args=[widget.pk, 1, widget.html_sha256()],
+        )
         self.assertEqual(client.get(url).status_code, 403)
         widget.refresh_from_db()
         self.assertFalse(widget.is_approved)

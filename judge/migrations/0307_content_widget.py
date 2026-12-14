@@ -93,6 +93,12 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 (
+                    "approved_sha256",
+                    models.CharField(
+                        blank=True, default="", editable=False, max_length=64
+                    ),
+                ),
+                (
                     "approved_at",
                     models.DateTimeField(
                         blank=True,
