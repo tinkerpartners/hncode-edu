@@ -11,6 +11,8 @@ settings.CONTENT_WIDGETS_ENABLED is on and the widget is enabled. Staff with
 change permission may load the current revision to review it.
 """
 
+import re
+
 from django.conf import settings
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404
@@ -69,11 +71,18 @@ RESIZE_SCRIPT = (
 )
 
 
+# ASCII-only case folding on the original text: str.lower() can change the
+# length (e.g. "İ"), which would shift the offset used to slice ``html``.
+BODY_END_RE = re.compile(r"</body\s*>", re.IGNORECASE | re.ASCII)
+
+
 def widget_document(html):
-    lower = html.lower()
-    cut = lower.rfind("</body>")
-    if cut < 0:
+    last = None
+    for last in BODY_END_RE.finditer(html):
+        pass
+    if last is None:
         return html + RESIZE_SCRIPT
+    cut = last.start()
     return html[:cut] + RESIZE_SCRIPT + html[cut:]
 
 

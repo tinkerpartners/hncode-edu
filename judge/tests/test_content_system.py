@@ -15,6 +15,7 @@ from django.urls import reverse
 
 from judge.markdown import _extract_html_mode_svgs, _new_stash, markdown
 from judge.models import ContentWidget, Language, Profile
+from judge.views.content_widget import RESIZE_SCRIPT, widget_document
 
 LEGACY_STATEMENT = r"""Cho dãy $a_1, a_2, \ldots, a_n$. Tính $\sum a_i$.
 
@@ -500,6 +501,24 @@ class WidgetFrameViewTest(WidgetBase):
     def test_url_shape_matches_loader_check(self):
         # resources/content-widget.js only accepts this shape.
         self.assertRegex(self.url, r"^/content-widget/[a-z0-9_-]+/\d+/$")
+
+
+class WidgetDocumentTest(SimpleTestCase):
+    def test_script_goes_before_the_last_body_end(self):
+        doc = widget_document("<body></body><p>x</p></BODY >")
+        self.assertEqual(doc, "<body></body><p>x</p>" + RESIZE_SCRIPT + "</BODY >")
+
+    def test_offset_not_shifted_by_case_mapping(self):
+        # "İ".lower() is two characters: offsets from a lowered copy would
+        # cut the original one character too late per "İ".
+        html = "<body>" + "İ" * 6 + "<p>after</p></body>"
+        doc = widget_document(html)
+        self.assertEqual(
+            doc, "<body>" + "İ" * 6 + "<p>after</p>" + RESIZE_SCRIPT + "</body>"
+        )
+
+    def test_without_body_end_appends(self):
+        self.assertEqual(widget_document("<p>x</p>"), "<p>x</p>" + RESIZE_SCRIPT)
 
 
 class ExampleFilesTest(WidgetBase):
