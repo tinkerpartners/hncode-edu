@@ -54,3 +54,42 @@ class IDELayoutTest(StrictContestMixin, TestCase):
             response = self.contest_ide()
         self.assertEqual(response.status_code, 200)
         self.assertNotContains(response, 'id="ide-ranking"')
+
+    def test_three_columns_is_the_default_layout(self):
+        self.join()
+        self.login()
+        html = self.contest_ide().content.decode()
+        # Rendered three-column, so there is no two-column flash before ide.js
+        # applies a saved choice.
+        self.assertRegex(html, r'id="hn-ide" class="hn-ide[^"]* is-three-col"')
+        self.assertRegex(html, r'id="ide-layout-toggle" aria-pressed="true"')
+
+    def test_a_saved_two_column_choice_applies_before_first_paint(self):
+        # Otherwise two-column users see three columns collapse on every load.
+        self.join()
+        self.login()
+        html = self.contest_ide().content.decode()
+        root = html.index('id="hn-ide"')
+        script = html.index("localStorage.getItem('hn-ide:layout') === '2'")
+        self.assertLess(root, script)
+        self.assertLess(script, html.index('class="hn-ide-bar"'))
+
+
+class IDELayoutScriptTest(TestCase):
+    """The layout preference must say both ways, or the default could never be
+    left: only a saved two-column choice turns three columns off."""
+
+    def setUp(self):
+        from pathlib import Path
+
+        from django.conf import settings
+
+        self.js = (Path(settings.BASE_DIR) / "resources" / "ide.js").read_text(
+            encoding="utf-8"
+        )
+
+    def test_both_choices_are_saved(self):
+        self.assertIn("store('hn-ide:layout', on ? '3' : '2')", self.js)
+
+    def test_only_a_saved_two_column_choice_opts_out(self):
+        self.assertIn("setThreeColumns(store('hn-ide:layout') !== '2', false)", self.js)

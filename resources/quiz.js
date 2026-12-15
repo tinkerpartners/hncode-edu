@@ -1206,8 +1206,16 @@ function initAutoSave(config) {
                 if (data && data.expired) {
                     delete pending[qId];
                     persist();
-                    alert(config.expiredText || 'Time expired. Your quiz will be submitted.');
-                    window.location.href = config.resultUrl;
+                    var expired = config.expiredText || 'Time expired. Your quiz will be submitted.';
+                    var leave = function () { window.location.href = config.resultUrl; };
+                    // In a proctored contest alert() is an in-page panel that
+                    // does not block: wait for it, or the message is never seen.
+                    if (window.hnStrictAlert) {
+                        window.hnStrictAlert(expired).then(leave);
+                    } else {
+                        alert(expired);
+                        leave();
+                    }
                     return;
                 }
                 // Only forget it if nothing newer was typed meanwhile.

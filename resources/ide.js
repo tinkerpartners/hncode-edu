@@ -283,7 +283,9 @@
     // Entering three columns restores the third column's own folded state;
     // leaving keeps the console as it is.
     if (on) setConsoleCollapsed(store('hn-ide:console-folded') === '1');
-    if (save) store('hn-ide:layout', on ? '3' : null);
+    // Three columns is the default, so the choice to leave it is what must be
+    // remembered: '2' opts out, '3' (or nothing saved) keeps the default.
+    if (save) store('hn-ide:layout', on ? '3' : '2');
     resizeEditor();
   }
 
@@ -321,7 +323,8 @@
   $('#ide-statement-font-inc').on('click', function () { setStatementFont(statementFont() + 1, true); });
   $('#ide-statement-font-dec').on('click', function () { setStatementFont(statementFont() - 1, true); });
 
-  if (store('hn-ide:layout') === '3') setThreeColumns(true, false);
+  // The template renders three columns already; only a saved '2' turns it off.
+  setThreeColumns(store('hn-ide:layout') !== '2', false);
   if (store('hn-ide:left-collapsed') === '1') setLeftCollapsed(true, false);
   var savedStatementFont = parseFloat(store('hn-ide:statement-font'));
   if (savedStatementFont) setStatementFont(savedStatementFont, false);
@@ -353,9 +356,49 @@
     if (input) input.click();
   });
 
+  // An in-page question, never the browser's confirm dialog: that takes focus
+  // from the page, and under strict proctoring that blur was counted as the
+  // contestant leaving the exam -- for pressing the IDE's own reset button.
+  function confirmInPage(message, okLabel, trigger) {
+    return new Promise(function (resolve) {
+      var ok = el('button', {type: 'button', className: 'hn-btn hn-btn-danger', text: okLabel});
+      var cancel = el('button', {type: 'button', className: 'hn-btn hn-btn-ghost', text: T.cancel || 'Cancel'});
+      var text = el('p', {className: 'hn-confirm-text', id: 'ide-confirm-text', text: message});
+      var box = el('div', {
+        className: 'hn-confirm', role: 'alertdialog', 'aria-modal': 'true',
+        'aria-describedby': 'ide-confirm-text'
+      }, [text, el('div', {className: 'hn-confirm-actions'}, [cancel, ok])]);
+      var backdrop = el('div', {className: 'hn-confirm-backdrop', id: 'ide-confirm'}, [box]);
+      function close(answer) {
+        document.removeEventListener('keydown', onKey, true);
+        if (backdrop.parentNode) backdrop.parentNode.removeChild(backdrop);
+        if (trigger && trigger.isConnected) trigger.focus();
+        resolve(answer);
+      }
+      function onKey(e) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          close(false);
+        } else if (e.key === 'Tab') {
+          // Keep focus on the two buttons while the question is open.
+          e.preventDefault();
+          (document.activeElement === ok ? cancel : ok).focus();
+        }
+      }
+      ok.addEventListener('click', function () { close(true); });
+      cancel.addEventListener('click', function () { close(false); });
+      backdrop.addEventListener('click', function (e) { if (e.target === backdrop) close(false); });
+      document.addEventListener('keydown', onKey, true);
+      root.appendChild(backdrop);
+      cancel.focus();
+    });
+  }
+
   $('#ide-reset').on('click', function () {
-    if (!window.confirm(T.resetConfirm)) return;
-    if (window.resetSubmitDraft) window.resetSubmitDraft();
+    if ($id('ide-confirm')) return;
+    confirmInPage(T.resetConfirm, T.resetOk || 'Reset', this).then(function (yes) {
+      if (yes && window.resetSubmitDraft) window.resetSubmitDraft();
+    });
   });
 
   $('#ide-fullscreen').on('click', function () {

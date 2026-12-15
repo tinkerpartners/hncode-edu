@@ -65,8 +65,56 @@ if (!Date.now) {
     };
 }
 
+// confirm() for code a proctored contestant can reach. A native dialog takes
+// focus and fullscreen from the page, which strict mode counts as leaving, so a
+// running session answers in-page instead (contest-strict.js). Resolves to the
+// answer; outside a session it is just window.confirm().
+window.hnConfirm = function (message) {
+    if (window.hnStrictConfirm) return window.hnStrictConfirm(message);
+    return Promise.resolve(window.confirm(message));
+};
+
+// For `onsubmit="return confirm(...)"` and submit-button click handlers that
+// returned confirm(): `return hn_confirm_submit(event, message)`. Outside a
+// session this is exactly confirm(); in one, the submit is held and replayed
+// once the in-page question is answered yes.
+function hn_confirm_submit(e, message) {
+    if (!window.hnStrictConfirm) return window.confirm(message);
+    var el = e.currentTarget || e.target;
+    var form = el.tagName === 'FORM' ? el : (el.form || $(el).closest('form')[0]);
+    if (form && form.getAttribute('data-hn-confirmed') === '1') return true;
+    e.preventDefault();
+    window.hnStrictConfirm(message).then(function (ok) {
+        if (!ok || !form) return;
+        var submitter = el !== form && el.type === 'submit' ? el : undefined;
+        form.setAttribute('data-hn-confirmed', '1');
+        try {
+            if (form.requestSubmit) form.requestSubmit(submitter);
+            else form.submit();
+        } finally {
+            form.removeAttribute('data-hn-confirmed');
+        }
+    });
+    return false;
+}
+
 function count_down(label) {
-    var end_time = new Date(label.attr('data-secs').replace(' ', 'T'));
+    var given = new Date(label.attr('data-secs').replace(' ', 'T'));
+    var end_time = given;
+    var held = false;
+    // Strict mode moves a deadline in place (the contest was extended or
+    // shortened) instead of reloading the page: every countdown that was
+    // given the same end -- the header clock, the contest info and problems
+    // pages -- follows it.
+    $(document).on('hn:set-end', function (e, value, from) {
+        var next = new Date(value);
+        var shown = new Date(from).getTime();
+        // Either the end this countdown was rendered with, or the one it
+        // follows now after an earlier move.
+        if (isNaN(next.getTime()) || (shown !== given.getTime() && shown !== end_time.getTime())) return;
+        end_time = next;
+        if (end_time > Date.now()) held = false;
+    });
 
     function format(num) {
         var s = "0" + num;
@@ -76,10 +124,25 @@ function count_down(label) {
     var timer = setInterval(function () {
         var time = Math.round((end_time - Date.now()) / 1000);
         if (time <= 0) {
-            clearInterval(timer);
-            setTimeout(function() {
-                window.location.reload();
-            }, 2000);
+            // A running proctored session must not reload itself: that counts
+            // as leaving the contest, and if the end was just extended the
+            // contestant is still in it. Hold at zero and let strict mode ask
+            // the server: it either brings the new end time or reports the
+            // contest over, and once strict mode has stood down (or if it is
+            // only showing a locked, banned or unsupported screen) the next
+            // tick reloads as usual.
+            if (typeof window.hnStrictHoldsClock === 'function' && window.hnStrictHoldsClock()) {
+                time = 0;
+                if (!held) {
+                    held = true;
+                    $(document).trigger('hn:countdown-ended');
+                }
+            } else {
+                clearInterval(timer);
+                setTimeout(function() {
+                    window.location.reload();
+                }, 2000);
+            }
         }
         var d = Math.floor(time / 86400);
         var h = Math.floor(time % 86400 / 3600);
