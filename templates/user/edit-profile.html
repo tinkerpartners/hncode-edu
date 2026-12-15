@@ -52,6 +52,12 @@
       padding-bottom: 1em;
     }
 
+    .profile-name-locked-note {
+      margin-top: 0.3em;
+      font-size: 0.9em;
+      color: gray;
+    }
+
     /* Theme preview: the editor and a statement code block, as they will look. */
     .theme-preview {
       margin-top: 0.5em;
@@ -205,7 +211,12 @@
       <table class="block-header grayed main-info">
         <tr>
           <td> {{ _('Full name') }}: </td>
-          <td> {{ form_user.first_name }} </td>
+          <td>
+            {{ form_user.first_name }}
+            {% if form_user.display_name_locked %}
+              <div class="profile-name-locked-note">{{ _('Your full name was set by an administrator and cannot be changed.') }}</div>
+            {% endif %}
+          </td>
         </tr>
         <tr>
           <td> {{ _('School') }}: </td>

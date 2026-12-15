@@ -113,6 +113,14 @@ class UserForm(ModelForm):
             "last_name",
         ]
 
+    def __init__(self, *args, lock_display_name=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.display_name_locked = lock_display_name
+        if lock_display_name:
+            # A disabled field ignores submitted data and keeps the stored
+            # value, so a crafted POST cannot change the name either.
+            self.fields["first_name"].disabled = True
+
 
 class ProfileInfoForm(ModelForm):
     class Meta:

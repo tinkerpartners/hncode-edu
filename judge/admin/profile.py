@@ -82,6 +82,7 @@ class ProfileAdmin(VersionAdmin):
         "last_access",
         "ip",
         "mute",
+        "lock_display_name",
         "is_unlisted",
         "notes",
         "is_totp_enabled",
