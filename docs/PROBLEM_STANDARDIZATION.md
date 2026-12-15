@@ -4,6 +4,7 @@ Tài liệu vận hành cho luồng chuẩn hóa bài theo đặc tả v3. Phầ
 `judge/standardization/` (service) và `judge/models/standardization.py` (dữ liệu).
 
 Nâng cấp cho vận hành số lượng lớn: [Quy trình tự động v2](STANDARDIZATION_AUTOMATION_V2.md).
+Tự chạy theo lịch, tự sửa theo góp ý và rút kinh nghiệm: [Chuẩn hoá tự vận hành](STANDARDIZATION_AUTONOMY.md).
 
 ## Tạo bản nháp từ trang Chuẩn hóa
 

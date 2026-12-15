@@ -62,7 +62,7 @@ class GuidedStandardizationTest(TestCase):
             "complexity_time": "O(1)",
             "complexity_memory": "O(1)",
             "edge_cases": [],
-            "subtasks": [],
+            "subtask_guides": [],
             "language_key": "CPP17",
             "cpp_code": "int main(){}",
             "notes_on_existing": None,
@@ -659,7 +659,11 @@ class GuidedStandardizationTest(TestCase):
             name="Automation",
             is_enabled=True,
             groups_json=["config", "solution", "tags"],
-            prompt_versions_json=[prompts.PROMPT_VERSION, guided.VERSION],
+            prompt_versions_json=[
+                prompts.PROMPT_VERSION,
+                prompts.prompt_version("solution", guided=True),
+                guided.VERSION,
+            ],
             daily_cap=10,
             sample_rate=1,
         )
