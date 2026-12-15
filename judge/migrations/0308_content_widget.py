@@ -8,7 +8,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("judge", "0306_course_order"),
+        ("judge", "0307_profile_lock_display_name"),
     ]
 
     operations = [

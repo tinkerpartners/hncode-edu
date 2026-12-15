@@ -112,6 +112,17 @@
             document.body.classList.remove('strict-contest-session');
             return;
         }
+        if (data.end_time) {
+            // "from" is the end the page's countdowns currently show: the one
+            // they were rendered with, or the last one sent here. A screen
+            // opened in place after an extension was rendered with that one.
+            if (!state.shownEnd) {
+                var given = $('#contest-time-remaining').attr('data-secs');
+                state.shownEnd = given ? given.replace(' ', 'T') : null;
+            }
+            if (state.shownEnd) $(document).trigger('hn:set-end', [data.end_time, state.shownEnd]);
+            state.shownEnd = data.end_time;
+        }
         if (typeof data.violations === 'number' && data.violations > state.violations) {
             state.violations = data.violations;
             state.violationNotice = true;
@@ -179,6 +190,12 @@
                 lockPollTimer = null;
                 state.banned = false;
                 showBanned(data.redirect || config.contestUrl);
+            } else if (data && data.ok === false && data.state === 'inactive') {
+                // The contest ended (or strict mode was switched off) while
+                // locked: there is nothing left to wait for.
+                window.clearInterval(lockPollTimer);
+                lockPollTimer = null;
+                window.location.reload();
             }
         });
         // Network errors: keep waiting, the next tick tries again.
@@ -572,7 +589,112 @@
             : gettext('You cannot leave the contest while it is running.'));
     }
 
+    /*
+     * window.alert() opens a native dialog, which takes focus from the page:
+     * the blur handler below then counts it as the contestant leaving. The
+     * contest itself raises alerts -- every clarification an administrator
+     * posts, form errors -- so in a proctored session they become an in-page
+     * panel instead. alert() returns nothing, so callers cannot tell.
+     */
+    var $message = null;
+
+    function showMessage(text) {
+        if (!$message) {
+            $message = $(
+                '<div id="strict-message" class="strict-blocker" role="alertdialog" aria-modal="true">' +
+                '<div class="strict-panel">' +
+                '<p class="strict-body"></p>' +
+                '<button type="button" class="strict-button"></button>' +
+                '</div></div>'
+            ).appendTo(document.body).hide();
+            $message.find('.strict-button').text(gettext('OK')).on('click', function () {
+                $message.hide();
+                var waiting = messageWaiters;
+                messageWaiters = [];
+                waiting.forEach(function (resolve) { resolve(); });
+            });
+        }
+        var $body = $message.find('.strict-body');
+        // Two clarifications in a row: keep both rather than lose the first.
+        $body.text($message.is(':visible') && $body.text() ? $body.text() + '\n\n' + text : text);
+        $message.show();
+        $message.find('.strict-button').trigger('focus');
+        // Unlike alert() this does not block, so a caller that acts right
+        // after the message (the quiz leaving when time runs out) waits on
+        // this instead, through window.hnStrictAlert.
+        return new Promise(function (resolve) { messageWaiters.push(resolve); });
+    }
+
+    var messageWaiters = [];
+
+    /*
+     * A native confirm() cannot be used in a session: the dialog takes focus
+     * (and, in Chromium, fullscreen) from the page, which counts as leaving.
+     * Exempting it would let a contestant switch apps for as long as the
+     * dialog stays open, so the confirms a contestant can reach ask here
+     * instead, through window.hnConfirm / hn_confirm_submit (common.js).
+     */
+    var $confirm = null;
+    var confirmResolve = null;
+
+    function closeConfirm(answer) {
+        if (!$confirm) return;
+        $confirm.hide();
+        var resolve = confirmResolve;
+        confirmResolve = null;
+        if (resolve) resolve(answer);
+    }
+
+    function askConfirm(text) {
+        if (!$confirm) {
+            $confirm = $(
+                '<div id="strict-confirm" class="strict-blocker" role="alertdialog" aria-modal="true">' +
+                '<div class="strict-panel">' +
+                '<p class="strict-body"></p>' +
+                '<div class="strict-actions">' +
+                '<button type="button" class="strict-button strict-button-secondary" data-answer="no"></button>' +
+                '<button type="button" class="strict-button" data-answer="yes"></button>' +
+                '</div></div></div>'
+            ).appendTo(document.body).hide();
+            $confirm.find('[data-answer="no"]').text(gettext('Cancel'));
+            $confirm.find('[data-answer="yes"]').text(gettext('OK'));
+            $confirm.on('click', '[data-answer]', function () {
+                closeConfirm($(this).attr('data-answer') === 'yes');
+            });
+            $confirm.on('keydown', function (e) {
+                if (e.key === 'Escape') {
+                    e.preventDefault();
+                    closeConfirm(false);
+                }
+            });
+        }
+        // A second question replaces an unanswered first one, which is declined.
+        closeConfirm(false);
+        $confirm.find('.strict-body').text(text);
+        $confirm.show();
+        $confirm.find('[data-answer="no"]').trigger('focus');
+        return new Promise(function (resolve) { confirmResolve = resolve; });
+    }
+
     function bindEvents() {
+        var nativeAlert = window.alert;
+        window.alert = function (message) {
+            if (state.teardown) return nativeAlert.call(window, message);
+            showMessage(message == null ? '' : String(message));
+        };
+        window.hnStrictAlert = function (message) {
+            if (state.teardown) {
+                nativeAlert.call(window, message);
+                return Promise.resolve();
+            }
+            return showMessage(message == null ? '' : String(message));
+        };
+        var nativeConfirm = window.confirm;
+        window.hnStrictConfirm = function (message) {
+            if (state.teardown) return Promise.resolve(nativeConfirm.call(window, message));
+            return askConfirm(message == null ? '' : String(message));
+        };
+
         // The general AJAX router only calls this when it needs a full load.
         window.hnStrictNavigate = function (url) {
             if (state.teardown) return true;
@@ -597,8 +719,11 @@
             else resumeFocus();
         });
         window.addEventListener('blur', function () {
+            // Focus moving into something embedded in this page -- an iframe,
+            // or the PDF viewer of a PDF statement (<embed>/<object>) -- blurs
+            // the window without leaving it; the page as a whole keeps focus.
             var active = document.activeElement;
-            if (active && active.tagName === 'IFRAME' && document.hasFocus()) return;
+            if (active && /^(IFRAME|EMBED|OBJECT)$/.test(active.tagName) && document.hasFocus()) return;
             reportFocusLoss('window blurred');
         });
         window.addEventListener('focus', resumeFocus);
@@ -633,6 +758,35 @@
             report('context_menu', '');
         }, false);
 
+        // Dragging is the other way to paste, and dropping a file loads code
+        // from it (or navigates the page to it). Only drags that started on
+        // this page -- moving a selection inside the editor -- may drop.
+        var dragFromPage = false;
+        document.addEventListener('dragstart', function () { dragFromPage = true; }, true);
+        document.addEventListener('dragend', function () { dragFromPage = false; }, true);
+        function isForeignDrag(e) {
+            var types = (e.dataTransfer && e.dataTransfer.types) || [];
+            if (Array.prototype.indexOf.call(types, 'Files') !== -1) return true;
+            return !dragFromPage && !config.allowPaste;
+        }
+        document.addEventListener('dragover', function (e) {
+            if (state.teardown || !isForeignDrag(e)) return;
+            e.preventDefault();
+            if (e.dataTransfer) e.dataTransfer.dropEffect = 'none';
+        }, true);
+        document.addEventListener('drop', function (e) {
+            if (state.teardown || !isForeignDrag(e)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            dragFromPage = false;
+            var files = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length;
+            // Logged like a paste: recorded for the proctor, never counted.
+            report('paste', files ? 'dropped a file' : 'drop', {bucket: 'clipboard'});
+            flashNotice(files
+                ? gettext('Loading code from a file is disabled in this contest.')
+                : gettext('Pasting is disabled in this contest.'));
+        }, true);
+
         document.addEventListener('keydown', onKeyDown, true);
         document.addEventListener('click', guardLinkClick, true);
         document.addEventListener('auxclick', guardLinkClick, true);
@@ -654,6 +808,25 @@
             var action = e.originalEvent && e.originalEvent.submitter;
             action = (action && action.getAttribute('formaction')) || this.action;
             if (isAllowedUrl(action)) markNavigation();
+        });
+
+        // Only a running, armed session holds the countdowns at zero (common.js
+        // count_down). An unarmed page has nothing to protect, and a locked,
+        // banned or torn-down one has nothing left to ask with, so those reload
+        // as they always did.
+        window.hnStrictHoldsClock = function () {
+            return state.armed && !state.teardown && !state.banned;
+        };
+
+        // A countdown reached the end it was given and is holding at zero.
+        // Ask now rather than on the next beat; several countdowns on one page
+        // reach zero together and need only one question.
+        var lastEndCheck = 0;
+        $(document).on('hn:countdown-ended', function () {
+            if (!window.hnStrictHoldsClock()) return;
+            if (Date.now() - lastEndCheck < 5000) return;
+            lastEndCheck = Date.now();
+            beat();
         });
 
         window.addEventListener('beforeunload', function (e) {
@@ -772,6 +945,36 @@
         }
     }
 
+    /*
+     * "Back to my problem" on the contest tabs. The IDE remembers which problem
+     * was open (per contest, for this tab only); the other contest screens point
+     * the link there, or at the first problem before any was opened.
+     */
+    var lastIDEKey = 'hn-strict:last-ide:' + config.key;
+
+    function rememberIDE() {
+        if (!onIDEPage()) return;
+        try {
+            window.sessionStorage.setItem(lastIDEKey, window.location.pathname);
+        } catch (e) { /* storage unavailable: fall back to the first problem */ }
+    }
+
+    function refreshBackLink() {
+        var link = document.getElementById('strict-back-ide');
+        if (!link || state.teardown) return;
+        var target = null;
+        try {
+            target = window.sessionStorage.getItem(lastIDEKey);
+        } catch (e) { /* ignore */ }
+        if (!target || !isIDEUrl(target) || !isAllowedUrl(target)) {
+            var first = (config.problemCodes || [])[0];
+            target = first ? idePrefix + encodeURIComponent(first) : null;
+        }
+        if (!target) return;
+        link.setAttribute('href', target);
+        link.style.display = '';
+    }
+
     var screenGeneration = 0;
     var screenUrl = window.location.href;
 
@@ -787,6 +990,7 @@
                 if (!applied || generation !== screenGeneration) return;
                 window.history.replaceState(null, '', href);
                 screenUrl = window.location.href;
+                rememberIDE();
             }).catch(failed);
             return;
         }
@@ -794,7 +998,11 @@
             fromHistory: fromHistory,
             accepts: acceptContestScreen,
             onError: failed,
-            onReady: function () { screenUrl = window.location.href; }
+            onReady: function () {
+                screenUrl = window.location.href;
+                rememberIDE();
+                refreshBackLink();
+            }
         });
     }
 
@@ -832,6 +1040,8 @@
         }
 
         bindEvents();
+        rememberIDE();
+        refreshBackLink();
 
         if (fullscreenElement()) {
             if (state.armed) {

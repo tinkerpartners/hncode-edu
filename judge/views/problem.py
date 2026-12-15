@@ -1346,6 +1346,11 @@ def problem_submit(request, problem, submission=None):
             return redirect
 
     if request.method == "POST":
+        # Read before validation: the form consumes the upload (and removes it
+        # from request.FILES) while cleaning.
+        sent_file = "source_file" in request.FILES or bool(
+            request.POST.get("uploaded_file_key")
+        )
         form = ProblemSubmitForm(
             request.POST,
             request.FILES,
@@ -1451,6 +1456,21 @@ def problem_submit(request, problem, submission=None):
                     if is_strict_live(profile.current_contest):
                         ok, reason = strict_session_ok(profile.current_contest)
                         if not ok:
+                            if is_async:
+                                return _async_submit_error(403, reason)
+                            return generic_message(
+                                request,
+                                _("Proctored session required"),
+                                reason,
+                                status=403,
+                            )
+                        # Loading code from a file is pasting by another name.
+                        # Only a file-only language (output-only, Scratch),
+                        # whose submission *is* a file, may still send one.
+                        if sent_file and not form.submits_a_file():
+                            reason = _(
+                                "Loading code from a file is disabled in this contest."
+                            )
                             if is_async:
                                 return _async_submit_error(403, reason)
                             return generic_message(

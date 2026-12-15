@@ -67,7 +67,7 @@ Người đọc bấm "Chạy" → <iframe sandbox="allow-scripts"
 endpoint xem trước, django-reversion và nhật ký admin cho audit, hệ quyền Django,
 cách tải-khi-cần của KaTeX, `content-description.scss`.
 
-Không thêm dependency. Một migration additive (`0307_content_widget`: tạo bảng
+Không thêm dependency. Một migration additive (`0308_content_widget`: tạo bảng
 `judge_contentwidget`).
 
 ## 3. File thay đổi
@@ -77,7 +77,7 @@ Không thêm dependency. Một migration additive (`0307_content_widget`: tạo 
 | `judge/markdown.py` | profile, chế độ HTML, fence `svg`/`widget`, placeholder có nonce, thuộc tính CSS flex/grid; `render_content_html()` dùng chung |
 | `judge/jinja2/markdown/__init__.py` | filter nhận `profile` |
 | `judge/models/content_widget.py`, `judge/models/__init__.py` | model `ContentWidget` (+ reversion) |
-| `judge/migrations/0307_content_widget.py` | tạo bảng |
+| `judge/migrations/0308_content_widget.py` | tạo bảng |
 | `judge/admin/content_widget.py`, `judge/admin/__init__.py` | admin: soạn, xem thử sandbox, duyệt, tắt/bật |
 | `judge/views/content_widget.py`, `dmoj/urls.py` | endpoint `/content-widget/<slug>/<rev>/` |
 | `resources/content-widget.js` | loader click-to-run, nhận `resize` có kiểm tra |
@@ -203,7 +203,7 @@ và loader).
 
 ## 6. Security gate: checklist trước khi bật `CONTENT_WIDGETS_ENABLED`
 
-1. Deploy nhánh lên staging, chạy `migrate` (0307).
+1. Deploy nhánh lên staging, chạy `migrate` (0308).
 2. Xác nhận reverse proxy **không** ghi đè/bỏ header `Content-Security-Policy`
    của `/content-widget/...` và không cache chung route này
    (`curl -I https://<host>/content-widget/<slug>/<rev>/`).
@@ -261,9 +261,8 @@ vẫn hoạt động bình thường khi cờ tắt.
   tiền tố cho `id` do người dùng viết, bỏ `name` ngoài `input`).
 - `msgfmt --check` báo lỗi plural ở dòng 7992 của `django.po`: có sẵn trên
   `origin/main`, không do V1; biên dịch thường vẫn đạt.
-- **Migration `0307`** trùng số với PR #207 (`0307_profile_lock_display_name`).
-  PR nào merge sau phải đổi migration của mình thành `0308` phụ thuộc vào
-  `0307` kia (chưa áp dụng ở đâu ngoài DB test).
+- **Migration**: PR #207 merge trước với `0307_profile_lock_display_name`, nên
+  migration của PR này đã đổi thành `0308_content_widget`, phụ thuộc vào `0307` đó.
 - Các endpoint xem trước (`judge/views/preview.py`) không yêu cầu đăng nhập: có
   từ trước, ngoài phạm vi; profile `basic` của xem trước bình luận không chạy
   phần xử lý mới.
