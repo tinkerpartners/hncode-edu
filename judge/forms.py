@@ -860,7 +860,7 @@ class OrganizationBlogForm(ModelForm):
         }
         if HeavyPreviewPageDownWidget is not None:
             widgets["content"] = HeavyPreviewPageDownWidget(
-                preview=reverse_lazy("organization_preview")
+                preview=reverse_lazy("blog_preview")
             )
 
     def __init__(self, *args, **kwargs):
@@ -902,7 +902,7 @@ class OrganizationAdminBlogForm(OrganizationBlogForm):
         }
         if HeavyPreviewPageDownWidget is not None:
             widgets["content"] = HeavyPreviewPageDownWidget(
-                preview=reverse_lazy("organization_preview")
+                preview=reverse_lazy("blog_preview")
             )
 
     def __init__(self, *args, is_admin=False, **kwargs):

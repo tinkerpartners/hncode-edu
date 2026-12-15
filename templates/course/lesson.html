@@ -41,7 +41,7 @@
   </div>
   <h3 class="course-content-title">{{_("Content")}}</h3>
   <div>
-    {{ lesson.content|markdown|reference|str|safe }}
+    {{ lesson.content|markdown(profile="rich")|reference|str|safe }}
   </div>
   {% if lesson_quizzes %}
     <h2 style="margin: 1em 0 0.2em"><i class="fa fa-fw fa-list-alt"></i>{{ _("Quizzes") }}</h2>

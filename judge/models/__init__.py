@@ -40,6 +40,7 @@ from judge.models.problem import (
     ProblemPointsVote,
 )
 from judge.models.solution_share import SolutionShareLink
+from judge.models.content_widget import ContentWidget
 from judge.models.problem_data import (
     CHECKERS,
     CSV_CHECKER_KEYS,
@@ -179,4 +180,5 @@ revisions.register(QuizQuestionAssignment)
 revisions.register(CourseLessonQuiz)
 revisions.register(QuizAttempt)
 revisions.register(QuizAnswer)
+revisions.register(ContentWidget)
 del revisions

@@ -121,7 +121,7 @@
           <div class="blog-description">
             <div class="summary content-description">
               {% cache 86400 'solution_content' solution.id %}
-                {{ solution.content|markdown(lazy_load=True)|reference|str|safe }}
+                {{ solution.content|markdown(lazy_load=True, profile="rich")|reference|str|safe }}
               {% endcache %}
             </div>
             <div class="show-more"> {{_("...More")}} </div>
@@ -159,7 +159,7 @@
           </h2>
           <div class="blog-description">
             <div class="summary content-description">
-              {{ post.content|markdown(lazy_load=True)|reference|str|safe }}
+              {{ post.content|markdown(lazy_load=True, profile="rich")|reference|str|safe }}
             </div>
             <div class="show-more"> {{_("...More")}} </div>
           </div>

@@ -11,5 +11,5 @@
 
 {% block body %}
   {# markdown() already wraps its output in .md-typeset.content-description #}
-  {{ flatpage.content|markdown|reference|str|safe }}
+  {{ flatpage.content|markdown(profile="rich")|reference|str|safe }}
 {% endblock %}

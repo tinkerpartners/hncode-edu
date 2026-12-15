@@ -316,3 +316,94 @@ a.view-pdf {
 details summary {
     cursor: pointer;
 }
+
+// Content system V1 (docs/content/) -------------------------------------------
+
+// ```svg figures are shown as <img src="data:image/svg+xml">. Most authored
+// diagrams assume a white page, so give them one in dark mode too.
+.content-description figure.md-svg {
+    margin: 1em 0;
+    text-align: center;
+
+    img {
+        max-width: 100%;
+        height: auto;
+        background: #fff;
+        border-radius: 4px;
+        padding: 4px;
+    }
+}
+
+.content-description .md-svg-error,
+.content-description .content-widget-missing {
+    padding: 0.5em 0.75em;
+    border: 1px dashed #c33;
+    border-radius: 4px;
+    color: #c33;
+    font-size: 0.9em;
+}
+
+.content-description .content-widget {
+    margin: 1em 0;
+    border: 1px solid rgba(127, 127, 127, 0.35);
+    border-radius: 6px;
+    overflow: hidden;
+
+    .content-widget-bar {
+        display: flex;
+        align-items: center;
+        gap: 0.75em;
+        padding: 0.4em 0.75em;
+        background: rgba(127, 127, 127, 0.08);
+        border-bottom: 1px solid rgba(127, 127, 127, 0.25);
+        font-size: 0.9em;
+    }
+
+    .content-widget-run {
+        cursor: pointer;
+        padding: 0.25em 0.9em;
+        border: 1px solid rgba(127, 127, 127, 0.5);
+        border-radius: 4px;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+    }
+
+    .content-widget-title {
+        opacity: 0.8;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .content-widget-fallback {
+        padding: 0 0.75em;
+    }
+
+    .content-widget-caption {
+        font-style: italic;
+        opacity: 0.8;
+    }
+
+    .content-widget-frame {
+        display: block;
+        width: 100%;
+        border: 0;
+        background: #fff;
+    }
+
+    &.content-widget-running .content-widget-fallback {
+        display: none;
+    }
+}
+
+@media print {
+    .content-description .content-widget-bar,
+    .content-description .content-widget-frame {
+        display: none;
+    }
+
+    .content-description .content-widget .content-widget-fallback {
+        display: block !important;
+    }
+}
