@@ -33,9 +33,10 @@ class StrictEventEndpointTest(StrictContestMixin, TestCase):
             content_type="application/json",
         )
 
-    def test_anonymous_is_redirected_to_login(self):
+    def test_anonymous_gets_a_login_required_response(self):
         response = self.post(ContestViolationLog.FOCUS_LOST)
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json(), {"ok": False, "state": "login_required"})
 
     def test_get_is_rejected(self):
         self.join()
@@ -226,6 +227,28 @@ class StrictHeartbeatTest(StrictContestMixin, TestCase):
         self.assertLess(
             timezone.now() - participation.strict_last_seen, timedelta(seconds=30)
         )
+
+    def test_heartbeat_after_reset_reports_unarmed_without_keeping_it_alive(self):
+        participation = self.join()
+        self.login()
+        participation.reset_strict_session()
+
+        response = self.beat()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()["armed"])
+        participation.refresh_from_db()
+        self.assertIsNone(participation.strict_last_seen)
+
+    def test_heartbeat_after_logout_reports_login_required(self):
+        self.join()
+        self.login()
+        self.client.logout()
+
+        response = self.beat()
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json(), {"ok": False, "state": "login_required"})
 
     def test_heartbeat_carries_the_current_end_time(self):
         # An open strict tab cannot be reloaded to pick up an extension, so the

@@ -38,6 +38,7 @@ class ContestViolationLog(models.Model):
     SESSION_END = "session_end"
     AUTO_LOCK = "auto_lock"
     ADMIN_UNLOCK = "admin_unlock"
+    ADMIN_RESET_COUNTER = "admin_reset_counter"
 
     ACTIONS = (
         (SESSION_START, _("Session started")),
@@ -58,6 +59,7 @@ class ContestViolationLog(models.Model):
         (SESSION_END, _("Session ended")),
         (AUTO_LOCK, _("Locked out automatically")),
         (ADMIN_UNLOCK, _("Unlocked by an administrator")),
+        (ADMIN_RESET_COUNTER, _("Violation counter reset by an administrator")),
     )
 
     CLIENT_ACTIONS = frozenset(
@@ -85,6 +87,7 @@ class ContestViolationLog(models.Model):
             SESSION_END,
             AUTO_LOCK,
             ADMIN_UNLOCK,
+            ADMIN_RESET_COUNTER,
         )
     )
 

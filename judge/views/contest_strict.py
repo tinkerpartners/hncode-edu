@@ -12,9 +12,9 @@ import json
 from datetime import timedelta
 
 from django.conf import settings
-from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.cache import cache
+from django.db import transaction
 from django.db.models import Count, Max, F, Q
 from django.http import Http404, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404
@@ -60,6 +60,7 @@ NONCE_TTL = 60
 HEARTBEAT_WRITE_THROTTLE = 10
 
 INACTIVE = {"ok": False, "state": "inactive"}
+LOGIN_REQUIRED = {"ok": False, "state": "login_required"}
 
 
 def _resolve(request, key):
@@ -114,9 +115,11 @@ def _payload(request):
 
 
 @ratelimit(key="user", rate=settings.RL_STRICT_EVENT)
-@login_required
 @require_POST
 def contest_strict_event(request, contest):
+    if not request.user.is_authenticated:
+        return JsonResponse(LOGIN_REQUIRED, status=401)
+
     resolved = _resolve(request, contest)
     if resolved is None:
         return _inactive_response(request, contest)
@@ -213,9 +216,11 @@ def contest_strict_event(request, contest):
 
 
 @ratelimit(key="user", rate=settings.RL_STRICT_HEARTBEAT)
-@login_required
 @require_POST
 def contest_strict_heartbeat(request, contest):
+    if not request.user.is_authenticated:
+        return JsonResponse(LOGIN_REQUIRED, status=401)
+
     resolved = _resolve(request, contest)
     if resolved is None:
         return _inactive_response(request, contest)
@@ -229,9 +234,11 @@ def contest_strict_heartbeat(request, contest):
                 redirect=reverse("contest_view", args=(_contest.key,)),
             )
         )
-    if participation.strict_locked_at is not None:
-        # The locked page polls here to notice the unlock; it must not keep the
-        # session alive meanwhile.
+    if (
+        participation.strict_locked_at is not None
+        or participation.strict_armed_at is None
+    ):
+        # Polling can observe a lock or reset without keeping the session alive.
         return JsonResponse(
             dict(strict_state(participation), ok=True, interval=HEARTBEAT_INTERVAL)
         )
@@ -399,12 +406,21 @@ class ContestViolationList(
 
 
 class ContestStrictUnban(ContestStrictAdminMixin, SingleObjectMixin, View):
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
         self.object = self.get_object()
+        log_url = reverse("contest_strict_violations", args=(self.object.key,))
         try:
-            participation = self.object.users.get(pk=request.POST.get("participation"))
+            participation = self.object.users.select_for_update().get(
+                pk=request.POST.get("participation")
+            )
         except ContestParticipation.DoesNotExist:
             raise Http404()
+
+        if request.POST.get("operation") == "reset_counter" and (
+            participation.strict_locked_at is not None or participation.is_disqualified
+        ):
+            return HttpResponseRedirect(log_url)
 
         reason = request.POST.get("reason", "")
         if (
@@ -413,15 +429,11 @@ class ContestStrictUnban(ContestStrictAdminMixin, SingleObjectMixin, View):
         ):
             # A18: the usual case now -- let a locked-out contestant back in.
             unlock_participation(participation, request.profile, reason)
-        else:
+        elif participation.is_disqualified:
             # set_disqualified(False) is what clears banned_users *and* resets
             # the strict counter, so the participant does not come back already
             # at the limit.
-            if participation.is_disqualified:
-                participation.set_disqualified(False)
-            else:
-                participation.reset_strict_session()
-
+            participation.set_disqualified(False)
             ContestViolationLog.log_action(
                 participation,
                 ContestViolationLog.ADMIN_UNBAN,
@@ -429,6 +441,16 @@ class ContestStrictUnban(ContestStrictAdminMixin, SingleObjectMixin, View):
                 is_automated=False,
                 moderator=request.profile,
             )
-        return HttpResponseRedirect(
-            reverse("contest_strict_violations", args=(self.object.key,))
-        )
+        else:
+            # The "Reset counter" button is also available during an active
+            # fullscreen session. Preserve its current arm and heartbeat.
+            participation.strict_violations = 0
+            participation.save(update_fields=["strict_violations"])
+            ContestViolationLog.log_action(
+                participation,
+                ContestViolationLog.ADMIN_RESET_COUNTER,
+                detail=reason,
+                is_automated=False,
+                moderator=request.profile,
+            )
+        return HttpResponseRedirect(log_url)
