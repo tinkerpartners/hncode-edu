@@ -990,7 +990,7 @@ cohort, rather than restarting at rank one.
 Changes what patches 11 and 12 built:
 - `CourseList.get_queryset` filters by every `?tag=` and orders the Featured / All /
   Join tabs by `featured_order` (0 = unnumbered, last, by name), or by the chosen
-  exam's `CourseTagOrder` rows. My Courses stays newest first. Upstream ordered by
+  exam's `CourseTagOrder` rows. My Courses uses each member's own order. Upstream ordered by
   `-id`; do not put it back for those three tabs.
 - Cards no longer show `about` or tags. The bar shows only exam chips; other chosen
   tags (divisions, old `region-` links) appear as removable filter chips under it.
@@ -1002,8 +1002,20 @@ Changes what patches 11 and 12 built:
   something in it, sets `request.course_lesson_id`.
 - Arrange mode (`?sort=1`, superuser or `judge.order_courses`, not `change_course`)
   lists up to `MAX_SORTED_COURSES` (500) on one page and warns when more exist.
-  Saving renumbers in steps of 10; under a division filter `_merge` only swaps the
+  Saving renumbers in steps of 10; under a division filter `merge_order` only swaps the
   courses on screen.
+- My Courses has its own Arrange mode for every member, and a hide button. Both are stored on
+  the enrolment (`CourseRole.is_hidden_in_list`, `list_position`, migration `0311`) by
+  `judge/utils/course_my_list.py` and only change `?tab=my`; access, grades and other lists
+  never read them. Leaving a course deletes them, so joining again shows it. Courses joined
+  since the last save come first.
+- Hiding is separate from the bookmark: students bookmark courses they are studying, and those
+  must not disappear.
+- Small cards are a cookie (`course_list_compact`), not `localStorage`: the server needs it to
+  put 24 instead of 9 courses on a page. A page past the end shows the last page.
+- The Search box is beside the list from 800px up and below it on narrower screens, so My
+  Courses has two Arrange links and shows one: an icon there, or a button above the list.
+- The group course list skips `CourseList.get()`, so none of these three apply there.
 
 **Traps:**
 - `CourseTagOrder` is a plain model, not a `through` for `Course.tags`: admin

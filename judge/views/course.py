@@ -71,6 +71,13 @@ from judge.models.submission import (
     best_submission_order_annotations,
 )
 from judge.utils.course_resume import pick_resume_lesson
+from judge.utils.course_my_list import (
+    filter_my_courses,
+    order_my_courses,
+    reset_my_course_order,
+    save_my_course_order,
+    set_course_hidden,
+)
 from judge.utils.course_order import (
     MAX_SORTED_COURSES,
     can_order_courses,
@@ -566,6 +573,9 @@ class CoursePermissionMixin:
 CHIP_COLORS = 10
 # How long the Featured tab shows each exam before moving to the next.
 FEATURED_AUTOPLAY_MS = 5000
+# Set by course-list.js on the viewer's device; the server reads it to fit more
+# of the smaller cards on a page.
+COMPACT_COOKIE = "course_list_compact"
 
 
 class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
@@ -573,12 +583,17 @@ class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
     template_name = "course/list.html"
     # 9 = a full 3x3 grid at the desktop breakpoint
     paginate_by = 9
+    # Without covers, eight rows take about the height of three.
+    compact_paginate_by = 24
     context_object_name = "courses"
     # Views built on this list that pick their own courses turn the tag filter off.
     tag_filtering = True
     selected_tags = ()
     exam = None
     sorting = False
+    my_list = False
+    show_hidden = False
+    compact = False
 
     def get(self, request, *args, **kwargs):
         default_tab = "my" if request.user.is_authenticated else "joinable"
@@ -593,20 +608,44 @@ class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
         )[:8]
         self.selected_tags = list(CourseTag.objects.filter(slug__in=self.tag_slugs))
         self.exam = exam_tag(self.selected_tags)
-        self.sorting = (
-            request.GET.get("sort") == "1"
-            and self.tag_filtering
-            and self.current_tab in self.ORDERED_TABS
-            and can_order_courses(request.user)
-        )
+        self.compact = request.COOKIES.get(COMPACT_COOKIE) == "1"
+        self.my_list = self.current_tab == "my" and request.user.is_authenticated
+        self.show_hidden = self.my_list and request.GET.get("hidden") == "1"
+        self.sorting = request.GET.get("sort") == "1" and self.can_arrange()
         return super().get(request, *args, **kwargs)
 
-    # Tabs listed in the admins' order; My Courses keeps newest first.
+    # Tabs listed in the admins' order; My Courses has each member's own.
     ORDERED_TABS = ("featured", "all", "joinable")
+
+    def can_arrange(self):
+        if self.my_list:
+            return not self.show_hidden
+        return (
+            self.tag_filtering
+            and self.current_tab in self.ORDERED_TABS
+            and can_order_courses(self.request.user)
+        )
 
     def get_paginate_by(self, queryset):
         # Arranging needs every course of the list on one page.
-        return MAX_SORTED_COURSES if self.sorting else self.paginate_by
+        if self.sorting:
+            return MAX_SORTED_COURSES
+        return self.compact_paginate_by if self.compact else self.paginate_by
+
+    def paginate_queryset(self, queryset, page_size):
+        try:
+            return super().paginate_queryset(queryset, page_size)
+        except Http404:
+            # The list got shorter than an open page or a shared link: a course
+            # was hidden, or this device fits more cards on a page.
+            page = str(
+                self.kwargs.get(self.page_kwarg)
+                or self.request.GET.get(self.page_kwarg)
+            )
+            if not page.isdecimal() or int(page) < 1:
+                raise
+            self.kwargs[self.page_kwarg] = "last"
+            return super().paginate_queryset(queryset, page_size)
 
     def get_queryset(self):
         queryset = self.base_queryset()
@@ -614,6 +653,8 @@ class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
             queryset = queryset.filter(tags=tag)
         if self.current_tab in self.ORDERED_TABS:
             queryset = order_courses(queryset, self.exam)
+        elif self.my_list:
+            queryset = order_my_courses(queryset, self.request.profile)
         else:
             queryset = queryset.order_by("-id")
         return queryset.prefetch_related("organizations")
@@ -625,7 +666,9 @@ class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
         if self.current_tab == "my":
             if not profile:
                 return Course.objects.none()
-            queryset = Course.get_user_courses(profile)
+            queryset = filter_my_courses(
+                Course.get_user_courses(profile), profile, hidden=self.show_hidden
+            )
 
             # Apply role filter only for "my" courses tab
             if self.role_filter:
@@ -670,6 +713,8 @@ class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
             params["search"] = self.search_query
         if self.role_filter:
             params["role_filter"] = self.role_filter
+        if self.show_hidden:
+            params["hidden"] = "1"
         if tag_slugs:
             params["tag"] = list(tag_slugs)
         params.update(extra)
@@ -757,11 +802,28 @@ class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
         tag_slugs = [tag.slug for tag in self.selected_tags]
         context["tag_query"] = urlencode({"tag": tag_slugs}, doseq=True)
         context["sorting"] = self.sorting
+        context["compact"] = self.compact
+        context["my_list"] = self.my_list
+        context["show_hidden"] = self.show_hidden
+        if self.my_list:
+            context["hidden_count"] = filter_my_courses(
+                Course.get_user_courses(self.request.profile),
+                self.request.profile,
+                hidden=True,
+            ).count()
+        paginator = context.get("paginator")
+        # Page sizes differ, so switching reloads the list when it has more
+        # courses than the smaller page holds.
+        context["compact_reload_url"] = (
+            self.list_url(*tag_slugs)
+            if not self.sorting and paginator and paginator.count > self.paginate_by
+            else ""
+        )
         context["can_sort"] = (
             not self.sorting
-            and self.tag_filtering
-            and self.current_tab in self.ORDERED_TABS
-            and can_order_courses(self.request.user)
+            and self.can_arrange()
+            # A member with one course has nothing to arrange.
+            and not (self.my_list and paginator and paginator.count < 2)
         )
         if context["can_sort"] or self.sorting:
             context["sort_url"] = self.list_url(*tag_slugs, sort="1")
@@ -817,6 +879,8 @@ class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
             url_params["search"] = self.search_query
         if self.role_filter:
             url_params["role_filter"] = self.role_filter
+        if self.show_hidden:
+            url_params["hidden"] = "1"
         if self.selected_tags:
             url_params["tag"] = [tag.slug for tag in self.selected_tags]
 
@@ -837,6 +901,68 @@ class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
         return context
 
 
+def redirect_to_course_list(request):
+    """Back to the list the form came from."""
+    target = request.POST.get("next", "")
+    if not url_has_allowed_host_and_scheme(
+        target,
+        allowed_hosts={request.get_host()},
+        require_https=request.is_secure(),
+    ):
+        target = reverse("course_list")
+    return HttpResponseRedirect(target)
+
+
+def posted_course_ids(request):
+    """The arranged course ids, or None when the form is not usable."""
+    try:
+        course_ids = [int(raw) for raw in request.POST.getlist("course")]
+    except ValueError:
+        return None
+    if not course_ids or len(course_ids) > MAX_SORTED_COURSES:
+        return None
+    return course_ids
+
+
+class MyCourseOrderSave(LoginRequiredMixin, View):
+    """Save, or clear, the order a member arranged on their My Courses list."""
+
+    http_method_names = ["post"]
+
+    def post(self, request):
+        if request.POST.get("action") == "reset":
+            reset_my_course_order(request.profile)
+            messages.success(request, _("Your courses are listed newest first again."))
+            return redirect_to_course_list(request)
+        course_ids = posted_course_ids(request)
+        if course_ids is None:
+            return HttpResponseBadRequest()
+        save_my_course_order(request.profile, course_ids)
+        messages.success(request, _("The course order has been saved."))
+        return redirect_to_course_list(request)
+
+
+class CourseMyList(LoginRequiredMixin, View):
+    """Hide a course from the member's My Courses list, or show it again."""
+
+    http_method_names = ["post"]
+
+    def post(self, request, slug):
+        action = request.POST.get("action")
+        if action not in ("hide", "show"):
+            return HttpResponseBadRequest()
+        course = get_object_or_404(Course, slug=slug)
+        if not set_course_hidden(request.profile, course, action == "hide"):
+            raise Http404()
+        message = (
+            _("%(course)s is hidden from My Courses. You are still in the course.")
+            if action == "hide"
+            else _("%(course)s is back in My Courses.")
+        )
+        messages.success(request, message % {"course": course.name})
+        return redirect_to_course_list(request)
+
+
 class CourseOrderSave(View):
     """Save the order an admin arranged on the course list, in one go."""
 
@@ -845,11 +971,8 @@ class CourseOrderSave(View):
     def post(self, request):
         if not can_order_courses(request.user):
             raise PermissionDenied()
-        try:
-            course_ids = [int(raw) for raw in request.POST.getlist("course")]
-        except ValueError:
-            return HttpResponseBadRequest()
-        if not course_ids or len(course_ids) > MAX_SORTED_COURSES:
+        course_ids = posted_course_ids(request)
+        if course_ids is None:
             return HttpResponseBadRequest()
         exam = None
         if request.POST.get("exam"):
@@ -858,15 +981,7 @@ class CourseOrderSave(View):
             )
         save_course_order(course_ids, exam)
         messages.success(request, _("The course order has been saved."))
-
-        target = request.POST.get("next", "")
-        if not url_has_allowed_host_and_scheme(
-            target,
-            allowed_hosts={request.get_host()},
-            require_https=request.is_secure(),
-        ):
-            target = reverse("course_list")
-        return HttpResponseRedirect(target)
+        return redirect_to_course_list(request)
 
 
 class CourseAdd(CoursePermissionMixin, LoginRequiredMixin, TitleMixin, CreateView):
