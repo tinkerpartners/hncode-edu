@@ -27,6 +27,23 @@ test('Run uses the current token for an account-bound IDE form', () => {
     assert.equal(context.csrfToken(), 'rendered-token');
 });
 
+test('submit forms renew their token only when bound to an account', () => {
+    let cookie = 'renewed-token';
+    const context = vm.createContext({$: {cookie: () => cookie}});
+    vm.runInContext(sourceFunction('templates/problem/submit-form-media-js.html', 'refreshSubmitToken'), context);
+    const form = bound => ({elements: {
+        csrfmiddlewaretoken: {value: 'rendered-token'}, ...(bound && {ide_profile: {value: '3'}}),
+    }});
+    const refreshed = target => {
+        context.refreshSubmitToken(target);
+        return target.elements.csrfmiddlewaretoken.value;
+    };
+    assert.equal(refreshed(form(true)), 'renewed-token');
+    assert.equal(refreshed(form(false)), 'rendered-token');
+    cookie = undefined;
+    assert.equal(refreshed(form(true)), 'rendered-token');
+});
+
 test('async Submit replaces an old token only on account-bound IDE forms', async () => {
     const bodies = [];
     const context = vm.createContext({
