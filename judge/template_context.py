@@ -77,6 +77,7 @@ def strict_contest(request):
         "name": contest.name,
         "eventUrl": reverse("contest_strict_event", args=(contest.key,)),
         "heartbeatUrl": reverse("contest_strict_heartbeat", args=(contest.key,)),
+        "loginUrl": reverse("auth_login"),
         "contestUrl": reverse("contest_view", args=(contest.key,)),
         "problemsUrl": reverse("contest_problems", args=(contest.key,)),
         "heartbeatInterval": HEARTBEAT_INTERVAL,

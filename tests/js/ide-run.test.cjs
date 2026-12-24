@@ -328,7 +328,7 @@ test('Strict still records lost focus while an approved navigation is pending', 
     assert.deepEqual(events, [['focus_lost', 'window blurred']]);
 });
 
-test('confirmation survives backgrounding and a stale heartbeat response', () => {
+test('a stale response does not clear a warning, but a current heartbeat can reset the count', () => {
     const notices = [];
     let total;
     const context = vm.createContext({
@@ -338,6 +338,7 @@ test('confirmation survives backgrounding and a stale heartbeat response', () =>
         $violationAlert: {
             find: () => ({text: value => { total = value; }}),
             show: () => notices.push(total),
+            hide: () => notices.push('hidden'),
         },
         violationAlertTimer: null,
         window: {clearTimeout() {}, setTimeout() {}},
@@ -353,4 +354,62 @@ test('confirmation survives backgrounding and a stale heartbeat response', () =>
     context.resumeFocus();
     assert.equal(context.state.violations, 1);
     assert.deepEqual(notices, ['1 / 3']);
+    context.applyState({ok: true, violations: 0}, true);
+    assert.equal(context.state.violations, 0);
+    assert.deepEqual(notices, ['1 / 3', 'hidden']);
+});
+
+test('an open Strict IDE prompts for re-arming only on a current heartbeat', () => {
+    const replies = [], prompts = [];
+    const state = {armed: true, armAttempt: 1, violations: 2};
+    const context = vm.createContext({
+        state, config: {}, gettext: message => message,
+        document: {hidden: false, hasFocus: () => true},
+        $: {ajax: () => ({done(fn) { replies.push(fn); return this; }, fail() {}})},
+        $arm: {find: () => ({text() {}})},
+        csrfToken() {}, fullscreenElement() { return {}; }, resumeFocus() {},
+        applyState() {}, handleLoginRequired() {}, stopHeartbeat() {}, stopCountdown() {},
+        updateOverlayCounts() {}, showArm(message) { prompts.push(message); },
+    });
+    vm.runInContext(sourceFunction('resources/contest-strict.js', 'beat'), context);
+    const unarmed = {ok: true, armed: false, violations: 0};
+
+    context.beat();
+    state.armAttempt++;
+    replies[0](unarmed);
+    assert.equal(state.armed, true);
+    assert.equal(prompts.length, 0);
+
+    context.beat();
+    replies[1](unarmed);
+    assert.equal(state.armed, false);
+    assert.equal(state.violations, 0);
+    assert.match(prompts[0], /proctored session was reset/);
+});
+
+test('Strict expiry prompts only for an explicit loss of authentication', () => {
+    const state = {}, buttons = {}, changes = [];
+    const button = {
+        off() { return this; },
+        text() { return this; },
+        on(_event, fn) { buttons.login = fn; },
+    };
+    const context = vm.createContext({
+        URL, state, lockPollTimer: null, config: {loginUrl: '/accounts/login/'},
+        window: {clearInterval() {}, location: new URL('https://exam.test/contest/exam/ide/a')},
+        gettext: message => message,
+        $arm: {find: () => button}, teardown() { state.teardown = true; },
+        showArm(message) { changes.push(message); },
+    });
+    vm.runInContext(sourceFunction('resources/contest-strict.js', 'handleLoginRequired'), context);
+    context.handleLoginRequired({status: 503});
+    context.handleLoginRequired({status: 403, responseJSON: {state: 'login_required'}});
+    assert.equal(changes.length, 0);
+    context.handleLoginRequired({status: 401, responseJSON: {state: 'login_required'}});
+    assert.equal(state.teardown, true);
+    assert.equal(changes.length, 1);
+    assert.equal(context.window.location.pathname, '/contest/exam/ide/a');
+    buttons.login();
+    assert.equal(context.window.location.pathname, '/accounts/login/');
+    assert.equal(context.window.location.searchParams.get('next'), '/contest/exam/ide/a');
 });

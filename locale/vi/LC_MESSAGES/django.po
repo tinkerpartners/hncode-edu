@@ -15695,6 +15695,9 @@ msgstr "Tự động bị khóa"
 msgid "Unlocked by an administrator"
 msgstr "Được quản trị viên mở khóa"
 
+msgid "Violation counter reset by an administrator"
+msgstr "Quản trị viên đã đặt lại bộ đếm vi phạm"
+
 #: judge/models/contest_strict.py:116
 msgid "detail"
 msgstr "chi tiết"

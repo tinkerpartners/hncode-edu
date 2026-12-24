@@ -90,6 +90,9 @@
                 <form action="{{ url('contest_strict_unban', contest.key) }}" method="post">
                   {% csrf_token %}
                   <input type="hidden" name="participation" value="{{ row.participation.id }}">
+                  {% if not row.participation.is_disqualified and not row.participation.strict_locked_at %}
+                    <input type="hidden" name="operation" value="reset_counter">
+                  {% endif %}
                   {% if row.participation.strict_locked_at and not row.participation.is_disqualified %}
                     <input type="text" name="reason" maxlength="200"
                            placeholder="{{ _('Reason (logged)') }}" style="width: 10em;">

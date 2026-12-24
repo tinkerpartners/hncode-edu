@@ -115,15 +115,43 @@ class ViolationTabTest(StrictContestMixin, TestCase):
         self.assertEqual(entry.detail, "wifi")
         self.assertFalse(entry.is_automated)
 
-    def test_resetting_an_undisqualified_participant_clears_the_counter(self):
+    def test_resetting_the_counter_does_not_interrupt_an_active_session(self):
         participation = self.join()
         record_violation(participation, ContestViolationLog.FOCUS_LOST)
+        armed_at = participation.strict_armed_at
+        last_seen = participation.strict_last_seen
         self.login(self.author)
 
-        self.client.post(self.unban_url, {"participation": participation.id})
+        response = self.client.post(
+            self.unban_url,
+            {"participation": participation.id, "operation": "reset_counter"},
+        )
 
+        self.assertEqual(response.status_code, 302)
         participation.refresh_from_db()
         self.assertEqual(participation.strict_violations, 0)
+        self.assertEqual(participation.strict_armed_at, armed_at)
+        self.assertEqual(participation.strict_last_seen, last_seen)
+        entry = participation.violations.get(
+            action=ContestViolationLog.ADMIN_RESET_COUNTER
+        )
+        self.assertEqual(entry.moderator, self.author)
+
+    def test_a_stale_reset_counter_button_does_not_unlock_a_participant(self):
+        participation = self.join()
+        for _ in range(3):
+            record_violation(participation, ContestViolationLog.FOCUS_LOST)
+        self.login(self.author)
+
+        response = self.client.post(
+            self.unban_url,
+            {"participation": participation.id, "operation": "reset_counter"},
+        )
+
+        self.assertEqual(response.status_code, 302)
+        participation.refresh_from_db()
+        self.assertIsNotNone(participation.strict_locked_at)
+        self.assertEqual(participation.strict_violations, 3)
 
 
 @override_settings(LANGUAGE_CODE="en")
