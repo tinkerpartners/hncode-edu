@@ -96,11 +96,12 @@
           submissionDetails: {{ _('Submission #%(id)s', id='%(id)s')|tojson }},
           unavailableDetails: {{ _('Could not load the submission details.')|tojson }},
           sessionExpired: {{ _('Your session has expired. Log in again (your code is kept here).')|tojson }},
+          otherAccount: {{ _('This IDE tab belongs to another account. Open the IDE again before sending code.')|tojson }},
           samplesFound: {{ _('Test cases were filled in from the statement\'s examples.')|tojson }}
         }
       };
     </script>
-    <script src="{{ static('ide.js') }}?v=20261203strict"></script>
+    <script src="{{ static('ide.js') }}?v=20261224csrf"></script>
   {% endif %}
 {% endblock %}
 
@@ -256,6 +257,7 @@
                 enctype="multipart/form-data" class="hn-ide-form"
                 data-async="1" data-event-url="{{ EVENT_DAEMON_LOCATION or '' }}">
             {% csrf_token %}
+            <input type="hidden" name="ide_profile" value="{{ request.profile.id }}">
             {% include "problem/library-mock-session.html" %}
             <div class="hn-editor-toolbar">
               {% if not no_judges %}

@@ -47,7 +47,7 @@ from judge.utils.contest_strict import is_strict_live, strict_session_ok
 from judge.utils.hidden_results import (
     mark_hidden_result_submissions,
 )
-from judge.views.problem import ProblemDetail
+from judge.views.problem import ProblemDetail, ide_account_error
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
@@ -420,6 +420,9 @@ def _sweep(run):
 def problem_run(request, problem):
     if not run_enabled():
         return _json_error(403, _("Running code is turned off on this site."))
+    account_error = ide_account_error(request)
+    if account_error:
+        return _json_error(409, account_error)
     problem = get_object_or_404(Problem, code=problem)
     if not problem.is_accessible_by(request.user):
         return _json_error(404, _("No such problem."))

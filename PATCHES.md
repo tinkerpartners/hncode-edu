@@ -942,6 +942,11 @@ cohort, rather than restarting at rank one.
   proctored-session gate. This deliberately expands the old strict-only IDE route.
 - Submit uses Any judge by default, including for editors; the selector is hidden while
   server validation remains for existing callers.
+- The IDE form carries `ide_profile`, the account it was rendered for. Run and Submit use
+  the current CSRF cookie, so signing in again in another tab does not break an open IDE;
+  the server answers 409 when `ide_profile` is not the signed-in account. The in-place
+  switch and the problem-status refresh ignore pages rendered for another account. Never
+  use the renewed token without sending `ide_profile`.
 - In-place switches invalidate pending Run creation/polls. Only the latest problem switch
   may update the page or URL. Custom cases and I/O preferences include the user's draft
   scope; old unscoped keys are not imported on shared computers.

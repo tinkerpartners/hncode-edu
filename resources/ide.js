@@ -71,7 +71,11 @@
 
   function csrfToken() {
     var input = document.querySelector('#problem_submit input[name=csrfmiddlewaretoken]');
-    return input ? input.value : '';
+    if (!input) return '';
+    if (input.form.elements.ide_profile && $.cookie) {
+      return $.cookie('csrftoken') || input.value;
+    }
+    return input.value;
   }
 
   function isFileOnly() {
@@ -911,7 +915,10 @@
     var generation = ++runGeneration;
     var ed = editor();
     var data = new FormData();
+    var form = $id('problem_submit');
+    var profile = form && form.elements.ide_profile;
     data.append('csrfmiddlewaretoken', csrfToken());
+    if (profile) data.append('ide_profile', profile.value);
     data.append('language', $('#id_language').val());
     data.append('source', ed ? ed.getSession().getValue() : $('#id_source').val());
     data.append('cases', JSON.stringify(cases.map(function (c) {
@@ -1029,6 +1036,17 @@
     detailTrigger = null;
   });
 
+  // Another tab may have signed in as someone else since this page was opened.
+  // Pages fetched after that belong to them: their drafts and results must not
+  // be mixed into this tab. A page without the form says nothing either way.
+  function isOtherAccount(doc) {
+    var mine = $id('problem_submit');
+    var theirs = doc.getElementById('problem_submit');
+    mine = mine && mine.elements.ide_profile;
+    theirs = theirs && theirs.elements.ide_profile;
+    return !!(mine && theirs && mine.value !== theirs.value);
+  }
+
   function updateProblemNavigation(payload) {
     if (payload.graded && payload.id === detailId) loadSubmissionDetails();
     if (!payload.graded || navigationResults[payload.id] || !$id('ide-problem-nav')) return;
@@ -1043,7 +1061,7 @@
         if (refresh !== navigationRefresh) return;
         var doc = new DOMParser().parseFromString(html, 'text/html');
         var nav = $id('ide-problem-nav');
-        if (!nav) return;
+        if (!nav || isOtherAccount(doc)) return;
         nav.querySelectorAll('[data-problem]').forEach(function (chip) {
           var other = Array.from(doc.querySelectorAll('#ide-problem-nav [data-problem]')).find(function (item) {
             return item.dataset.problem === chip.dataset.problem;
@@ -1166,6 +1184,12 @@
       var doc = new DOMParser().parseFromString(html, 'text/html');
       var next = doc.getElementById('hn-ide');
       if (!next || !next.getAttribute('data-config')) throw new Error('not an IDE page');
+      if (isOtherAccount(doc)) {
+        var notice = $id('ide-submit-error');
+        if (notice) notice.textContent = T.otherAccount;
+        showConsoleTab('submit');
+        throw new Error('another account');
+      }
 
       readCaseFields();
       saveCases();
