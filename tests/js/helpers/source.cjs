@@ -13,4 +13,15 @@ function sourceFunction(file, name) {
     assert.ok(oneLine || multiple, `Missing source body ${name}`);
     return (oneLine || multiple)[0];
 }
-module.exports = {sourceFunction};
+
+// A function inside a Jinja template. Translated strings become their message
+// IDs, as on the English page; any other tag would need a real render.
+function templateFunction(file, name) {
+    const source = sourceFunction(file, name).replace(
+        /\{\{\s*_\('([^'\\]*)'\)\s*(?:\|\s*escapejs\s*)?\}\}/g,
+        (_tag, message) => message,
+    );
+    assert.doesNotMatch(source, /\{\{|\{%|\{#/, `Unrendered template tag in ${name}`);
+    return source;
+}
+module.exports = {sourceFunction, templateFunction};

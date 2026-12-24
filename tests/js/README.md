@@ -8,6 +8,8 @@ node --test tests/js/*.test.cjs
 
 Không cần npm package. Test chạy các hàm thật từ `resources/common.js` và
 `templates/contest/media-js.html` trong VM với transport/DOM fake tối thiểu.
+Chuỗi dịch `{{ _('...') }}` trong mẫu được thay bằng msgid tiếng Anh; hàm có thẻ
+Jinja khác thì test báo lỗi rõ thay vì chạy mã chưa dựng.
 Các callback được chủ động trả sai thứ tự hoặc sau abort để kiểm tra chống
 ghi đè, giữ draft trước điều hướng, polling, lỗi mạng và dọn trạng thái busy.
 IDE tests chạy các hàm thật trong `resources/ide.js`: tạo Run/poll/JSON đến trễ

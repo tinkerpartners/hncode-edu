@@ -1,14 +1,14 @@
-name: Lint
+name: Checks
 
 on:
-  # Trigger the workflow on push or pull request,
-  # but only for the main branch
   push:
     branches:
-      - master
+      - main
+  # Every pull request, including one stacked on another branch.
   pull_request:
-    branches:
-      - master
+
+permissions:
+  contents: read
 
 jobs:
   run-linters:
@@ -17,20 +17,42 @@ jobs:
 
     steps:
       - name: Check out Git repository
-        uses: actions/checkout@v2
+        uses: actions/checkout@v4
+        with:
+          # The merge commit and its parents, for the list of changed files.
+          fetch-depth: 2
 
       - name: Set up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
+      # Same versions as .pre-commit-config.yaml.
       - name: Install Python dependencies
-        run: pip install black ruff
-
-      - name: Run linters
-        uses: wearerequired/lint-action@v2
-        with:
-          black: true
+        run: pip install black==26.3.1 ruff==0.9.4
 
       - name: Run ruff
         run: ruff check .
+
+      # Older files are not all formatted, so only the changed ones are checked.
+      - name: Run black on changed files
+        if: github.event_name == 'pull_request'
+        run: >
+          git diff -z --name-only --diff-filter=d HEAD^1 HEAD -- '*.py'
+          | xargs -0 --no-run-if-empty black --check --diff
+
+  js-tests:
+    name: Run JavaScript tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out Git repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Run tests
+        run: node --test tests/js/*.test.cjs
