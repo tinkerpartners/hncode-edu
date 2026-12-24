@@ -20,10 +20,23 @@ class SortableFormset {
   }
 
   init() {
+    this.hideDeletedRows();
     this.initSortable();
     this.initAddRow();
     this.initRemoveRow();
     this.updateRowNumbers();
+  }
+
+  // A form that comes back with errors still has its removed rows ticked for
+  // deletion. Keep them hidden, or they would look kept and then vanish on save.
+  hideDeletedRows() {
+    if (!this.tbody) return;
+    this.tbody.querySelectorAll('.sortable-row:not(.sortable-template)').forEach((row) => {
+      const deleteCheckbox = row.querySelector('input[name$="-DELETE"]');
+      if (!deleteCheckbox || !deleteCheckbox.checked) return;
+      row.style.display = 'none';
+      row.classList.add('sortable-deleted');
+    });
   }
 
   initSortable() {
