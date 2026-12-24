@@ -2017,7 +2017,8 @@ $chip-colors: #e53935, #fb8c00, #43a047, #00897b, #1e88e5, #3949ab, #8e24aa, #d8
     }
 }
 
-// Small cards: no cover, one line of teachers, and the footer without its rule.
+// Small cards: no cover. The title has the whole width, and the hide and save
+// buttons share the teacher's line, which is rarely full.
 .course-list-page.is-compact {
     .course-list {
         gap: 0.6em;
@@ -2025,6 +2026,14 @@ $chip-colors: #e53935, #fb8c00, #43a047, #00897b, #1e88e5, #3949ab, #8e24aa, #d8
     }
 
     .course-item {
+        display: grid;
+        grid-template:
+            "sort sort" auto
+            "title title" auto
+            "meta actions" auto
+            "progress progress" 1fr
+            "footer footer" auto / minmax(0, 1fr) auto;
+        align-items: center;
         margin: 0;
         padding: 0.7em 0.8em;
 
@@ -2033,8 +2042,15 @@ $chip-colors: #e53935, #fb8c00, #43a047, #00897b, #1e88e5, #3949ab, #8e24aa, #d8
         }
     }
 
+    // Their children are placed on the card's grid.
+    .course-cover,
+    .course-card-body {
+        display: contents;
+    }
+
     .course-image,
-    .course-card-ribbon {
+    .course-card-ribbon,
+    .course-card-meta-item + .course-card-meta-item {
         display: none;
     }
 
@@ -2043,65 +2059,55 @@ $chip-colors: #e53935, #fb8c00, #43a047, #00897b, #1e88e5, #3949ab, #8e24aa, #d8
         display: inline-flex;
     }
 
-    // The buttons move from the cover to the corner of the card.
-    .course-cover {
-        position: static;
-    }
-
-    .course-cover-actions {
-        inset-block-start: 0.5em;
-        inset-inline-end: 0.5em;
-        gap: 2px;
-    }
-
-    .course-interest-button {
-        border-color: transparent;
-        background: transparent;
-        box-shadow: none;
-    }
-
-    @media (pointer: fine) {
-        .course-interest-button {
-            inline-size: 1.9rem;
-            block-size: 1.9rem;
-            font-size: 0.85rem;
-        }
-    }
-
-    .course-card-body {
-        gap: 6px;
-        padding: 0;
+    .course-sort-controls {
+        grid-area: sort;
     }
 
     .course-card-title {
+        grid-area: title;
+        -webkit-line-clamp: 3;
         min-height: 0;
-        padding-inline-end: 4.4rem;
     }
 
-    @media (pointer: coarse) {
-        .course-card-title {
-            min-height: 2.75rem;
-            padding-inline-end: 5.9rem;
+    .course-card-meta {
+        grid-area: meta;
+        min-width: 0;
+    }
+
+    .course-cover-actions {
+        grid-area: actions;
+        position: static;
+        gap: 0;
+        margin-inline: 6px -6px;
+    }
+
+    .course-interest-button {
+        inline-size: 1.75rem;
+        block-size: 1.75rem;
+        border-color: transparent;
+        background: transparent;
+        box-shadow: none;
+        font-size: 0.85rem;
+
+        &:hover {
+            background: rgba(127, 127, 127, 0.15);
+        }
+
+        @media (pointer: coarse) {
+            inline-size: 2.75rem;
+            block-size: 2.25rem;
+            font-size: 1rem;
         }
     }
 
-    // The position box has the corner while arranging.
-    .course-list.is-sorting {
-        .course-cover-actions {
-            display: none;
-        }
-
-        .course-card-title {
-            min-height: 0;
-            padding-inline-end: 0;
-        }
-    }
-
-    .course-card-meta-item + .course-card-meta-item {
-        display: none;
+    .course-card-progress {
+        grid-area: progress;
+        align-self: start;
     }
 
     .course-card-footer {
+        grid-area: footer;
+        margin-top: 6px;
         padding-top: 0;
         border-top: 0;
     }
