@@ -157,9 +157,16 @@
                 {% else %}
                   {% include "course/card-status.html" %}
                 {% endif %}
-                <a href="{{ url('course_detail', course.slug) }}" class="course-card-open" aria-label="{{ _('Open %(course)s', course=course.name) }}">
-                  {{ _('Go to course') }} <i class="fa fa-arrow-right" aria-hidden="true"></i>
-                </a>
+                {% if progress and progress['percentage'] < 100 %}
+                  {% set resume_label = _('Continue learning') if progress['achieved_points'] or course.id in started_course_ids else _('Start learning') %}
+                  <a href="{{ url('course_continue', course.slug) }}" class="course-card-open" aria-label="{{ resume_label }}: {{ course.name }}">
+                    {{ resume_label }} <i class="fa fa-arrow-right" aria-hidden="true"></i>
+                  </a>
+                {% else %}
+                  <a href="{{ url('course_detail', course.slug) }}" class="course-card-open" aria-label="{{ _('Open %(course)s', course=course.name) }}">
+                    {{ _('Go to course') }} <i class="fa fa-arrow-right" aria-hidden="true"></i>
+                  </a>
+                {% endif %}
               </div>
             </div>
           </div>

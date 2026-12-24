@@ -474,6 +474,14 @@ class CourseVisit(models.Model):
     profile = models.ForeignKey(Profile, on_delete=models.CASCADE)
     course = models.ForeignKey(Course, on_delete=models.CASCADE)
     last_visit_time = models.DateTimeField(default=timezone.now)
+    # The lesson opened last, for "Continue learning".
+    last_lesson = models.ForeignKey(
+        "CourseLesson",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
 
     class Meta:
         constraints = [
@@ -489,18 +497,26 @@ class CourseVisit(models.Model):
         ]
 
     @classmethod
-    def record(cls, profile_id, course_id):
+    def record(cls, profile_id, course_id, lesson_id=None):
         visits = cls.objects.filter(profile_id=profile_id).order_by(
             "-last_visit_time", "-pk"
         )
-        if visits.values_list("course_id", flat=True).first() == course_id:
+        latest = visits.values_list("course_id", "last_lesson_id").first()
+        if (
+            latest
+            and latest[0] == course_id
+            and (lesson_id is None or latest[1] == lesson_id)
+        ):
             return
+        values = {"last_visit_time": timezone.now()}
+        if lesson_id is not None:
+            values["last_lesson_id"] = lesson_id
         try:
             with transaction.atomic():
                 cls.objects.update_or_create(
                     profile_id=profile_id,
                     course_id=course_id,
-                    defaults={"last_visit_time": timezone.now},
+                    defaults=values,
                 )
         except IntegrityError:
             # Two concurrent first visits (tabs, prefetch) race on the unique

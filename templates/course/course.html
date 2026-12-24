@@ -1,7 +1,7 @@
 {% extends "course/base.html" %}
 
 {% block two_col_media %}
-  <link rel="stylesheet" href="{{ static('course.css') }}?v=20261201a">
+  <link rel="stylesheet" href="{{ static('course.css') }}?v=20261224a">
   {% include "course/card-actions-style.html" %}
 {% endblock %}
 
@@ -25,6 +25,16 @@
     </div>
     {% if course.access_paused %}
       <p role="status">{{ _('This course is hidden from students. You are viewing it as a manager.') }}</p>
+    {% endif %}
+
+    {% if resume %}
+      <div class="course-resume">
+        <a href="{{ url('course_lesson_detail', course.slug, resume.lesson.id) }}" class="action-btn">
+          <i class="fa fa-play" aria-hidden="true"></i>
+          {{ _('Continue learning') if resume.is_started else _('Start learning') }}
+        </a>
+        <span class="course-resume-lesson">{{ resume.lesson.title }}</span>
+      </div>
     {% endif %}
 
     {% if user_role == 'ST' %}
