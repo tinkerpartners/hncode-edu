@@ -28,11 +28,23 @@
           {% endfor %}
         ];
 
-      // Update JSON textarea from current data
-        function updateJsonTextarea() {
-          var jsonData = currentPrereqs.map(function(p) {
+      // Lesson orders on this page. The JSON editor refers to lessons by order,
+      // so the server refuses its rows once the lessons have been rearranged.
+        var seenOrders = {
+          {% for lesson in lessons %}
+            "{{ lesson.id }}": {{ lesson.order }}{% if not loop.last %},{% endif %}
+          {% endfor %}
+        };
+
+        function currentRows() {
+          return currentPrereqs.map(function(p) {
             return [p.source, p.target, p.percentage];
           });
+        }
+
+      // Update JSON textarea from current data
+        function updateJsonTextarea() {
+          var jsonData = currentRows();
         // Format as compact single-line per item: [[0, 1, 70], [1, 2, 60]]
           var formatted = '[\n' + jsonData.map(function(item) {
             return '  ' + JSON.stringify(item);
@@ -100,6 +112,8 @@
           var formData = {
             'action': 'bulk_update_prereqs',
             'prerequisites_json': JSON.stringify(result.data),
+            'seen_orders': JSON.stringify(seenOrders),
+            'seen_prerequisites': JSON.stringify(currentRows()),
             'csrfmiddlewaretoken': $('input[name=csrfmiddlewaretoken]').val()
           };
 
@@ -225,13 +239,15 @@
           $('#save-all-btn').toggle(hasNewRows);
         }
 
+        function selectedOrder($row, selector) {
+          return parseInt($row.find(selector + ' option:selected').data('order'));
+        }
+
       // Validate all new rows
         function validateNewRows() {
           var hasError = false;
           $('.new-prereq-row').each(function() {
-            var source = parseInt($(this).find('.new-source-order').val());
-            var target = parseInt($(this).find('.new-target-order').val());
-            if (source >= target) {
+            if (selectedOrder($(this), '.new-source-lesson') >= selectedOrder($(this), '.new-target-lesson')) {
               hasError = true;
             }
           });
@@ -246,19 +262,20 @@
         }
 
       // Validate on select change
-        $(document).on('change', '.new-source-order, .new-target-order', validateNewRows);
+        $(document).on('change', '.new-source-lesson, .new-target-lesson', validateNewRows);
 
-      // Save all new rows
+      // Save the new rows only, by lesson ID: this page may be older than the
+      // current lesson order, or than prerequisites added by someone else.
         $('#save-all-btn').on('click', function() {
           var newPrereqs = [];
           var hasError = false;
 
           $('.new-prereq-row').each(function() {
-            var source = parseInt($(this).find('.new-source-order').val());
-            var target = parseInt($(this).find('.new-target-order').val());
+            var source = parseInt($(this).find('.new-source-lesson').val());
+            var target = parseInt($(this).find('.new-target-lesson').val());
             var pct = parseFloat($(this).find('.new-percentage').val());
 
-            if (source >= target) {
+            if (selectedOrder($(this), '.new-source-lesson') >= selectedOrder($(this), '.new-target-lesson')) {
               hasError = true;
               return;
             }
@@ -274,14 +291,9 @@
             return;
           }
 
-        // Get existing prerequisites and merge with new ones
-          var allPrereqs = currentPrereqs.map(function(p) {
-            return [p.source, p.target, p.percentage];
-          }).concat(newPrereqs);
-
           var formData = {
-            'action': 'bulk_update_prereqs',
-            'prerequisites_json': JSON.stringify(allPrereqs),
+            'action': 'add_prereqs',
+            'prerequisites_json': JSON.stringify(newPrereqs),
             'csrfmiddlewaretoken': $('input[name=csrfmiddlewaretoken]').val()
           };
 
@@ -450,17 +462,17 @@
         <template id="new-row-template">
           <tr class="new-prereq-row add-row">
             <td>
-              <select class="new-source-order">
+              <select class="new-source-lesson">
                 {% for lesson in lessons %}
-                  <option value="{{ lesson.order }}">{{ lesson.order }}. {{ lesson.title }}</option>
+                  <option value="{{ lesson.id }}" data-order="{{ lesson.order }}">{{ lesson.order }}. {{ lesson.title }}</option>
                 {% endfor %}
               </select>
             </td>
             <td class="prereq-arrow"><i class="fa fa-arrow-right"></i></td>
             <td>
-              <select class="new-target-order">
+              <select class="new-target-lesson">
                 {% for lesson in lessons %}
-                  <option value="{{ lesson.order }}" {% if loop.index > 1 %}selected{% endif %}>{{ lesson.order }}. {{ lesson.title }}</option>
+                  <option value="{{ lesson.id }}" data-order="{{ lesson.order }}" {% if loop.index > 1 %}selected{% endif %}>{{ lesson.order }}. {{ lesson.title }}</option>
                 {% endfor %}
               </select>
             </td>

@@ -9576,6 +9576,21 @@ msgstr ""
 "Chưa lưu: bài \"%(target)s\" yêu cầu học \"%(source)s\" trước nên phải đứng sau "
 "bài đó. Hãy sửa điều kiện mở khóa trước."
 
+msgid "The prerequisites have changed. Reload the page and try again."
+msgstr "Điều kiện mở khóa đã thay đổi. Hãy tải lại trang rồi thử lại."
+
+#, python-format
+msgid "Item %(num)s: this course has no lesson with order %(lesson)s."
+msgstr "Mục %(num)s: khóa học không có bài nào ở thứ tự %(lesson)s."
+
+#, python-format
+msgid ""
+"The prerequisite in item %(num)s already exists. Reload the page and change "
+"its percentage in the table."
+msgstr ""
+"Điều kiện trong mục %(num)s đã có. Hãy tải lại trang rồi sửa phần trăm trong "
+"bảng."
+
 msgid "Nothing was saved. Please fix the errors below."
 msgstr "Chưa lưu thay đổi nào. Vui lòng sửa các lỗi bên dưới."
 

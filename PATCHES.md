@@ -1023,6 +1023,11 @@ Changes what patches 11 and 12 built:
   through `reorder_lessons()`: it moves prerequisites with their lessons in one transaction,
   drops ones that point at deleted lessons, and refuses an order that puts a lesson before one
   it requires. The lesson editor ignores its hidden `order` field for the same reason.
+- The Prerequisites tab adds rows by lesson ID (`add_prereqs`) and sends only the new ones.
+  The JSON editor still works with orders and replaces everything, so it also posts the lesson
+  orders and prerequisites its page was showing, and `replace_prerequisites()` refuses the save
+  if either has changed. Upstream posts the whole table by order, then deletes and recreates it
+  outside a transaction.
 - The lesson editor validates the lesson, its problems and its quizzes before writing any of
   them. Upstream saved the lesson, skipped an invalid problem or quiz formset and redirected
   as if all was saved. An invalid page now comes back with the typed values and the errors.
