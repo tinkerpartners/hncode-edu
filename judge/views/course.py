@@ -60,11 +60,17 @@ from judge.models import (
     Problem,
     Submission,
 )
-from judge.models.course import CourseJoinRequest, RoleInCourse, EDITABLE_ROLES
+from judge.models.course import (
+    CourseJoinRequest,
+    CourseVisit,
+    RoleInCourse,
+    EDITABLE_ROLES,
+)
 from judge.models.submission import (
     BEST_SUBMISSION_ORDER,
     best_submission_order_annotations,
 )
+from judge.utils.course_resume import pick_resume_lesson
 from judge.utils.course_order import (
     MAX_SORTED_COURSES,
     can_order_courses,
@@ -790,6 +796,19 @@ class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
             else {}
         )
 
+        # Of those, the courses where the viewer has opened a lesson.
+        context["started_course_ids"] = (
+            set(
+                CourseVisit.objects.filter(
+                    profile=self.request.profile,
+                    course_id__in=list(context["course_progress"]),
+                    last_lesson__isnull=False,
+                ).values_list("course_id", flat=True)
+            )
+            if context["course_progress"]
+            else set()
+        )
+
         # Build URL parameters for pagination
         url_params = {}
         if self.current_tab:
@@ -1095,6 +1114,81 @@ class CourseAdminMixin(CourseDetailMixin):
         return False
 
 
+def get_student_lessons_progress(lessons, profile, viewer):
+    """One student's progress in each lesson, as listed on the course page."""
+    all_problems = []
+    for lesson in lessons:
+        all_problems.extend(lesson.get_problems())
+
+    # Use bulk functions for single user (still more efficient due to better queries)
+    bulk_problem_points = bulk_max_case_points_per_problem(
+        [profile], all_problems, viewer=viewer
+    )
+    return bulk_calculate_lessons_progress([profile], lessons, bulk_problem_points)[
+        profile
+    ]
+
+
+def refresh_lesson_unlocks(course, course_role):
+    """Lazy recalculation: if the user needs progress recalculation, do it now."""
+    if course_role and course_role.needs_progress_recalculation:
+        from judge.utils.course_prerequisites import update_lesson_unlock_states
+
+        update_lesson_unlock_states(course_role.user, course)
+        course_role.needs_progress_recalculation = False
+        course_role.save(update_fields=["needs_progress_recalculation"])
+
+
+def get_course_resume(course, profile, lessons, lesson_progress, lock_status):
+    """The lesson a student should go on with, or None.
+
+    Returns: {"lesson": CourseLesson, "is_started": bool}
+    """
+    last_lesson_id = (
+        CourseVisit.objects.filter(profile=profile, course=course)
+        .values_list("last_lesson_id", flat=True)
+        .first()
+    )
+    lesson = pick_resume_lesson(lessons, lesson_progress, lock_status, last_lesson_id)
+    if lesson is None:
+        return None
+    return {
+        "lesson": lesson,
+        "is_started": last_lesson_id is not None
+        or any(lesson_progress[row.id]["achieved_points"] > 0 for row in lessons),
+    }
+
+
+class CourseContinue(CourseDetailMixin, View):
+    """Send a student to the lesson they should go on with.
+
+    Course cards link here, so the course list does not have to work out the
+    lesson of every course on it. Without a lesson to open, and for everyone who
+    is not a student, the course page says what can be done.
+    """
+
+    def get(self, request, *args, **kwargs):
+        if self.is_accessible and not self.is_editable:
+            profile = request.profile
+            refresh_lesson_unlocks(
+                self.course,
+                CourseRole.objects.filter(course=self.course, user=profile).first(),
+            )
+            lessons = list(self.course.get_lessons())
+            resume = get_course_resume(
+                self.course,
+                profile,
+                lessons,
+                get_student_lessons_progress(lessons, profile, request.user),
+                get_lesson_lock_status(profile, self.course),
+            )
+            if resume:
+                return redirect(
+                    "course_lesson_detail", self.course.slug, resume["lesson"].id
+                )
+        return redirect("course_detail", self.course.slug)
+
+
 class CourseDetail(CourseDetailMixin, DetailView):
     model = Course
     template_name = "course/course.html"
@@ -1149,19 +1243,12 @@ class CourseDetail(CourseDetailMixin, DetailView):
         lessons = self.course.get_lessons()
         contests = self.course.get_contests()
 
-        # Use bulk functions for single user (still more efficient due to better queries)
-        students = [self.request.profile]
-        all_problems = []
-        for lesson in lessons:
-            all_problems.extend(lesson.get_problems())
-
-        bulk_problem_points = bulk_max_case_points_per_problem(
-            students, all_problems, viewer=self.request.user
+        lesson_progress = get_student_lessons_progress(
+            lessons, self.request.profile, self.request.user
         )
-        lesson_progress_bulk = bulk_calculate_lessons_progress(
-            students, lessons, bulk_problem_points
+        contest_progress_bulk = bulk_calculate_contests_progress(
+            [self.request.profile], contests
         )
-        contest_progress_bulk = bulk_calculate_contests_progress(students, contests)
 
         # Get user's role in the course
         user_role = None
@@ -1175,18 +1262,12 @@ class CourseDetail(CourseDetailMixin, DetailView):
             except CourseRole.DoesNotExist:
                 pass
 
-        # Lazy recalculation: if user needs progress recalculation, do it now
-        if course_role and course_role.needs_progress_recalculation:
-            from judge.utils.course_prerequisites import update_lesson_unlock_states
-
-            update_lesson_unlock_states(self.request.profile, self.course)
-            course_role.needs_progress_recalculation = False
-            course_role.save(update_fields=["needs_progress_recalculation"])
+        refresh_lesson_unlocks(self.course, course_role)
 
         context["title"] = self.course.name
         context["page_type"] = "home"
         context["lessons"] = lessons
-        context["lesson_progress"] = lesson_progress_bulk[self.request.profile]
+        context["lesson_progress"] = lesson_progress
         context["course_contests"] = contests
         context["contest_progress"] = contest_progress_bulk[self.request.profile]
         context["user_role"] = user_role
@@ -1221,6 +1302,13 @@ class CourseDetail(CourseDetailMixin, DetailView):
                         lesson.order
                     ]
             context["lesson_prerequisites_info"] = lesson_prerequisites_info
+            context["resume"] = get_course_resume(
+                self.course,
+                self.request.profile,
+                lessons,
+                lesson_progress,
+                context["lesson_lock_status"],
+            )
 
         return context
 
@@ -1298,6 +1386,7 @@ class CourseLessonDetail(CourseDetailMixin, DetailView):
                     _("This lesson is locked. Complete prerequisites first.")
                 )
 
+            self.request.course_lesson_id = self.lesson.id
             return self.lesson
         except ObjectDoesNotExist:
             raise Http404()
@@ -1418,6 +1507,7 @@ class CourseLessonProblemDetail(ProblemDetail):
                     _("This lesson is locked. Complete prerequisites first.")
                 )
 
+        request.course_lesson_id = self.lesson.id
         return super().dispatch(request, *args, **kwargs)
 
     def get_object(self, queryset=None):

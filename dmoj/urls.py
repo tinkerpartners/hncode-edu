@@ -882,6 +882,11 @@ urlpatterns = [
                     name="course_leave",
                 ),
                 re_path(
+                    r"^/continue$",
+                    course.CourseContinue.as_view(),
+                    name="course_continue",
+                ),
+                re_path(
                     r"^/lesson/(?P<id>\d+)$",
                     course.CourseLessonDetail.as_view(),
                     name="course_lesson_detail",

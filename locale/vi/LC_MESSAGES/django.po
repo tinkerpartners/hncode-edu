@@ -16681,6 +16681,12 @@ msgstr "Kéo, hoặc dùng phím mũi tên"
 msgid "Go to course"
 msgstr "Vào học"
 
+msgid "Continue learning"
+msgstr "Học tiếp"
+
+msgid "Start learning"
+msgstr "Bắt đầu học"
+
 msgid "Open %(course)s"
 msgstr "Vào khoá %(course)s"
 
