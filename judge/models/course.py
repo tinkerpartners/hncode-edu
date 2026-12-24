@@ -392,6 +392,15 @@ class CourseRole(models.Model):
         ),
     )
 
+    # The member's own arrangement of their My Courses list. It lives on the
+    # enrolment, so leaving the course clears it. db_default keeps a process
+    # still running the old code able to enrol people during a deploy.
+    is_hidden_in_list = models.BooleanField(
+        default=False, db_default=False, editable=False
+    )
+    # Empty until the member arranges the list with this course in it.
+    list_position = models.PositiveIntegerField(null=True, blank=True, editable=False)
+
     @classmethod
     def make_role(self, course, user, role):
         userqueryset = CourseRole.objects.filter(course=course, user=user)

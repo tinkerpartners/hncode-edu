@@ -1964,6 +1964,164 @@ $chip-colors: #e53935, #fb8c00, #43a047, #00897b, #1e88e5, #3949ab, #8e24aa, #d8
     }
 }
 
+// Row of list tools: hidden courses, arrange, small cards.
+.course-list-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    margin: 0 0 8px;
+
+    .course-list-toolbar-title {
+        margin: 0 auto 0 0;
+        font-size: 1.1em;
+    }
+}
+
+.course-tool {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 32px;
+    padding: 4px 12px;
+    box-sizing: border-box;
+    border: 1px solid rgba(127, 127, 127, 0.45);
+    border-radius: 8px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.85em;
+    font-weight: 600;
+    text-decoration: none;
+
+    &:hover {
+        background: rgba(127, 127, 127, 0.15);
+        color: inherit;
+    }
+
+    &:focus-visible {
+        outline: 2px solid $theme_color;
+        outline-offset: 2px;
+    }
+
+    &[aria-pressed="true"] {
+        border-color: $theme_color;
+        background: $theme_color;
+        color: #fff;
+    }
+
+    @media (pointer: coarse) {
+        min-height: 44px;
+    }
+}
+
+// Small cards: no cover, one line of teachers, and the footer without its rule.
+.course-list-page.is-compact {
+    .course-list {
+        gap: 0.6em;
+        margin-top: 8px;
+    }
+
+    .course-item {
+        margin: 0;
+        padding: 0.7em 0.8em;
+
+        &:hover {
+            transform: none;
+        }
+    }
+
+    .course-image,
+    .course-card-ribbon {
+        display: none;
+    }
+
+    // Without the ribbon, the footer names a featured course again.
+    .course-card-footer .course-status--featured {
+        display: inline-flex;
+    }
+
+    // The buttons move from the cover to the corner of the card.
+    .course-cover {
+        position: static;
+    }
+
+    .course-cover-actions {
+        inset-block-start: 0.5em;
+        inset-inline-end: 0.5em;
+        gap: 2px;
+    }
+
+    .course-interest-button {
+        border-color: transparent;
+        background: transparent;
+        box-shadow: none;
+    }
+
+    @media (pointer: fine) {
+        .course-interest-button {
+            inline-size: 1.9rem;
+            block-size: 1.9rem;
+            font-size: 0.85rem;
+        }
+    }
+
+    .course-card-body {
+        gap: 6px;
+        padding: 0;
+    }
+
+    .course-card-title {
+        min-height: 0;
+        padding-inline-end: 4.4rem;
+    }
+
+    @media (pointer: coarse) {
+        .course-card-title {
+            min-height: 2.75rem;
+            padding-inline-end: 5.9rem;
+        }
+    }
+
+    // The position box has the corner while arranging.
+    .course-list.is-sorting {
+        .course-cover-actions {
+            display: none;
+        }
+
+        .course-card-title {
+            min-height: 0;
+            padding-inline-end: 0;
+        }
+    }
+
+    .course-card-meta-item + .course-card-meta-item {
+        display: none;
+    }
+
+    .course-card-footer {
+        padding-top: 0;
+        border-top: 0;
+    }
+
+    // Fill the row exactly, whatever the gap.
+    @media (min-width: 800px) {
+        .course-item {
+            flex: 0 0 calc((100% - 1.2em) / 3);
+            max-width: none;
+        }
+    }
+
+    @media (min-width: 480.02px) and (max-width: 799.98px) {
+        .course-item {
+            flex: 0 0 calc((100% - 0.6em) / 2);
+            max-width: none;
+        }
+    }
+}
+
 // Dark mode for the chips: course.css is outside the DarkReader snapshot,
 // so the light theme's darkened text would sit dark on the navy page.
 [data-appearance="dark"] .course-list-page {

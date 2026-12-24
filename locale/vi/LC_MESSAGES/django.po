@@ -17112,3 +17112,50 @@ msgid ""
 msgstr ""
 "Một số username bị trùng (chữ hoa/thường và dấu không làm chúng khác nhau): "
 "%(users)s. Hãy đặt cho mỗi học sinh một username khác rồi tải lên lại."
+
+msgid "Your courses are listed newest first again."
+msgstr "Các khoá học của bạn lại xếp theo thứ tự mới nhất trước."
+
+#, python-format
+msgid "%(course)s is hidden from My Courses. You are still in the course."
+msgstr "Đã ẩn %(course)s khỏi Khóa học của tôi. Bạn vẫn là thành viên của khoá."
+
+#, python-format
+msgid "%(course)s is back in My Courses."
+msgstr "Đã hiện lại %(course)s trong Khóa học của tôi."
+
+msgid "Show in My Courses again"
+msgstr "Hiện lại trong Khóa học của tôi"
+
+msgid "Hide from My Courses"
+msgstr "Ẩn khỏi Khóa học của tôi"
+
+msgid "Hidden courses"
+msgstr "Khoá học đã ẩn"
+
+msgid "Back to My Courses"
+msgstr "Về Khóa học của tôi"
+
+msgid "Small cards without cover images. Remembered on this device."
+msgstr "Thẻ nhỏ, không có ảnh bìa. Được ghi nhớ trên máy này."
+
+msgid "Compact"
+msgstr "Thu gọn"
+
+msgid "Arranging your own list. Only you see this order."
+msgstr "Đang sắp xếp danh sách của riêng bạn. Chỉ bạn thấy thứ tự này."
+
+msgid "Newest first"
+msgstr "Mới nhất trước"
+
+msgid "No hidden courses"
+msgstr "Không có khoá học nào đang ẩn"
+
+msgid "No matching courses"
+msgstr "Không có khoá học nào phù hợp"
+
+msgid "Hidden courses are not searched here."
+msgstr "Khoá học đã ẩn không được tìm ở đây."
+
+msgid "All your courses are hidden"
+msgstr "Mọi khoá học của bạn đều đang ẩn"

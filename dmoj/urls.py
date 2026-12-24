@@ -856,6 +856,11 @@ urlpatterns = [
         r"^courses/order/$", course.CourseOrderSave.as_view(), name="course_list_order"
     ),
     re_path(
+        r"^courses/my/order/$",
+        course.MyCourseOrderSave.as_view(),
+        name="course_my_order",
+    ),
+    re_path(
         r"^course/(?P<slug>[\w-]*)",
         include(
             [
@@ -875,6 +880,11 @@ urlpatterns = [
                     r"^/interest$",
                     course.CourseInterest.as_view(),
                     name="course_interest",
+                ),
+                re_path(
+                    r"^/my-list$",
+                    course.CourseMyList.as_view(),
+                    name="course_my_list",
                 ),
                 re_path(
                     r"^/leave$",
