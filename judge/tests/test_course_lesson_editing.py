@@ -68,7 +68,6 @@ class LessonEditingFixture(TestCase):
     def setUp(self):
         self.client.force_login(self.teacher.user)
 
-
     def require(self, source, target, percentage=100):
         return CourseLessonPrerequisite.objects.create(
             course=self.course,
