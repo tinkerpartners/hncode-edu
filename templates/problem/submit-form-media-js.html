@@ -57,6 +57,16 @@
     } catch (e) { /* storage blocked: nothing to clear */ }
   }
 
+  // Another tab may have signed in since this page was rendered, which renews
+  // the token. The form names its account too, so the server can still refuse
+  // code written under a different one.
+  function refreshSubmitToken(form) {
+    var token = $.cookie && $.cookie('csrftoken');
+    if (token && form.elements.ide_profile && form.elements.csrfmiddlewaretoken) {
+      form.elements.csrfmiddlewaretoken.value = token;
+    }
+  }
+
   // Posts the form: with fetch() where the page asked for it (problem page,
   // IDE), so the user stays on the page; a plain navigation otherwise (the
   // standalone submit page).
@@ -321,6 +331,7 @@
       // }).resize();
 
       $('#problem_submit').submit(function (event) {
+        refreshSubmitToken(this);
         if ($('#id_source').val().length > 65536) {
           alert("{{ _('Your source code must contain at most 65536 characters.') }}");
           event.preventDefault();
@@ -353,7 +364,7 @@
               }
               // Big file: presigned direct upload
               $('#submit-button').prop('disabled', true).val("{{ _('Uploading...') }}");
-              var csrf = $('input[name=csrfmiddlewaretoken]').val();
+              var csrf = $('#problem_submit input[name=csrfmiddlewaretoken]').val();
               $.ajax({
                 url: '/submission/upload-config',
                 method: 'POST',

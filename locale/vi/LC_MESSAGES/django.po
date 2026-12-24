@@ -16069,8 +16069,11 @@ msgstr "Mất kết nối. Kiểm tra mạng rồi thử lại."
 msgid "Your session has expired. Log in again (your code is kept here)."
 msgstr "Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại (mã của bạn vẫn được giữ ở đây)."
 
-msgid "This IDE tab belongs to another account. Open the IDE again before sending code."
-msgstr "Tab IDE này được mở bằng tài khoản khác. Hãy mở lại IDE trước khi gửi mã."
+msgid "This form was opened with another account. Open the problem again before sending code."
+msgstr "Biểu mẫu này được mở bằng tài khoản khác. Hãy mở lại bài trước khi gửi mã."
+
+msgid "Not submitted"
+msgstr "Chưa nộp bài"
 
 msgid "Test cases were filled in from the statement's examples."
 msgstr "Đã lấy test từ ví dụ trong đề bài."

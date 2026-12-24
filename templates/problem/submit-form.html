@@ -40,6 +40,7 @@
         enctype="multipart/form-data"
         {% if submit_form_async %}data-async="1" data-event-url="{{ EVENT_DAEMON_LOCATION or '' }}"{% endif %}>
     {% csrf_token %}
+    <input type="hidden" name="ide_profile" value="{{ request.profile.id }}">
     {% include "problem/library-mock-session.html" %}
     {{ submit_form.non_field_errors() }}
     <div id="submit-wrapper">

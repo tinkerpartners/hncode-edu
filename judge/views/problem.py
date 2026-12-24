@@ -1300,11 +1300,12 @@ def _async_submit_error(status, message, errors=None):
 
 def ide_account_error(request):
     # A renewed CSRF token can belong to a different account in this browser.
-    # An open IDE tab must never send its draft on behalf of that account.
+    # An open IDE or submit form must never send its code on behalf of that
+    # account. `ide_profile` is the account the form was rendered for.
     rendered_profile = request.POST.get("ide_profile")
     if rendered_profile is not None and rendered_profile != str(request.profile.pk):
         return _(
-            "This IDE tab belongs to another account. Open the IDE again before sending code."
+            "This form was opened with another account. Open the problem again before sending code."
         )
     return None
 
@@ -1316,7 +1317,7 @@ def problem_submit(request, problem, submission=None):
     if account_error:
         if is_async:
             return _async_submit_error(409, account_error)
-        return HttpResponse(account_error, status=409)
+        return generic_message(request, _("Not submitted"), account_error, status=409)
     if (
         submission is not None
         and not request.user.has_perm("judge.resubmit_other")
