@@ -11,6 +11,41 @@ function deferred() {
 }
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
+test('Run uses the current token for an account-bound IDE form', () => {
+    const input = {value: 'rendered-token', form: {elements: {ide_profile: {value: '3'}}}};
+    let cookie = 'renewed-token';
+    const context = vm.createContext({
+        document: {querySelector: () => input},
+        $: {cookie: () => cookie},
+    });
+    vm.runInContext(functionSource('csrfToken'), context);
+    assert.equal(context.csrfToken(), 'renewed-token');
+    cookie = undefined;
+    assert.equal(context.csrfToken(), 'rendered-token');
+    cookie = 'renewed-token';
+    delete input.form.elements.ide_profile;
+    assert.equal(context.csrfToken(), 'rendered-token');
+});
+
+test('async Submit replaces an old token only on account-bound IDE forms', async () => {
+    const bodies = [];
+    const context = vm.createContext({
+        FormData: class extends Map { constructor(form) { super(form.fields); } },
+        window: {
+            jQuery: {cookie: () => 'renewed-token'},
+            fetch: async (_url, options) => { bodies.push(options.body); return {ok: false}; },
+        },
+        readJson: async () => ({error: 'refused'}),
+    });
+    vm.runInContext(sourceFunction('resources/submit-tracker.js', 'submit'), context);
+    const form = {action: '/submit', fields: [['csrfmiddlewaretoken', 'rendered-token']]};
+    await context.submit({...form, fields: [...form.fields, ['ide_profile', '3']]});
+    await context.submit(form);
+    assert.equal(bodies[0].get('csrfmiddlewaretoken'), 'renewed-token');
+    assert.equal(bodies[0].get('ide_profile'), '3');
+    assert.equal(bodies[1].get('csrfmiddlewaretoken'), 'rendered-token');
+});
+
 function ide() {
     const requests = [], renders = [], errors = [], timers = new Map();
     let nextTimer = 0;
@@ -56,7 +91,7 @@ function ide() {
         swapLanguages() {}, loadCases() {}, loadIo() {}, renderRecent() {},
     });
     for (const name of ['isCurrentRun', 'invalidateRun', 'pollRun', 'runCode', 'casesKey', 'ioKey',
-        'readProblemConfig', 'applyProblemConfig', 'replaceInner', 'closeSubmissionDetails', 'switchTo']) {
+        'readProblemConfig', 'applyProblemConfig', 'replaceInner', 'closeSubmissionDetails', 'isOtherAccount', 'switchTo']) {
         vm.runInContext(functionSource(name), context);
     }
     function reply(request, payload) {
@@ -173,6 +208,41 @@ test('in-place IDE navigation applies only the latest requested problem', async 
     assert.equal(await second, true);
     h.requests[0].resolve({ok: true, text: () => Promise.resolve(JSON.stringify({problem: 'first', draftScope: 'user:1:first'}))});
     assert.equal(await first, false);
+    assert.equal(h.cfg.problem, 'second');
+});
+
+test('in-place IDE navigation refuses a page rendered for another account', async () => {
+    const h = ide();
+    const form = profile => ({elements: {ide_profile: {value: profile}}});
+    const notice = {textContent: ''}, opened = [];
+    const page = profile => class {
+        parseFromString(html) {
+            return {
+                title: html, querySelector: () => null,
+                getElementById: id => id === 'hn-ide' ? {getAttribute: () => html}
+                    : id === 'problem_submit' ? {...form(profile), getAttribute: () => '/submit'} : null,
+            };
+        }
+    };
+    h.cfg.problem = 'first'; h.cfg.draftScope = 'user:1:first';
+    h.context.T.otherAccount = 'another account';
+    h.context.showConsoleTab = tab => opened.push(tab);
+    h.context.$id = id => id === 'problem_submit' ? {...form('1'), setAttribute() {}}
+        : id === 'ide-submit-error' ? notice : null;
+
+    h.context.DOMParser = page('2');
+    const refused = h.context.switchTo('/second');
+    h.requests[0].resolve({ok: true, text: () => Promise.resolve(JSON.stringify({problem: 'second', draftScope: 'user:2:second'}))});
+    await assert.rejects(refused, /another account/);
+    assert.equal(h.cfg.problem, 'first');
+    assert.equal(h.cfg.draftScope, 'user:1:first');
+    assert.equal(notice.textContent, 'another account');
+    assert.deepEqual(opened, ['submit']);
+
+    h.context.DOMParser = page('1');
+    const allowed = h.context.switchTo('/second');
+    h.requests[1].resolve({ok: true, text: () => Promise.resolve(JSON.stringify({problem: 'second', draftScope: 'user:1:second'}))});
+    assert.equal(await allowed, true);
     assert.equal(h.cfg.problem, 'second');
 });
 

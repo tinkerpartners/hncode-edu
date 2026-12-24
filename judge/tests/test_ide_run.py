@@ -99,7 +99,7 @@ class RunCreateTests(IDEFixture):
 
     def test_run_creates_a_run_and_no_submission(self):
         self.client.force_login(self.user)
-        response = self.post_run()
+        response = self.post_run(ide_profile=self.profile.pk)
         self.assertEqual(response.status_code, 201, response.content)
         payload = response.json()
         run = CodeRun.objects.get(id=payload["id"])
@@ -118,6 +118,13 @@ class RunCreateTests(IDEFixture):
         response = self.post_run()
         self.assertEqual(response.status_code, 302)
         self.assertFalse(CodeRun.objects.exists())
+
+    def test_run_refuses_a_stale_ide_after_switching_accounts(self):
+        self.client.force_login(self.other_user)
+        response = self.post_run(ide_profile=self.profile.pk)
+        self.assertEqual(response.status_code, 409)
+        self.assertFalse(CodeRun.objects.exists())
+        self.judge_run.assert_not_called()
 
     def test_inaccessible_problem_is_404(self):
         Problem.objects.filter(id=self.problem.id).update(is_public=False)
@@ -534,7 +541,7 @@ class AsyncSubmitTests(IDEFixture):
                 "name": "submission-received",
                 "submission-id": packet["submission-id"],
             }
-            response = self.submit()
+            response = self.submit(ide_profile=self.profile.pk)
         self.assertEqual(response.status_code, 201, response.content)
         payload = response.json()
         submission = Submission.objects.get()
@@ -545,6 +552,12 @@ class AsyncSubmitTests(IDEFixture):
         self.assertEqual(payload["problem"]["code"], self.problem.code)
         self.assertFalse(payload["graded"])
         self.assertIn("last_msg", payload)
+
+    def test_submit_refuses_a_stale_ide_after_switching_accounts(self):
+        self.client.force_login(self.other_user)
+        response = self.submit(ide_profile=self.profile.pk)
+        self.assertEqual(response.status_code, 409)
+        self.assertFalse(Submission.objects.exists())
 
     def test_plain_post_still_redirects(self):
         self.client.force_login(self.user)

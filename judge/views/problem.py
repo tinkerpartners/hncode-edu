@@ -1298,9 +1298,25 @@ def _async_submit_error(status, message, errors=None):
     return JsonResponse(payload, status=status)
 
 
+def ide_account_error(request):
+    # A renewed CSRF token can belong to a different account in this browser.
+    # An open IDE tab must never send its draft on behalf of that account.
+    rendered_profile = request.POST.get("ide_profile")
+    if rendered_profile is not None and rendered_profile != str(request.profile.pk):
+        return _(
+            "This IDE tab belongs to another account. Open the IDE again before sending code."
+        )
+    return None
+
+
 @login_required
 def problem_submit(request, problem, submission=None):
     is_async = is_async_submit(request)
+    account_error = ide_account_error(request)
+    if account_error:
+        if is_async:
+            return _async_submit_error(409, account_error)
+        return HttpResponse(account_error, status=409)
     if (
         submission is not None
         and not request.user.has_perm("judge.resubmit_other")
