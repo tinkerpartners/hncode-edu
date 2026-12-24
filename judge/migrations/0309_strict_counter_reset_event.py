@@ -28,7 +28,10 @@ class Migration(migrations.Migration):
                     ("session_end", "Session ended"),
                     ("auto_lock", "Locked out automatically"),
                     ("admin_unlock", "Unlocked by an administrator"),
-                    ("admin_reset_counter", "Violation counter reset by an administrator"),
+                    (
+                        "admin_reset_counter",
+                        "Violation counter reset by an administrator",
+                    ),
                 ],
                 max_length=32,
                 verbose_name="action",
