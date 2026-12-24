@@ -19,7 +19,7 @@
   {% if problem_formset %}{{ problem_formset.media.js }}{% endif %}
   {% if quiz_formset %}{{ quiz_formset.media.js }}{% endif %}
   <script src="{{ static('jquery-ui.min.js') }}"></script>
-  <script src="{{ static('widgets/sortable_formset.js') }}"></script>
+  <script src="{{ static('widgets/sortable_formset.js') }}?v=20261224a"></script>
   {% include "widgets/bulk-problem-points-js.html" %}
   <script>
     $(function() {
@@ -54,10 +54,13 @@
     {% endif %}
 
     <div class="" style=" margin-bottom: 1em">
-      {% if lesson.errors %}
-        <div class="alert alert-danger alert-dismissable">
+      {% if has_form_errors %}
+        <div class="alert alert-danger alert-dismissable" role="alert">
           <a href="#" class="close">x</a>
-          {{_("Please fix below errors")}}
+          {{ _("Nothing was saved. Please fix the errors below.") }}
+          {% for error in form_errors %}
+            <div>{{ error }}</div>
+          {% endfor %}
         </div>
       {% endif %}
       {% for field in lesson_field %}

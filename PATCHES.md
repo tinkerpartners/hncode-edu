@@ -1012,6 +1012,23 @@ Changes what patches 11 and 12 built:
 
 **Conflict risk:** medium in `judge/views/course.py` (`CourseList`) and `course.scss`.
 
+## 36. Lesson order and the lesson editor
+
+**Files:** `judge/utils/course_prerequisites.py` (`reorder_lessons`), `judge/views/course.py`
+(`EditCourseLessonsView`, `EditCourseLessonsViewNewWindow`), `templates/course/edit_lesson.html`,
+`edit_lesson_new_window.html`, `resources/widgets/sortable_formset.js`
+
+- `CourseLessonPrerequisite` refers to lessons by `order`. Upstream renumbers lessons without
+  touching it, so a prerequisite jumps to whichever lesson takes the number. Renumber only
+  through `reorder_lessons()`: it moves prerequisites with their lessons in one transaction,
+  drops ones that point at deleted lessons, and refuses an order that puts a lesson before one
+  it requires. The lesson editor ignores its hidden `order` field for the same reason.
+- The lesson editor validates the lesson, its problems and its quizzes before writing any of
+  them. Upstream saved the lesson, skipped an invalid problem or quiz formset and redirected
+  as if all was saved. An invalid page now comes back with the typed values and the errors.
+
+**Conflict risk:** medium in `judge/views/course.py`.
+
 ## Not patches (recorded so they are not "fixed" again)
 
 - **Admin add-form 403s** on `submission`, `auth/user`, `profile` and `admin/logentry` are **by

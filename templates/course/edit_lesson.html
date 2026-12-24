@@ -308,13 +308,28 @@
 
         if ($list.length === 0) return;
 
+        var savedItems = $list.children('.sortable-item').toArray();
+
+        function renumber() {
+          $list.find('.sortable-item').each(function(index) {
+            $(this).find('.item-order').text((index + 1) + '.');
+          });
+        }
+
+        // The server kept the old order, so the list goes back to it. The text
+        // can contain lesson titles: never insert it as HTML.
+        function showError(message) {
+          $list.append(savedItems);
+          renumber();
+          $status.html('<i class="fa fa-exclamation-triangle"></i> ')
+            .append(document.createTextNode(message)).addClass('error');
+        }
+
         $list.sortable({
           handle: '.drag-handle',
           update: function() {
-          // Update visual order numbers
-            $list.find('.sortable-item').each(function(index) {
-              $(this).find('.item-order').text((index + 1) + '.');
-            });
+            renumber();
+            var newItems = $list.children('.sortable-item').toArray();
 
           // Collect new order
             var orderData = [];
@@ -331,15 +346,16 @@
               'csrfmiddlewaretoken': $('input[name=csrfmiddlewaretoken]').val()
             }, function(response) {
               if (response.success) {
+                savedItems = newItems;
                 $status.html('<i class="fa fa-check"></i> {{ _("Saved") }}').addClass('success');
                 setTimeout(function() {
                   $status.fadeOut();
                 }, 2000);
               } else {
-                $status.html('<i class="fa fa-exclamation-triangle"></i> ' + response.error).addClass('error');
+                showError(response.error);
               }
             }).fail(function() {
-              $status.html('<i class="fa fa-exclamation-triangle"></i> {{ _("Error saving") }}').addClass('error');
+              showError({{ _("Error saving")|tojson }});
             });
           }
         });
