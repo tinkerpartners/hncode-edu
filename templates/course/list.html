@@ -1,7 +1,7 @@
 {% extends "three-column-content.html" %}
 
 {% block three_col_media %}
-  <link rel="stylesheet" href="{{ static('course.css') }}?v=20261225b">
+  <link rel="stylesheet" href="{{ static('course.css') }}?v=20261225c">
   {% include "course/card-actions-style.html" %}
 {% endblock %}
 
@@ -45,6 +45,8 @@
 {% block middle_content %}
   <div class="course-list-page{% if compact %} is-compact{% endif %}">
     {% include "messages.html" %}
+    {# One row on wide screens: exams on the left, list tools on the right. #}
+    <div class="course-list-head{% if not show_hidden %} is-one-row{% endif %}">
     {% include "course/tag_bar.html" %}
     {% if courses or my_list %}
       <div class="course-list-toolbar">
@@ -60,8 +62,9 @@
               <span class="course-chip-count">{{ hidden_count }}</span>
             </a>
           {% endif %}
-          {% if can_sort and courses|length > 1 %}
-            <a href="{{ sort_url }}" class="course-tool">
+          {% if can_sort %}
+            {# Wide screens have it in the Search box, which phones put below the list. #}
+            <a href="{{ sort_url }}" class="course-tool course-tool--narrow">
               <i class="fa fa-sort-amount-down" aria-hidden="true"></i> {{ _('Arrange') }}
             </a>
           {% endif %}
@@ -74,6 +77,7 @@
         {% endif %}
       </div>
     {% endif %}
+    </div>
     {% if sorting and courses %}
       <form class="course-sort-form" method="post" action="{{ url('course_my_order') if my_list else url('course_list_order') }}" data-course-sort-form>
         {% csrf_token %}

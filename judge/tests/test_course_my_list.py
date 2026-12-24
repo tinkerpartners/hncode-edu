@@ -154,6 +154,17 @@ class ArrangeMyCoursesTests(MyCoursesBase):
         self.client.force_login(self.other.user)
         self.assertEqual(self.slugs(), ["c4", "c3", "c2", "c1"])
 
+    def test_arrange_link_needs_two_courses(self):
+        page = self.list()
+        # In the Search box on wide screens, above the list on narrow ones.
+        self.assertContains(page, "course-sort-start--wide")
+        self.assertContains(page, "course-tool--narrow")
+        for slug in ("c1", "c2", "c3"):
+            self.set_hidden(slug)
+        page = self.list()
+        self.assertNotContains(page, "course-sort-start")
+        self.assertNotContains(page, "course-tool--narrow")
+
     def test_shared_lists_still_need_the_permission(self):
         self.assertFalse(self.list(tab="all", sort="1").context["sorting"])
         ids = [course.pk for course in self.courses]

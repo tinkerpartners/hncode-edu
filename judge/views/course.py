@@ -819,7 +819,12 @@ class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
             if not self.sorting and paginator and paginator.count > self.paginate_by
             else ""
         )
-        context["can_sort"] = not self.sorting and self.can_arrange()
+        context["can_sort"] = (
+            not self.sorting
+            and self.can_arrange()
+            # A member with one course has nothing to arrange.
+            and not (self.my_list and paginator and paginator.count < 2)
+        )
         if context["can_sort"] or self.sorting:
             context["sort_url"] = self.list_url(*tag_slugs, sort="1")
             context["unsorted_url"] = self.list_url(*tag_slugs)

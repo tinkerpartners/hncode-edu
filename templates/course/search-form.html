@@ -1,8 +1,8 @@
 <div class="sidebox">
   <h3 class="course-search-title">
     <span><i class="fa fa-search"></i> {{ _('Search') }}</span>
-    {% if can_sort and not my_list %}
-      <a href="{{ sort_url }}" class="course-sort-start" title="{{ _('Arrange') }}" aria-label="{{ _('Arrange') }}">
+    {% if can_sort %}
+      <a href="{{ sort_url }}" class="course-sort-start{% if my_list %} course-sort-start--wide{% endif %}" title="{{ _('Arrange') }}" aria-label="{{ _('Arrange') }}">
         <i class="fa fa-sort-amount-down" aria-hidden="true"></i>
       </a>
     {% endif %}

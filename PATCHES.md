@@ -1013,6 +1013,8 @@ Changes what patches 11 and 12 built:
   must not disappear.
 - Small cards are a cookie (`course_list_compact`), not `localStorage`: the server needs it to
   put 24 instead of 9 courses on a page. A page past the end shows the last page.
+- The Search box is beside the list from 800px up and below it on narrower screens, so My
+  Courses has two Arrange links and shows one: an icon there, or a button above the list.
 - The group course list skips `CourseList.get()`, so none of these three apply there.
 
 **Traps:**

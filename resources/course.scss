@@ -1979,6 +1979,40 @@ $chip-colors: #e53935, #fb8c00, #43a047, #00897b, #1e88e5, #3949ab, #8e24aa, #d8
     }
 }
 
+// From here up the Search box stands beside the list; below, it follows it.
+@media (min-width: 800px) {
+    .course-list-head.is-one-row {
+        display: flex;
+        // The tools drop below when the exams would get too little room.
+        flex-wrap: wrap;
+        align-items: flex-start;
+        gap: 8px 12px;
+        margin-bottom: 8px;
+
+        .course-tagbar {
+            flex: 1 1 320px;
+            min-width: 0;
+            margin: 0;
+        }
+
+        .course-list-toolbar {
+            flex: none;
+            flex-wrap: nowrap;
+            margin: 0 0 0 auto;
+        }
+    }
+
+    .course-tool.course-tool--narrow {
+        display: none;
+    }
+}
+
+@media (max-width: 799.98px) {
+    .course-sort-start.course-sort-start--wide {
+        display: none;
+    }
+}
+
 .course-tool {
     display: inline-flex;
     align-items: center;
