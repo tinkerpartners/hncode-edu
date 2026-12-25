@@ -6,6 +6,7 @@ from django.core.cache import cache
 from django.db import connection
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import translation
 
 from judge.models import (
     Course,
@@ -20,6 +21,7 @@ from judge.models import (
     Profile,
 )
 from judge.tests.strict_helpers import make_group, make_language
+from judge.views.exam_library import fold, short_paper_title
 
 SEED = import_module("judge.migrations.0296_seed_exam_groups")
 
@@ -142,6 +144,56 @@ class ExamGroupTests(TestCase):
         self.assertContains(self.group(self.youth, "bang-c1"), self.c.title)
         # Papers of one group only keep a single address.
         self.assertNotContains(response, "?group=")
+
+    def test_short_titles_drop_what_the_page_already_shows(self):
+        series = ExamSeries(title="Tin học trẻ Toàn quốc")
+        known = {fold("Bảng A"), fold("Khối Siêu cúp")}
+        for title, year, academic, expected in (
+            (
+                "Tin học trẻ Toàn quốc 2026 - Chung kết - Bảng A",
+                2026,
+                False,
+                "Chung kết",
+            ),
+            (
+                "Tin học trẻ Toàn quốc 2020 - Miền Bắc - Bảng C",
+                2020,
+                False,
+                "Miền Bắc - Bảng C",
+            ),
+            (
+                "TIN HOC TRE toàn quốc - Vòng 2 - Năm học 2024-2025 - Ngày 1",
+                2024,
+                True,
+                "Vòng 2 - Ngày 1",
+            ),
+            ("Đề 2024 lần 2024", 2025, False, "Đề 2024 lần 2024"),
+            ("Tin học trẻ Toàn quốc mở rộng 2026", 2026, False, "mở rộng"),
+        ):
+            with self.subTest(title=title):
+                paper = ExamPaper(
+                    series=series, title=title, year=year, academic_year=academic
+                )
+                self.assertEqual(short_paper_title(paper, known), expected)
+        with translation.override("en"):
+            for title in ("Tin học trẻ Toàn quốc 2026 - Khối siêu cúp", "2026"):
+                paper = ExamPaper(
+                    series=series, title=title, year=2026, academic_year=False
+                )
+                self.assertEqual(short_paper_title(paper, known), "2026 paper")
+
+    def test_group_page_keeps_full_titles_that_would_clash(self):
+        exam = self.youth.title
+        final = self.make_paper(
+            self.youth, f"{exam} 2025 - Final - Bảng A", "f", 2025, "Bảng A"
+        )
+        for slug, title in (("x1", f"{exam} 2024 - Bảng A"), ("x2", "2024")):
+            self.make_paper(self.youth, title, slug, 2024, "Bảng A")
+        page = self.group(self.youth, "bang-a").context["page"]
+        titles = {paper.slug: paper.short_title for paper in page}
+        self.assertEqual(titles[final.slug], "Final")
+        self.assertEqual(titles["x1"], f"{exam} 2024 - Bảng A")
+        self.assertEqual(titles["x2"], "2024")
 
     def test_empty_and_unknown_groups(self):
         self.assertEqual(self.group(self.youth, "bang-m1").status_code, 200)

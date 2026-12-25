@@ -322,6 +322,38 @@ def paper_page_title(paper):
     return f"{paper.series.title} · {paper.title}"
 
 
+def short_paper_title(paper, known):
+    """Paper title without the parts the page around it already shows.
+
+    Used under a year heading of one division: "Tin học trẻ 2026 - Chung kết -
+    Bảng A" becomes "Chung kết". ``known`` holds the folded exam, group and
+    division names. The year is left when nothing else tells papers apart.
+    """
+    exam = fold(paper.series.title).split()
+    year = rf"{paper.year}(\s*[-–—/]\s*{paper.year + 1})?"
+    kept = []
+    for part in re.split(r"\s+[-–—·]\s+", paper.title):
+        if fold(part).split()[: len(exam)] == exam:
+            part = " ".join(part.split()[len(exam) :])
+        part = re.sub(rf"(?i)(năm học|năm)?\s*(?<!\d){year}(?!\d)", " ", part)
+        part = " ".join(part.split()).strip(" -–—·,")
+        if part and fold(part) not in known:
+            kept.append(part)
+    return " - ".join(kept) or gettext("%(year)s paper") % {"year": paper.year_label}
+
+
+def set_short_titles(papers, known):
+    """Set ``short_title``, keeping the full title where short ones would clash."""
+    same = defaultdict(list)
+    for paper in papers:
+        paper.short_title = short_paper_title(paper, known)
+        same[paper.year_label, fold(paper.short_title)].append(paper)
+    for rows in same.values():
+        if len(rows) > 1:
+            for paper in rows:
+                paper.short_title = paper.title
+
+
 def paper_search_text(paper):
     values = [
         paper.title,
@@ -617,6 +649,10 @@ def index(request, slug=None, group_slug=None):
     if group:
         papers = group_papers(group, papers)
         group_divisions = {division.name for division in group.divisions.all()}
+        known_names = {fold(name) for name in (group.title, *group_divisions)}
+    by_year = bool(group and len(papers) > 1)
+    if by_year:
+        set_short_titles(papers, known_names)
     for paper in papers:
         paper.link = paper.get_absolute_url()
         if group and sum(bool(group_papers(item, [paper])) for item in groups) > 1:
@@ -759,7 +795,7 @@ def index(request, slug=None, group_slug=None):
             "sections": sections,
             "has_papers": bool(papers),
             "result_count": len(filtered),
-            "by_year": bool(group and len(papers) > 1),
+            "by_year": by_year,
             "base_url": (group or series).get_absolute_url() if series else None,
             "cards": cards,
             "page": page,

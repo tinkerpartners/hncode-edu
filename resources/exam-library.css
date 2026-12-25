@@ -191,7 +191,29 @@
     .exam-paper-mark .exam-button { padding-inline: .55rem; }
     .exam-paper-progress { grid-template-columns: minmax(0, 1fr); gap: .55rem; padding-inline: .7rem; }
     .exam-paper-progress dl { grid-column: 1; grid-row: auto; }
-    .exam-row .exam-actions { width: 100%; }
+    /* Phones: the papers start on the first screen. */
+    .exam-back { min-height: 40px; }
+    .exam-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .2rem .75rem; margin-bottom: .6rem; }
+    .exam-heading > div:first-child { display: contents; }
+    .exam-heading h1 { margin: 0; }
+    .exam-heading p { grid-column: 1 / -1; grid-row: 2; margin: 0; line-height: 1.45; }
+    .exam-heading .exam-actions:empty { display: none; }
+    .exam-group-nav, .exam-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-bottom: .6rem; }
+    .exam-group-nav::-webkit-scrollbar, .exam-tabs::-webkit-scrollbar { display: none; }
+    /* Focus rings are drawn inside: the scrolling row would cut them off. */
+    .exam-library .exam-tabs a { flex: none; outline-offset: -3px; }
+    .exam-toolbar { margin-bottom: .6rem; }
+    .exam-toolbar .exam-filter-fields:has(select:nth-of-type(3)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .exam-library .exam-year { margin: .8rem 0 .4rem; }
+    .exam-row { position: relative; gap: .5rem; padding: .7rem .8rem; }
+    .exam-library .exam-row-info { flex-basis: 100%; }
+    .exam-row:has(form) .exam-row-info > :is(h2, .exam-meta:first-child) { margin-inline-end: 44px; }
+    .exam-row h2 { margin-top: 0; }
+    .exam-progress-line { margin-top: .25rem; }
+    .exam-row .exam-row-actions { width: 100%; }
+    .exam-row .exam-row-actions form { position: absolute; top: .35rem; inset-inline-end: .35rem; }
+    .exam-library .exam-row .exam-icon-button { border-color: transparent; background: none; }
+    .exam-row .exam-row-actions:not(:has(> a)) { display: contents; }
 }
 @media (max-width: 420px) {
     .exam-confirm-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }

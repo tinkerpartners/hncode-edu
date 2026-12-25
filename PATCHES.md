@@ -992,6 +992,10 @@ cohort, rather than restarting at rank one.
 - A mock exam closes when its source lesson or contest changes. The paper admin marks it
   "Cần đồng bộ" and can filter by it.
 - Papers of a divided exam that match no division are listed under the division cards.
+- Under a year heading of a division, `short_paper_title` drops the exam, year and division
+  from the title. The paper page, search results and mock list keep the full title.
+- Up to 600px the division, tab and filter rows are one line each; the first two scroll
+  sideways and `exam-library-filters.js` brings the current item into view.
 
 **Conflict risk:** low; `templates/contest/list.html` only gains a block around the tabs.
 
