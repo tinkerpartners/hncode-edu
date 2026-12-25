@@ -7,6 +7,15 @@
   }
 </style>
 <div class="left-sidebar">
+  {% if strict_contest and request.participation and request.participation.contest_id == contest.id %}
+    {# A proctored contestant cannot just open a new tab back to their code:
+       contest-strict.js points this at the IDE problem they last had open
+       (or the first problem) and reveals it. #}
+    <a class="left-sidebar-item" id="strict-back-ide" href="{{ url('contest_problems', contest.key) }}" style="display: none">
+      <span class="sidebar-icon" aria-hidden="true"><i class="fa fa-arrow-left"></i></span>
+      <span class="sidebar-text">{{ _('Back to my problem') }}</span>
+    </a>
+  {% endif %}
   {% if can_access %}
     {{ make_tab_item('detail', 'fa fa-info-circle', url('contest_view', contest.key), _('Info')) }}
     {% if contest.can_see_problems(request.user) %}

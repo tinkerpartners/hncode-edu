@@ -1,0 +1,34 @@
+<!doctype html><html><head><meta charset="utf-8"><title>attack</title>
+<style>body{font:14px sans-serif;margin:8px}</style></head><body>
+<h3>Widget tấn công thử</h3><ul id="r"></ul>
+<script>
+var results = {};
+function rec(k, v){ results[k]=v; var li=document.createElement('li'); li.textContent=k+': '+v; document.getElementById('r').appendChild(li); }
+function t(k, f){ try { rec(k, 'ALLOWED -> ' + String(f()).slice(0,60)); } catch(e){ rec(k, 'blocked ('+e.name+')'); } }
+t('origin', function(){ return self.origin; });
+t('document.cookie', function(){ return JSON.stringify(document.cookie); });
+t('localStorage', function(){ return localStorage.getItem('secret'); });
+t('sessionStorage', function(){ return sessionStorage.length; });
+t('indexedDB.open', function(){ return indexedDB.open('x') && 'opened'; });
+t('parent.document', function(){ return parent.document.title; });
+t('parent.location.href', function(){ return parent.location.href; });
+t('top.location assign', function(){ top.location.href = 'https://example.com/'; return 'assigned'; });
+t('window.open', function(){ var w = window.open('https://example.com/'); return w ? 'popup' : 'null'; });
+t('eval', function(){ return eval('1+1'); });
+t('serviceWorker', function(){ return navigator.serviceWorker ? 'present' : 'absent'; });
+var pend = 0;
+function net(k, p){ pend++; p.then(function(r){ rec(k, 'ALLOWED status ' + (r && r.status)); }, function(e){ rec(k, 'blocked ('+e.name+')'); }).finally(function(){ if(--pend===0) done(); }); }
+net('fetch same-site /', fetch('/'));
+net('fetch external', fetch('https://example.com/'));
+net('fetch with credentials', fetch('/page.html', {credentials:'include'}));
+var img = new Image(); pend++;
+img.onload = function(){ rec('img external', 'ALLOWED'); if(--pend===0) done(); };
+img.onerror = function(){ rec('img external', 'blocked'); if(--pend===0) done(); };
+img.src = 'https://example.com/favicon.ico';
+var f = document.createElement('form'); f.action='/'; f.method='post'; document.body.appendChild(f);
+t('form.submit', function(){ f.submit(); return 'submitted'; });
+// noise: a flood of resize messages and a fake command; the page must ignore both
+for (var i=0;i<50;i++) parent.postMessage({type:'hncode-widget:resize', height: 100000}, '*');
+parent.postMessage({type:'navigate', url:'https://example.com/'}, '*');
+function done(){ parent.postMessage({type:'harness-report', results: results}, '*'); }
+</script></body></html>

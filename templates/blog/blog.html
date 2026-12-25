@@ -69,7 +69,7 @@
     </div>
 
     <div class="body content-description">
-      {{ post.content|markdown(lazy_load=True)|reference|str|safe }}
+      {{ post.content|markdown(lazy_load=True, profile="rich")|reference|str|safe }}
     </div>
     {% if request.user.is_authenticated and not request.profile.mute %}
       {% set actionbar_report_url = url('new_blog_post_ticket', post.id) %}

@@ -15,6 +15,7 @@ from judge.models import (
     Course,
     CourseLesson,
     CourseLessonQuiz,
+    CourseRole,
     ExamPaper,
     ExamSeries,
     QuizPaperDelivery,
@@ -22,13 +23,13 @@ from judge.models import (
     QuizPaperExtension,
     QuizPaperJob,
 )
+from judge.models.course import RoleInCourse
 from judge.tests import test_quiz_paper as paper_tests
 from judge.tests.test_quiz_ai import Fake, solved
 from judge.utils import quiz_ai
-from judge.utils.exam_library import create_mock_contest
+from judge.utils.exam_library import create_mock_contest, start_mock
 from judge.utils.quiz_paper import PaperError
 from judge.utils.quiz_paper_sessions import start_session
-from judge.views import quiz_paper
 from judge.views.quiz_paper import _save_audio, _visible, run_job
 from judge.tasks.quiz_paper import close_expired_quiz_papers
 
@@ -183,12 +184,19 @@ class PracticeRunTest(TestCase):
 
     def test_library_practice_run_carries_the_paper(self):
         course = Course.objects.create(name="Thư viện", slug="lib-quiz", is_open=True)
+        CourseRole.objects.create(
+            course=course, user=self.student.profile, role=RoleInCourse.STUDENT
+        )
         lesson = CourseLesson.objects.create(
             course=course, title="Đề 2025", content="", points=100
         )
         slot = CourseLessonQuiz.objects.create(lesson=lesson, quiz=self.quiz, points=40)
         series = ExamSeries.objects.create(
-            title="Đề thử", slug="de-thu", category="HSG", level="THCS"
+            title="Đề thử",
+            slug="de-thu",
+            category="HSG",
+            level="THCS",
+            is_published=True,
         )
         paper = ExamPaper.objects.create(
             series=series,
@@ -197,11 +205,26 @@ class PracticeRunTest(TestCase):
             year=2025,
             lesson=lesson,
             mock_minutes=60,
+            mock_delayed=True,
+            is_published=True,
         )
         mock = create_mock_contest(paper, self.author.profile)
         row = ContestProblem.objects.get(contest=mock)
         self.assertEqual((row.quiz_id, row.points), (self.quiz.pk, 40))
         self.assertEqual(row.paper_delivery.version_id, slot.paper_delivery.version_id)
+        self.assertTrue(row.is_result_hidden)
+
+        request = SimpleNamespace(user=self.student, profile=self.student.profile)
+        mock_session = start_mock(request, paper)
+        session = start_session(
+            self.quiz, mock_session.participation, delivery=row.paper_delivery
+        )
+        self.assertFalse(_visible(request, self.quiz, session, slot=row))
+        ContestParticipation.objects.filter(pk=mock_session.participation_id).update(
+            library_deadline=timezone.now() - timedelta(seconds=1)
+        )
+        session.attempt.contest_participation.refresh_from_db()
+        self.assertTrue(_visible(request, self.quiz, session, slot=row))
 
 
 @override_settings(QUIZ_JOBS_ASYNC=False)

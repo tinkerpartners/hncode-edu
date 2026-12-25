@@ -8,7 +8,7 @@ from django import forms
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.contrib.auth.forms import AuthenticationForm
-from django.core.exceptions import ValidationError
+from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.core.files.storage import default_storage
 from django.core.validators import RegexValidator
 from django.forms import (
@@ -48,7 +48,9 @@ from judge.models import (
     ProfileInfo,
     Block,
     Course,
+    ProfileCodeTemplate,
 )
+from judge.models.code_template import CODE_TEMPLATE_MAX_LENGTH
 from judge import contest_format
 
 from judge.widgets import (
@@ -111,6 +113,14 @@ class UserForm(ModelForm):
             "last_name",
         ]
 
+    def __init__(self, *args, lock_display_name=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.display_name_locked = lock_display_name
+        if lock_display_name:
+            # A disabled field ignores submitted data and keeps the stored
+            # value, so a crafted POST cannot change the name either.
+            self.fields["first_name"].disabled = True
+
 
 class ProfileInfoForm(ModelForm):
     class Meta:
@@ -156,10 +166,48 @@ class ProfileForm(DirectUploadFormMixin, ModelForm):
                 attrs={"style": "max-width:700px;min-width:700px;width:700px"},
             )
 
+    # Personal starting code, see ProfileCodeTemplate.
+    TEMPLATE_FIELDS = (
+        ("template_cpp", "cpp", "c_cpp"),
+        ("template_python", "python", "python"),
+    )
+
     def __init__(self, *args, **kwargs):
         super(ProfileForm, self).__init__(*args, **kwargs)
         self.fields["profile_image"].required = False
         self.fields["background_image"].required = False
+        saved = {}
+        if self.instance.pk:
+            saved = dict(self.instance.code_templates.values_list("kind", "source"))
+        for name, kind, mode in self.TEMPLATE_FIELDS:
+            self.fields[name] = CharField(
+                required=False,
+                strip=False,
+                max_length=CODE_TEMPLATE_MAX_LENGTH,
+                initial=saved.get(kind, ""),
+                widget=AceWidget(
+                    mode=mode,
+                    theme=(
+                        self.instance.editor_ace_theme if self.instance.pk else None
+                    ),
+                    width="100%",
+                    height="240px",
+                    toolbar=False,
+                ),
+            )
+
+    def save(self, commit=True):
+        profile = super().save(commit=commit)
+        if commit:
+            self.save_code_templates()
+        return profile
+
+    def save_code_templates(self):
+        for name, kind, mode in self.TEMPLATE_FIELDS:
+            if name in self.data:
+                ProfileCodeTemplate.save_for(
+                    self.instance, kind, self.cleaned_data.get(name, "")
+                )
 
     def clean_profile_image(self):
         profile_image = self.cleaned_data.get("profile_image")
@@ -253,16 +301,35 @@ class ProblemSubmitForm(ModelForm):
             # any available judge. Retain validation for existing API callers.
             self.fields["judge"].choices = judge_choices
 
+    # SCAT is LQDOJ's Scratch key; SCRATCH is VNOJ's, and the tinhoctre.vn content
+    # migrated from HNOJ uses SCRATCH on 508 problems. Both submit an .sb3 archive.
+    SCRATCH_KEYS = ("SCAT", "SCRATCH")
+
+    def _output_only(self):
+        try:
+            return bool(self.problem.data_files.output_only)
+        except ObjectDoesNotExist:
+            return False
+
     def allow_url_as_source(self):
         key = self.cleaned_data["language"].key
         filename = self.files["source_file"].name
-        if key == "OUTPUT" and self.problem.data_files.output_only:
+        if key == "OUTPUT" and self._output_only():
             return filename.endswith(".zip")
-        # SCAT is LQDOJ's Scratch key; SCRATCH is VNOJ's, and the tinhoctre.vn content
-        # migrated from HNOJ uses SCRATCH on 508 problems. Both submit an .sb3 archive.
-        if key in ("SCAT", "SCRATCH"):
+        if key in self.SCRATCH_KEYS:
             return filename.endswith(".sb3")
         return False
+
+    def submits_a_file(self):
+        """Whether the chosen language's submission *is* a file (an output-only
+        archive, a Scratch project), by the same rule allow_url_as_source uses.
+        Language.file_only is not set on these languages in production data."""
+        language = self.cleaned_data.get("language")
+        if language is None:
+            return False
+        if language.file_only or language.key in self.SCRATCH_KEYS:
+            return True
+        return language.key == "OUTPUT" and self._output_only()
 
     def clean(self):
         # Path A: client uploaded directly to S3 and passed us the key
@@ -510,7 +577,12 @@ class ContestEditForm(ModelForm):
         "strict_grace_seconds",
     )
     STRICT_OPTIONAL_FIELDS = ("strict_violation_limit", "strict_grace_seconds")
-    STRICT_CLIPBOARD_FIELDS = ("strict_allow_copy", "strict_allow_paste")
+    # Allowed/Blocked switches of the Strict mode section.
+    STRICT_CLIPBOARD_FIELDS = (
+        "strict_allow_copy",
+        "strict_allow_paste",
+        "strict_allow_templates",
+    )
     # Present in any POST that actually rendered the Strict mode section, and in
     # none that did not -- a number input is always submitted, a checkbox is not.
     STRICT_SECTION_MARKER = "strict_violation_limit"
@@ -651,6 +723,7 @@ class ContestEditForm(ModelForm):
             "strict_autoban",
             "strict_allow_copy",
             "strict_allow_paste",
+            "strict_allow_templates",
         )
         widgets = {
             "authors": HeavySelect2MultipleWidget(data_view="profile_select2"),
@@ -718,6 +791,7 @@ CONTEST_EDIT_FIELD_SECTIONS = [
             "strict_autoban",
             "strict_allow_copy",
             "strict_allow_paste",
+            "strict_allow_templates",
         ],
     ),
 ]
@@ -786,7 +860,7 @@ class OrganizationBlogForm(ModelForm):
         }
         if HeavyPreviewPageDownWidget is not None:
             widgets["content"] = HeavyPreviewPageDownWidget(
-                preview=reverse_lazy("organization_preview")
+                preview=reverse_lazy("blog_preview")
             )
 
     def __init__(self, *args, **kwargs):
@@ -828,7 +902,7 @@ class OrganizationAdminBlogForm(OrganizationBlogForm):
         }
         if HeavyPreviewPageDownWidget is not None:
             widgets["content"] = HeavyPreviewPageDownWidget(
-                preview=reverse_lazy("organization_preview")
+                preview=reverse_lazy("blog_preview")
             )
 
     def __init__(self, *args, is_admin=False, **kwargs):

@@ -65,10 +65,13 @@ from judge.views import (
     direct_upload,
 )
 from judge.views import package_import
+from judge.views import solution_share
 from judge.views import quiz_import
 from judge.views import quiz_paper
 from judge.views import document_library
 from judge.views import exam_library
+from judge.views import pagedown_upload
+from judge.views import content_widget
 from judge.views import review as problem_review
 from judge.views import contest_review
 from judge.views import contest_strict
@@ -273,6 +276,12 @@ urlpatterns = [
         cay_cot.get_submission,
         name="cay_cot_submission",
     ),
+    # Ours first: shrinks the image, then hands over to django-pagedown's view.
+    path(
+        "pagedown/image-upload/",
+        pagedown_upload.image_upload,
+        name="pagedown-image-upload",
+    ),
     re_path("", include("pagedown.urls")),
     re_path(
         r"^$",
@@ -320,6 +329,11 @@ urlpatterns = [
         name="problem_feed_new",
     ),
     re_path(
+        r"^editorial/s/(?P<token>[A-Za-z0-9_-]+)$",
+        solution_share.shared_editorial,
+        name="editorial_share",
+    ),
+    re_path(
         r"^problem/(?P<problem>[^/]+)",
         include(
             [
@@ -328,6 +342,26 @@ urlpatterns = [
                     r"^/editorial$",
                     problem.ProblemSolution.as_view(),
                     name="problem_editorial",
+                ),
+                re_path(
+                    r"^/editorial/raw$",
+                    problem.ProblemSolutionRaw.as_view(),
+                    name="problem_editorial_raw",
+                ),
+                re_path(
+                    r"^/editorial/share$",
+                    solution_share.create_share_link,
+                    name="problem_editorial_share",
+                ),
+                re_path(
+                    r"^/editorial/share/(?P<link>\d+)/revoke$",
+                    solution_share.revoke_share_link,
+                    name="problem_editorial_share_revoke",
+                ),
+                re_path(
+                    r"^/editorial/share/revoke-all$",
+                    solution_share.revoke_all_share_links,
+                    name="problem_editorial_share_revoke_all",
                 ),
                 re_path(r"^/raw$", problem.ProblemRaw.as_view(), name="problem_raw"),
                 re_path(
@@ -653,6 +687,11 @@ urlpatterns = [
     ),
     re_path(r"^run/(?P<run_id>\d+)$", ide.code_run_status, name="code_run_status"),
     re_path(r"^run/(?P<run_id>\d+)/abort$", ide.code_run_abort, name="code_run_abort"),
+    path(
+        "content-widget/<slug:slug>/<int:revision>/",
+        content_widget.widget_frame,
+        name="content_widget_frame",
+    ),
     re_path(
         r"^markdown_editor/",
         markdown_editor.MarkdownEditor.as_view(),
@@ -815,6 +854,9 @@ urlpatterns = [
     ),
     re_path(r"^courses/", paged_list_view(course.CourseList, "course_list")),
     re_path(r"^courses/add/$", course.CourseAdd.as_view(), name="course_add"),
+    re_path(
+        r"^courses/order/$", course.CourseOrderSave.as_view(), name="course_list_order"
+    ),
     re_path(
         r"^course/(?P<slug>[\w-]*)",
         include(
@@ -2119,6 +2161,11 @@ urlpatterns = [
                 ),
                 re_path(
                     r"sample/$", user.sample_import_users, name="import_users_sample"
+                ),
+                re_path(
+                    r"^sample_xlsx/$",
+                    user.sample_import_users_xlsx,
+                    name="import_users_sample_xlsx",
                 ),
             ]
         ),

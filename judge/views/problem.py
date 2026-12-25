@@ -27,6 +27,7 @@ from django.http import (
 from django.shortcuts import get_object_or_404, render
 from django.template.loader import get_template
 from django.urls import reverse
+from django.utils.cache import add_never_cache_headers
 from django.utils import timezone, translation
 from django.utils.functional import cached_property
 from django.utils.html import escape, format_html
@@ -55,18 +56,19 @@ from judge.models import (
     Language,
     LanguageLimit,
     LanguageTemplate,
+    ProfileCodeTemplate,
     Problem,
     ProblemData,
     ContestProblemClarification,
     ProblemTranslation,
     RuntimeVersion,
     Solution,
+    SolutionShareLink,
     Submission,
     SubmissionSource,
     Profile,
     Contest,
     BestSubmission,
-    ExamDeferredSubmission,
 )
 from judge.models.problem_data import ProblemSolutionCode, ProblemTestCase
 from judge.models.problem_review import (
@@ -87,6 +89,13 @@ from judge.utils.hidden_results import (
     mark_hidden_result_submissions,
 )
 from judge.utils.opengraph import generate_opengraph
+from judge.models.solution_share import SHARE_DURATIONS
+from judge.views.solution_share import (
+    can_share,
+    editorial_is_private,
+    problem_in_live_contest,
+    take_new_link,
+)
 from judge.utils.problems import (
     contest_attempted_ids,
     contest_completed_ids,
@@ -303,11 +312,46 @@ class ProblemSolution(
         context["problem"] = self.problem
         context["has_solved_problem"] = self.problem.id in self.get_completed_problems()
         context["can_edit_problem"] = self.problem.is_editable_by(self.request.user)
+        if can_share(self.request.user, self.object):
+            context["editorial_private"] = editorial_is_private(self.object)
+            context["share_links"] = list(
+                SolutionShareLink.active()
+                .filter(solution=self.object)
+                .select_related("created_by__user")
+            )
+            context["share_durations"] = SHARE_DURATIONS
+            context["new_share_url"] = take_new_link(self.request, self.object)
+            context["share_blocked_by_contest"] = problem_in_live_contest(self.problem)
 
         # Add comment context
         context = self.get_comment_context(context)
 
         return context
+
+
+class ProblemSolutionRaw(
+    ProblemMixin, TitleMixin, TemplateResponseMixin, SingleObjectMixin, View
+):
+    """The editorial as a printable page, for "View as PDF"."""
+
+    context_object_name = "solution"
+    template_name = "problem/editorial-raw.html"
+
+    def get_title(self):
+        return _("Editorial for {0}").format(self.problem.name)
+
+    def get_object(self):
+        self.problem = super().get_object()
+        solution = get_object_or_404(Solution, problem=self.problem)
+        if not solution.is_accessible_by(self.request.user):
+            raise Http404()
+        return solution
+
+    def get(self, request, *args, **kwargs):
+        self.object = self.get_object()
+        return self.render_to_response(
+            self.get_context_data(object=self.object, problem=self.problem)
+        )
 
 
 def hides_from_contestant(contest_problem, user):
@@ -341,6 +385,7 @@ class ProblemRaw(
             or hides_from_contestant(contest_problem, user)
         )
         context["url"] = self.request.build_absolute_uri()
+        context["problem_url"] = reverse("problem_detail", args=[self.object.code])
         context["description"] = self.object.description
         if hasattr(self.object, "data_files"):
             context["fileio_input"] = self.object.data_files.fileio_input
@@ -607,7 +652,7 @@ class ProblemPdfView(ProblemMixin, SingleObjectMixin, View):
                     .replace("'//", "'https://")
                 )
                 maker.title = problem_name
-                assets = ["style.css"]
+                assets = ["style.css", "print-document.css"]
                 for file in assets:
                     maker.load(file, os.path.join(settings.DMOJ_RESOURCES, file))
                 maker.make()
@@ -1060,7 +1105,21 @@ class ProblemFeed(ProblemList, FeedView):
         return super(ProblemFeed, self).get(request, *args, **kwargs)
 
 
+def personal_templates_allowed(request):
+    """A strict contest may turn personal code templates off."""
+    if not request.user.is_authenticated:
+        return False
+    participation = getattr(request, "participation", None)
+    if participation is None or not participation.live:
+        return True
+    contest = participation.contest
+    return not contest.is_strict or contest.strict_allow_templates
+
+
 class LanguageTemplateAjax(View):
+    """Starting code for the editor: the problem's own template, else the
+    user's personal one for this language, else the language's default."""
+
     def get(self, request, *args, **kwargs):
         try:
             problem = request.GET.get("problem", None)
@@ -1074,10 +1133,17 @@ class LanguageTemplateAjax(View):
                 except ObjectDoesNotExist:
                     pass
             if not res:
-                res = get_object_or_404(Language, id=lang_id).template
+                language = get_object_or_404(Language, id=lang_id)
+                if personal_templates_allowed(request):
+                    res = ProfileCodeTemplate.for_language(request.profile, language)
+                if not res:
+                    res = language.template
         except ValueError:
             raise Http404()
-        return HttpResponse(res, content_type="text/plain")
+        response = HttpResponse(res, content_type="text/plain")
+        # The answer depends on the user and their contest.
+        add_never_cache_headers(response)
+        return response
 
 
 class RandomProblem(ProblemList):
@@ -1276,6 +1342,11 @@ def problem_submit(request, problem, submission=None):
             return redirect
 
     if request.method == "POST":
+        # Read before validation: the form consumes the upload (and removes it
+        # from request.FILES) while cleaning.
+        sent_file = "source_file" in request.FILES or bool(
+            request.POST.get("uploaded_file_key")
+        )
         form = ProblemSubmitForm(
             request.POST,
             request.FILES,
@@ -1326,7 +1397,6 @@ def problem_submit(request, problem, submission=None):
                     ),
                 )
 
-            deferred = False
             with transaction.atomic():
                 session = None
                 if expected_mock or (
@@ -1368,34 +1438,8 @@ def problem_submit(request, problem, submission=None):
                         profile, session.paper, active.contest
                     ):
                         raise PermissionDenied
-                    if session.delayed and (
-                        not settings.EXAM_LIBRARY_DELAYED_GRADING_ENABLED
-                        or not session.submission_limit
-                    ):
-                        message = _(
-                            "Mock exams judged after time is up are not available yet. Contact an administrator."
-                        )
-                        return (
-                            _async_submit_error(409, message)
-                            if is_async
-                            else HttpResponse(message, status=409)
-                        )
-                    if (
-                        session.delayed
-                        and ExamDeferredSubmission.objects.filter(
-                            submission__user=profile,
-                            dispatched_at__isnull=True,
-                        ).count()
-                        >= settings.EXAM_LIBRARY_MAX_PENDING_SUBMISSIONS
-                    ):
-                        message = _(
-                            "You have reached the limit of submissions waiting to be judged. Wait for them to be processed."
-                        )
-                        return (
-                            _async_submit_error(429, message)
-                            if is_async
-                            else HttpResponse(message, status=429)
-                        )
+                    # A mock that gives results after time is judged at once; the
+                    # contest hides the results until the attempt ends.
                 if profile.current_contest is not None:
                     contest = profile.current_contest.contest
                     contest_id = profile.current_contest.contest_id
@@ -1408,6 +1452,21 @@ def problem_submit(request, problem, submission=None):
                     if is_strict_live(profile.current_contest):
                         ok, reason = strict_session_ok(profile.current_contest)
                         if not ok:
+                            if is_async:
+                                return _async_submit_error(403, reason)
+                            return generic_message(
+                                request,
+                                _("Proctored session required"),
+                                reason,
+                                status=403,
+                            )
+                        # Loading code from a file is pasting by another name.
+                        # Only a file-only language (output-only, Scratch),
+                        # whose submission *is* a file, may still send one.
+                        if sent_file and not form.submits_a_file():
+                            reason = _(
+                                "Loading code from a file is disabled in this contest."
+                            )
                             if is_async:
                                 return _async_submit_error(403, reason)
                             return generic_message(
@@ -1484,11 +1543,6 @@ def problem_submit(request, problem, submission=None):
                             participation=profile.current_contest,
                         )
                         contest.save()
-                        if session and session.delayed:
-                            ExamDeferredSubmission.objects.create(
-                                submission=model, ready_at=session.deadline
-                            )
-                            deferred = True
                 else:
                     model = form.save()
 
@@ -1501,8 +1555,7 @@ def problem_submit(request, problem, submission=None):
 
             # Save a query
             model.source = source
-            if not deferred:
-                model.judge(rejudge=False, judge_id=form.cleaned_data["judge"])
+            model.judge(rejudge=False, judge_id=form.cleaned_data["judge"])
 
             if is_async:
                 from judge.views.ide import submission_payload

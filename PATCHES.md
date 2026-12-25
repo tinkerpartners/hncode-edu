@@ -250,7 +250,7 @@ as `.organization-card`, so changing one list's grid means changing the other's 
 
 `course.css` is generated (`make_style.sh` → gitignored `resources/course.css`) and is **not**
 content-hashed, while Cloudflare caches `/static/` for 4 h. The `<link>` tags therefore carry a
-`?v=` token — currently `20260729a`. **Bump it whenever `course.scss` changes**, or the edit is
+`?v=` token — currently `20261201a`. **Bump it whenever `course.scss` changes**, or the edit is
 invisible behind the edge cache for four hours.
 
 The card chrome is copied from `.organization-card` on purpose — white card, 1px `#ddd`
@@ -977,6 +977,40 @@ cohort, rather than restarting at rank one.
   `collectstatic`. Changed stylesheet/script links use `20261114mobile2`.
   No migration, dependency, scoring or permission changes. Actual iPhone Safari
   keyboard, pinch zoom and touch scrolling remain device acceptance checks.
+
+## 35. Course list: exam tag bar and the admins' arranged order
+
+**Files:** `judge/models/course.py` (`CourseTag.is_listed`, `Course.featured_order`,
+`CourseTagOrder`, permission `order_courses`), migration `0306_course_order`,
+`judge/utils/course_order.py`, `judge/views/course.py` (`CourseList`, `CourseOrderSave`),
+`judge/admin/course.py`, `dmoj/urls.py` (`course_list_order`), `templates/course/list.html`,
+`tag_bar.html`, `search-form.html`, `list_left_sidebar.html`, `resources/course-list.js`,
+`resources/course.scss`, `locale/vi/LC_MESSAGES/django.po`
+
+Changes what patches 11 and 12 built:
+- `CourseList.get_queryset` filters by every `?tag=` and orders the Featured / All /
+  Join tabs by `featured_order` (0 = unnumbered, last, by name), or by the chosen
+  exam's `CourseTagOrder` rows. My Courses stays newest first. Upstream ordered by
+  `-id`; do not put it back for those three tabs.
+- Cards no longer show `about` or tags. The bar shows only exam chips; other chosen
+  tags (divisions, old `region-` links) appear as removable filter chips under it.
+  Featured with nothing chosen rotates through the exams every 5 s
+  (`FEATURED_AUTOPLAY_MS`, swaps `[data-course-results]` in place).
+- Arrange mode (`?sort=1`, superuser or `judge.order_courses`, not `change_course`)
+  lists up to `MAX_SORTED_COURSES` (500) on one page and warns when more exist.
+  Saving renumbers in steps of 10; under a division filter `_merge` only swaps the
+  courses on screen.
+
+**Traps:**
+- `CourseTagOrder` is a plain model, not a `through` for `Course.tags`: admin
+  `autocomplete_fields` refuses a custom `through`.
+- The chip row is a `<div role="navigation">`, not `<nav>`: the site's `nav ul li`
+  rules clip and uppercase the chips.
+- `course.css` is outside the DarkReader snapshot (`darkmode-theme.css`), so the
+  chips carry their own `[data-appearance="dark"]` colours. `$chip-colors` in
+  `course.scss` must have `CHIP_COLORS` entries.
+
+**Conflict risk:** medium in `judge/views/course.py` (`CourseList`) and `course.scss`.
 
 ## Not patches (recorded so they are not "fixed" again)
 

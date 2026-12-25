@@ -31,6 +31,8 @@ from judge.admin.taxon import (
 from judge.admin.ticket import TicketAdmin
 from judge.admin.course import (
     CourseAdmin,
+    CourseTagAdmin,
+    CourseTagOrderAdmin,
     CourseLessonPrerequisiteAdmin,
     CourseLessonProgressAdmin,
 )
@@ -69,6 +71,8 @@ from judge.models import (
     Submission,
     Ticket,
     Course,
+    CourseTag,
+    CourseTagOrder,
     CourseLessonPrerequisite,
     CourseLessonProgress,
     ContestsSummary,
@@ -109,6 +113,8 @@ admin.site.register(Profile, ProfileAdmin)
 admin.site.register(Submission, SubmissionAdmin)
 admin.site.register(Ticket, TicketAdmin)
 admin.site.register(Course, CourseAdmin)
+admin.site.register(CourseTag, CourseTagAdmin)
+admin.site.register(CourseTagOrder, CourseTagOrderAdmin)
 admin.site.register(CourseLessonPrerequisite, CourseLessonPrerequisiteAdmin)
 admin.site.register(CourseLessonProgress, CourseLessonProgressAdmin)
 admin.site.unregister(User)
@@ -166,6 +172,10 @@ admin.site.register(StandardizationDisposition, StandardizationDispositionAdmin)
 admin.site.register(StandardizationReservation, StandardizationReservationAdmin)
 
 from judge.admin import exam_library  # noqa: E402,F401
+
 admin.site.register(QuizPaperBankItem, QuizPaperBankItemAdmin)
 admin.site.register(QuizPaperVersion, QuizPaperVersionAdmin)
 admin.site.register(QuizPaperDelivery, QuizPaperDeliveryAdmin)
+
+from judge.admin import solution_share  # noqa: E402,F401
+from judge.admin import content_widget  # noqa: E402,F401

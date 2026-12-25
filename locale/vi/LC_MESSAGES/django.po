@@ -11715,14 +11715,18 @@ msgstr "Nhập"
 
 #: templates/problem/editorial.html:23
 msgid ""
-"Remember to use this editorial <b>only</b> when stuck, and <b>not to copy-"
-"paste code from it</b>. Please be respectful to the problem author and "
-"editorialist. <br><br> <b>Submitting an official solution before solving the "
-"problem yourself is a bannable offence.</b>"
+"Try to solve it yourself first and read the editorial only when you are "
+"really stuck. That is also how you respect the problem author and the "
+"editorialist."
 msgstr ""
-"Chỉ sử dụng khi thực sự cần thiết như một cách tôn trọng tác giả và người "
-"viết hướng dẫn này. <br><br> <b>Chép code từ bài hướng dẫn để nộp bài là "
-"hành vi có thể dẫn đến khóa tài khoản.</b>"
+"Hãy tự giải trước, chỉ đọc lời giải khi đã thật sự bế tắc. Đó cũng là cách "
+"tôn trọng tác giả bài và người viết lời giải."
+
+msgid ""
+"Submitting code copied from the editorial is a violation and can get your "
+"account banned."
+msgstr ""
+"Nộp code chép từ lời giải là vi phạm và có thể bị khóa tài khoản."
 
 #: templates/problem/feed.html:13
 msgid "FOR YOU"
@@ -14607,9 +14611,6 @@ msgstr "Bài tập trong bài học"
 msgid "Fully solved"
 msgstr "Đã hoàn thành"
 
-msgid "Lesson points"
-msgstr "Điểm bài học"
-
 msgid "No featured courses yet"
 msgstr "Chưa có khoá học nổi bật"
 
@@ -15794,6 +15795,12 @@ msgstr "Bạn đã rời phiên giám sát nên bị khóa khỏi \"%(contest)s\
 msgid "Proctored session required"
 msgstr "Cần phiên giám sát"
 
+msgid "Loading code from a file is disabled in this contest."
+msgstr "Kỳ thi này không cho phép mở mã từ file."
+
+msgid "Back to my problem"
+msgstr "Quay lại bài đang làm"
+
 #: judge/views/contest_strict.py:136
 msgid "Unknown action"
 msgstr "Hành động không hợp lệ"
@@ -16394,3 +16401,705 @@ msgstr "Sau khi tham gia, bấm “Bắt đầu phiên giám sát” để bật
 
 msgid "Back"
 msgstr "Quay lại"
+
+msgid "Exam"
+msgstr "Kỳ thi"
+
+msgid "tag kind"
+msgstr "loại nhãn"
+
+msgid "course tag"
+msgstr "nhãn khóa học"
+
+msgid "course tags"
+msgstr "nhãn khóa học"
+
+msgid "featured order"
+msgstr "thứ tự nổi bật"
+
+msgid "Featured courses are listed from the smallest number."
+msgstr "Khóa học nổi bật được xếp từ số nhỏ đến số lớn."
+
+msgid "Course tags"
+msgstr "Nhãn khóa học"
+
+msgid "Preview language"
+msgstr "Ngôn ngữ xem trước"
+
+msgid "Editor preview"
+msgstr "Xem trước trình soạn thảo"
+
+msgid "Code in statements and submissions"
+msgstr "Code trong đề bài và bài nộp"
+
+msgid "personal code template"
+msgstr "code mẫu cá nhân"
+
+msgid "personal code templates"
+msgstr "code mẫu cá nhân"
+
+msgid "Allow personal code templates in strict mode"
+msgstr "Cho phép code mẫu cá nhân ở Strict mode"
+
+msgid ""
+"Start the editor from the contestant's own C++ or Python template (set in "
+"Settings). This lets contestants bring up to 64 KB of code written before "
+"the contest, even when pasting is blocked. A problem's own template always "
+"comes first."
+msgstr ""
+"Mở editor bằng code mẫu C++ hoặc Python của chính thí sinh (đặt trong Cài "
+"đặt). Nghĩa là thí sinh mang được tới 64 KB code viết sẵn trước kỳ thi vào "
+"bài, kể cả khi cấm dán. Code mẫu riêng của bài luôn được ưu tiên."
+
+msgid "Personal code template"
+msgstr "Code mẫu cá nhân"
+
+msgid "Code templates"
+msgstr "Code mẫu"
+
+msgid ""
+"Your starting code when you open the editor. It covers every version of the "
+"language. A problem's own template comes first; leave it empty to use the "
+"default."
+msgstr ""
+"Code có sẵn khi bạn mở editor, áp dụng cho mọi phiên bản của ngôn ngữ. Bài "
+"có code mẫu riêng thì dùng code mẫu của bài; để trống để dùng mặc định."
+
+msgid "Document actions"
+msgstr "Thao tác với tài liệu"
+
+msgid "Print / Save as PDF"
+msgstr "In / Lưu PDF"
+
+msgid "Back to the editorial"
+msgstr "Quay lại lời giải"
+
+msgid "Memory limit"
+msgstr "Giới hạn bộ nhớ"
+
+msgid "7 days"
+msgstr "7 ngày"
+
+msgid "30 days"
+msgstr "30 ngày"
+
+msgid "1 year"
+msgstr "1 năm"
+
+msgid "token hash"
+msgstr "mã băm"
+
+msgid "link starts with"
+msgstr "đầu link"
+
+msgid "created by"
+msgstr "người tạo"
+
+msgid "created"
+msgstr "ngày tạo"
+
+msgid "expires"
+msgstr "hết hạn"
+
+msgid "editorial share link"
+msgstr "link chia sẻ lời giải"
+
+msgid "editorial share links"
+msgstr "link chia sẻ lời giải"
+
+msgid "editorial"
+msgstr "lời giải"
+
+msgid "Share link created."
+msgstr "Đã tạo link chia sẻ."
+
+msgid "Share link revoked."
+msgstr "Đã thu hồi link chia sẻ."
+
+msgid "All share links revoked."
+msgstr "Đã thu hồi tất cả link chia sẻ."
+
+msgid "This editorial already has %(count)d live links. Revoke some first."
+msgstr "Lời giải này đã có %(count)d link còn hạn. Hãy thu hồi bớt trước."
+
+msgid "Editorial unavailable"
+msgstr "Chưa xem được lời giải"
+
+msgid ""
+"This problem is in a contest that is running now, so its editorial cannot be "
+"opened. Try again after the contest ends."
+msgstr ""
+"Bài này đang nằm trong một kỳ thi đang diễn ra nên chưa mở được lời giải. Hãy "
+"quay lại sau khi kỳ thi kết thúc."
+
+msgid ""
+"This problem is in a contest that is running now. Share links do not open "
+"until the contest ends."
+msgstr ""
+"Bài này đang nằm trong một kỳ thi đang diễn ra. Link chia sẻ chỉ mở được sau "
+"khi kỳ thi kết thúc."
+
+msgid ""
+"Copy this link now. It is shown only once; after that only its first "
+"characters are kept."
+msgstr ""
+"Hãy sao chép link ngay. Link chỉ hiện một lần, sau đó chỉ còn lưu vài ký tự "
+"đầu."
+
+msgid "Revoke all links"
+msgstr "Thu hồi tất cả"
+
+msgid "Link expired"
+msgstr "Link đã hết hạn"
+
+msgid ""
+"This editorial link has expired or been revoked. Ask the person who shared "
+"it for a new one."
+msgstr ""
+"Link lời giải này đã hết hạn hoặc bị thu hồi. Hãy xin người chia sẻ một link "
+"mới."
+
+msgid "Share links"
+msgstr "Link chia sẻ"
+
+msgid ""
+"This editorial is private. Anyone with a share link can read it, without an "
+"account, until the link expires."
+msgstr ""
+"Lời giải này đang riêng tư. Ai có link chia sẻ đều đọc được, không cần tài "
+"khoản, cho tới khi link hết hạn."
+
+msgid ""
+"This editorial is public, so a share link is not needed. Links still work if "
+"you make it private later."
+msgstr ""
+"Lời giải này đang công khai nên chưa cần link chia sẻ. Nếu sau này chuyển sang "
+"riêng tư thì các link vẫn dùng được."
+
+msgid "Expires after"
+msgstr "Hết hạn sau"
+
+msgid "Create link"
+msgstr "Tạo link"
+
+msgid "Share link"
+msgstr "Link chia sẻ"
+
+msgid "Expires %(date)s"
+msgstr "Hết hạn %(date)s"
+
+msgid "Revoke"
+msgstr "Thu hồi"
+
+msgid "Copied"
+msgstr "Đã chép"
+
+msgid "active"
+msgstr "còn hiệu lực"
+
+msgid "Time to solve"
+msgstr "Thời gian làm bài"
+
+msgid "Smaller statement text"
+msgstr "Thu nhỏ chữ đề bài"
+
+msgid "Larger statement text"
+msgstr "Phóng to chữ đề bài"
+
+msgid "Hide the statement"
+msgstr "Thu gọn đề bài"
+
+msgid "Show the statement"
+msgstr "Hiện đề bài"
+
+msgid "Test cases in a third column"
+msgstr "Đưa test sang cột thứ ba"
+
+msgid "When you finish or time is up"
+msgstr "Khi bạn kết thúc hoặc hết giờ"
+
+msgid "show in the filter bar"
+msgstr "hiện trên thanh lọc"
+
+msgid "Off: the tag stays on courses but is left out of the filter bar."
+msgstr "Tắt: nhãn vẫn gắn trên khoá học nhưng không hiện trên thanh lọc."
+
+msgid "Course lists go from the smallest number; 0 means no number yet and comes after the numbered courses."
+msgstr "Danh sách khoá học xếp từ số nhỏ nhất; 0 là chưa có số, xếp sau các khoá đã có số."
+
+msgid "Arrange the order of courses"
+msgstr "Sắp xếp thứ tự khoá học"
+
+msgid "course order in an exam"
+msgstr "thứ tự khoá học trong kỳ thi"
+
+msgid "course orders in exams"
+msgstr "thứ tự khoá học theo kỳ thi"
+
+msgid "The course order has been saved."
+msgstr "Đã lưu thứ tự khoá học."
+
+msgid "Scroll left"
+msgstr "Cuộn sang trái"
+
+msgid "Scroll right"
+msgstr "Cuộn sang phải"
+
+msgid "See more"
+msgstr "Xem thêm"
+
+msgid "See less"
+msgstr "Thu gọn"
+
+msgid "Filter courses by exam"
+msgstr "Lọc khoá học theo kỳ thi"
+
+msgid "Arrange"
+msgstr "Sắp xếp"
+
+msgid "Arranging the order inside %(exam)s."
+msgstr "Đang sắp xếp thứ tự trong %(exam)s."
+
+msgid "Arranging the shared order of the course lists."
+msgstr "Đang sắp xếp thứ tự chung của các danh sách khoá học."
+
+msgid "Drag a card, type its position, or focus the handle and use the arrow keys."
+msgstr "Kéo thẻ, gõ số thứ tự, hoặc chọn tay kéo rồi dùng phím mũi tên."
+
+msgid "Save order"
+msgstr "Lưu thứ tự"
+
+msgid "Move %(course)s: use the arrow keys"
+msgstr "Di chuyển %(course)s: dùng phím mũi tên"
+
+msgid "Drag, or use the arrow keys"
+msgstr "Kéo, hoặc dùng phím mũi tên"
+
+msgid "Go to course"
+msgstr "Vào học"
+
+msgid "Open %(course)s"
+msgstr "Vào khoá %(course)s"
+
+msgid "and %(count)d more"
+msgstr "và %(count)d người khác"
+
+msgid "Course completed"
+msgstr "Hoàn thành"
+
+msgid "Studying"
+msgstr "Đang học"
+
+msgid "Reverse the order"
+msgstr "Đảo thứ tự"
+
+msgid "Reverse the order of %(list)s"
+msgstr "Đảo thứ tự %(list)s"
+
+msgid "Cannot create groups"
+msgstr "Không tạo được nhóm"
+
+msgid ""
+"Your account is not allowed to create groups. Ask an administrator if you "
+"need one."
+msgstr ""
+"Tài khoản của bạn chưa được cấp quyền tạo nhóm. Hãy liên hệ quản trị viên "
+"nếu bạn cần một nhóm."
+
+msgid "Other filters"
+msgstr "Bộ lọc khác"
+
+msgid "Remove filter"
+msgstr "Bỏ lọc"
+
+msgid "Remove filter %(tag)s"
+msgstr "Bỏ lọc %(tag)s"
+
+msgid ""
+"Only the first %(limit)d of %(total)d courses are shown. Filter by exam or "
+"search to arrange the rest."
+msgstr ""
+"Chỉ hiện %(limit)d trên %(total)d khoá học. Lọc theo kỳ thi hoặc tìm kiếm "
+"để sắp xếp các khoá còn lại."
+
+#: content system V1
+msgid "Interactive figure “%s” is not available."
+msgstr "Minh họa tương tác “%s” không khả dụng."
+
+#: content system V1
+msgid "Run interactive figure"
+msgstr "Chạy minh họa tương tác"
+
+#: content system V1
+msgid "Stop"
+msgstr "Dừng"
+
+#: content system V1
+msgid "Lowercase letters, digits, '-' and '_' only."
+msgstr "Chỉ dùng chữ thường, chữ số, '-' và '_'."
+
+#: content system V1
+msgid "Referenced from Markdown as a ```widget fence containing this slug."
+msgstr "Tham chiếu trong Markdown bằng khối ```widget chứa slug này."
+
+#: content system V1
+msgid "title"
+msgstr "tiêu đề"
+
+#: content system V1
+msgid "notes"
+msgstr "ghi chú"
+
+#: content system V1
+msgid "For reviewers; not shown."
+msgstr "Dành cho người duyệt; không hiển thị."
+
+#: content system V1
+msgid "HTML document"
+msgstr "tài liệu HTML"
+
+#: content system V1
+msgid "One self-contained HTML document with inline <style> and <script>. It runs in a sandbox: no network, no cookies, no access to the page."
+msgstr "Một tài liệu HTML tự chứa, <style> và <script> viết trực tiếp. Chạy trong sandbox: không mạng, không cookie, không truy cập trang."
+
+#: content system V1
+msgid "static fallback (Markdown)"
+msgstr "bản tĩnh thay thế (Markdown)"
+
+#: content system V1
+msgid "Shown in place of the widget until a reader runs it, on pages where interactive figures are off, and in print."
+msgstr "Hiển thị thay cho minh họa khi người đọc chưa bấm chạy, trên trang tắt minh họa tương tác và khi in."
+
+#: content system V1
+msgid "initial height (px)"
+msgstr "chiều cao ban đầu (px)"
+
+#: content system V1
+msgid "enabled"
+msgstr "bật"
+
+#: content system V1
+msgid "Off: every page shows the fallback only (kill switch)."
+msgstr "Tắt: mọi trang chỉ hiện bản tĩnh (công tắc khẩn cấp)."
+
+#: content system V1
+msgid "approved revision"
+msgstr "phiên bản đã duyệt"
+
+#: content system V1
+msgid "approved by"
+msgstr "người duyệt"
+
+#: content system V1
+msgid "approved at"
+msgstr "thời điểm duyệt"
+
+#: content system V1
+msgid "author"
+msgstr "tác giả"
+
+#: content system V1
+msgid "interactive figure"
+msgstr "minh họa tương tác"
+
+#: content system V1
+msgid "interactive figures"
+msgstr "minh họa tương tác"
+
+#: content system V1
+msgid "The HTML document is larger than 512 KB."
+msgstr "Tài liệu HTML lớn hơn 512 KB."
+
+#: content system V1
+msgid "Static fallback"
+msgstr "Bản tĩnh thay thế"
+
+#: content system V1
+msgid "review"
+msgstr "duyệt"
+
+#: content system V1
+msgid "approved"
+msgstr "đã duyệt"
+
+#: content system V1
+msgid "changed since approval (r%d)"
+msgstr "đã sửa sau khi duyệt (r%d)"
+
+#: content system V1
+msgid "not reviewed"
+msgstr "chưa duyệt"
+
+#: content system V1
+msgid "usage"
+msgstr "cách dùng"
+
+#: content system V1
+msgid "sandbox preview (current revision)"
+msgstr "xem thử trong sandbox (phiên bản hiện tại)"
+
+#: content system V1
+msgid "Save first to preview."
+msgstr "Lưu trước để xem thử."
+
+#: content system V1
+msgid "The code changed: revision %d is not shown to readers until it is approved again."
+msgstr "Mã đã thay đổi: phiên bản %d chưa hiển thị cho người đọc cho đến khi được duyệt lại."
+
+#: content system V1
+msgid "SHA-256 of the HTML"
+msgstr "SHA-256 của tài liệu HTML"
+
+#: content system V1
+msgid "approve"
+msgstr "duyệt"
+
+#: content system V1
+msgid "Revision %d is approved."
+msgstr "Phiên bản %d đã được duyệt."
+
+#: content system V1
+msgid "Approve revision %d as previewed above"
+msgstr "Duyệt phiên bản %d như đã xem thử ở trên"
+
+#: content system V1
+msgid "Approved revision %d."
+msgstr "Đã duyệt phiên bản %d."
+
+#: content system V1
+msgid "Not approved: the code changed after you opened the page (now revision %d). Review it again."
+msgstr "Chưa duyệt: mã đã thay đổi sau khi bạn mở trang (nay là phiên bản %d). Hãy xem lại."
+
+#: content system V1
+msgid "Only a reviewer can turn a disabled widget back on."
+msgstr "Chỉ người duyệt mới bật lại được minh họa đã tắt."
+
+#: content system V1
+msgid "Disable (show fallback only)"
+msgstr "Tắt (chỉ hiện bản tĩnh)"
+
+#: judge/models/profile.py
+msgid "lock display name"
+msgstr "khóa tên hiển thị"
+
+#: judge/models/profile.py
+msgid "If set, the user cannot change their own full name."
+msgstr "Nếu bật, người dùng không tự sửa được họ tên của mình."
+
+#: templates/user/edit-profile.html
+msgid "Your full name was set by an administrator and cannot be changed."
+msgstr "Họ tên do quản trị viên đặt, bạn không thể tự thay đổi."
+
+#: judge/views/user.py
+msgid ""
+"No user rows found. The first row must be the header with a username column; "
+"rows whose username starts with # (like the sample's example row) are skipped."
+msgstr ""
+"Không có dòng người dùng nào. Dòng đầu tiên phải là dòng tiêu đề có cột "
+"username; dòng có username bắt đầu bằng # (như dòng ví dụ của tệp mẫu) được "
+"bỏ qua."
+
+#: templates/user/import/index.html
+msgid "Download Excel sample"
+msgstr "Tải tệp mẫu Excel"
+
+#: templates/user/import/index.html
+msgid "Download CSV sample"
+msgstr "Tải tệp mẫu CSV"
+
+#: templates/user/import/index.html
+msgid ""
+"Excel (.xlsx) is recommended: Vietnamese names keep their accents. Only the "
+"first sheet is read."
+msgstr ""
+"Nên dùng tệp Excel (.xlsx) để tên tiếng Việt giữ nguyên dấu. Chỉ trang tính "
+"đầu tiên được đọc."
+
+#: templates/user/import/index.html
+msgid ""
+"First row is the header: username, password, name, school, email, "
+"organizations. Only username and password are required."
+msgstr ""
+"Dòng đầu là tiêu đề: username, password, name (họ tên), school (trường), "
+"email, organizations (nhóm). Chỉ username và password là bắt buộc."
+
+#: templates/user/import/index.html
+msgid ""
+"An existing username is updated instead of created. New accounts must have a "
+"password; for an existing account an empty password keeps the old one."
+msgstr ""
+"Username đã có sẽ được cập nhật thay vì tạo mới. Tài khoản mới bắt buộc có "
+"mật khẩu; tài khoản đã có để trống mật khẩu thì giữ mật khẩu cũ."
+
+#: templates/user/import/index.html
+msgid "organizations: group slugs from the URL, separated by &."
+msgstr "organizations: mã nhóm trong URL, nhiều nhóm nối bằng dấu &."
+
+#: templates/user/import/index.html
+msgid "CSV files must be saved as \"CSV UTF-8\"."
+msgstr "Tệp CSV cần lưu dạng \"CSV UTF-8\"."
+
+#: templates/user/import/index.html
+msgid "Lock full name"
+msgstr "Không cho đổi tên hiển thị"
+
+#: templates/user/import/index.html
+msgid ""
+"(only rows with a name are locked; imported users then cannot change their "
+"full name in their profile. Unchecking does not unlock names locked earlier: "
+"unlock them in the Profile admin)"
+msgstr ""
+"(chỉ khóa các dòng có họ tên; người dùng được nhập khi đó không tự sửa họ tên "
+"trong trang hồ sơ. Bỏ tích không mở khóa người đã bị khóa trước đó: mở khóa "
+"trong trang quản trị Profile)"
+
+#: templates/user/import/index.html
+msgid "At most %(limit)d users per file."
+msgstr "Tối đa %(limit)d người dùng mỗi tệp."
+
+#: judge/tasks/import_users.py
+msgid "The file cannot be read. Save it again as .xlsx (Excel) or CSV UTF-8."
+msgstr "Không đọc được tệp. Hãy lưu lại dưới dạng .xlsx (Excel) hoặc CSV UTF-8."
+
+#: judge/tasks/import_users.py
+msgid ""
+"The file has more than %(limit)d users. Split it into several files of at "
+"most %(limit)d users and import them one by one."
+msgstr ""
+"Tệp có hơn %(limit)d người dùng. Hãy chia thành nhiều tệp, mỗi tệp tối đa "
+"%(limit)d người, rồi nhập lần lượt."
+
+#: judge/tasks/import_users.py
+msgid "row %(row)d (%(column)s)"
+msgstr "dòng %(row)d (%(column)s)"
+
+#: judge/tasks/import_users.py
+msgid ""
+"Some cells hold a date or a number that Excel may have changed: %(cells)s. "
+"Format these columns as Text, type the values again and re-upload."
+msgstr ""
+"Một số ô là ngày tháng hoặc số mà Excel có thể đã tự đổi: %(cells)s. Hãy định "
+"dạng các cột này là Text (Văn bản), gõ lại giá trị rồi tải lên lại."
+
+#: judge/tasks/import_users.py
+msgid "Required"
+msgstr "Bắt buộc"
+
+#: judge/tasks/import_users.py
+msgid "Required for new accounts"
+msgstr "Bắt buộc với tài khoản mới"
+
+#: judge/tasks/import_users.py
+msgid "Optional"
+msgstr "Không bắt buộc"
+
+#: judge/tasks/import_users.py
+msgid ""
+"Login name: unaccented letters, digits and _. An existing username is "
+"updated instead of created."
+msgstr ""
+"Tên đăng nhập: chữ cái không dấu, số, dấu _. Nếu đã có tài khoản này thì tài "
+"khoản sẽ được cập nhật."
+
+#: judge/tasks/import_users.py
+msgid ""
+"Password, kept exactly as typed. Required for new accounts; empty keeps the "
+"password of an existing account."
+msgstr ""
+"Mật khẩu, giữ nguyên như đã gõ. Bắt buộc với tài khoản mới; tài khoản đã có "
+"để trống thì giữ mật khẩu cũ."
+
+#: judge/tasks/import_users.py
+msgid "Full name, Vietnamese with accents is fine."
+msgstr "Họ và tên hiển thị, gõ tiếng Việt có dấu bình thường."
+
+#: judge/tasks/import_users.py
+msgid "School or unit."
+msgstr "Trường/đơn vị."
+
+#: judge/tasks/import_users.py
+msgid "Email address."
+msgstr "Địa chỉ email."
+
+#: judge/tasks/import_users.py
+msgid ""
+"Group slugs from the URL, several joined by &, for example lop10tin&clb-tin."
+msgstr "Mã nhóm (slug trong URL), nhiều nhóm nối bằng dấu &, ví dụ: lop10tin&clb-tin."
+
+#: judge/tasks/import_users.py
+msgid "Guide"
+msgstr "Hướng dẫn"
+
+#: judge/tasks/import_users.py
+msgid "Column"
+msgstr "Cột"
+
+#: judge/tasks/import_users.py
+msgid "Requirement"
+msgstr "Yêu cầu"
+
+#: judge/tasks/import_users.py
+msgid "Notes"
+msgstr "Ghi chú"
+
+#: judge/tasks/import_users.py
+msgid ""
+"Only the first sheet (users) is read. Keep the header row and fill in from "
+"row 3. Rows whose username starts with # are skipped, like the example in "
+"row 2. Save as .xlsx."
+msgstr ""
+"Chỉ trang tính đầu tiên (users) được đọc. Giữ nguyên dòng tiêu đề và điền từ "
+"dòng 3. Dòng có username bắt đầu bằng # được bỏ qua, như dòng ví dụ ở dòng 2. "
+"Lưu dưới dạng .xlsx."
+
+#: judge/tasks/import_users.py
+msgid ""
+"New accounts need a password: %(users)s. Fill in the password column for "
+"them and re-upload."
+msgstr ""
+"Tài khoản mới cần có mật khẩu: %(users)s. Hãy điền cột password cho các tài "
+"khoản này rồi tải lên lại."
+
+#: templates/user/import/index.html
+msgid ""
+"Rows whose username starts with # are skipped, like the example row of the "
+"sample."
+msgstr ""
+"Dòng có username bắt đầu bằng # được bỏ qua, như dòng ví dụ trong tệp mẫu."
+
+#: judge/tasks/import_users.py
+msgid ""
+"Rows %(start)d to %(end)d are empty and there is more data below them. "
+"Delete the empty rows and re-upload."
+msgstr ""
+"Các dòng %(start)d đến %(end)d trống nhưng bên dưới còn dữ liệu. Hãy xóa các "
+"dòng trống rồi tải lên lại."
+
+#: judge/tasks/import_users.py
+msgid "The file is larger than %(size)d MB."
+msgstr "Tệp lớn hơn %(size)d MB."
+
+#: judge/tasks/import_users.py
+msgid ""
+"Invalid usernames (use only letters, digits and _): %(users)s. Fix them and "
+"re-upload."
+msgstr ""
+"Username không hợp lệ (chỉ dùng chữ cái, số và _): %(users)s. Hãy sửa rồi tải "
+"lên lại."
+
+#: judge/tasks/import_users.py
+msgid "%(user)s (%(column)s, max %(limit)d)"
+msgstr "%(user)s (%(column)s, tối đa %(limit)d)"
+
+#: judge/tasks/import_users.py
+msgid "Some values are too long: %(cells)s. Shorten them and re-upload."
+msgstr "Một số giá trị quá dài: %(cells)s. Hãy rút ngắn rồi tải lên lại."
+
+#: judge/tasks/import_users.py
+msgid ""
+"Some usernames appear more than once (letter case and accents do not make "
+"them different): %(users)s. Give each student a different username and re-"
+"upload."
+msgstr ""
+"Một số username bị trùng (chữ hoa/thường và dấu không làm chúng khác nhau): "
+"%(users)s. Hãy đặt cho mỗi học sinh một username khác rồi tải lên lại."

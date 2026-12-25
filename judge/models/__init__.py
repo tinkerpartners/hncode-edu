@@ -39,6 +39,8 @@ from judge.models.problem import (
     Solution,
     ProblemPointsVote,
 )
+from judge.models.solution_share import SolutionShareLink
+from judge.models.content_widget import ContentWidget
 from judge.models.problem_data import (
     CHECKERS,
     CSV_CHECKER_KEYS,
@@ -61,6 +63,7 @@ from judge.models.profile import (
     OrganizationModerationLog,
     DYNAMIC_EFFECT_CHOICES,
 )
+from judge.models.code_template import ProfileCodeTemplate
 from judge.models.runtime import Judge, Language, RuntimeVersion
 from judge.models.submission import (
     SUBMISSION_RESULT,
@@ -76,6 +79,8 @@ from judge.models.bookmark import BookMark
 from judge.models.course import (
     Course,
     CourseRole,
+    CourseTag,
+    CourseTagOrder,
     CourseLesson,
     CourseLessonProblem,
     CourseContest,
@@ -186,4 +191,5 @@ revisions.register(QuizQuestionAssignment)
 revisions.register(CourseLessonQuiz)
 revisions.register(QuizAttempt)
 revisions.register(QuizAnswer)
+revisions.register(ContentWidget)
 del revisions

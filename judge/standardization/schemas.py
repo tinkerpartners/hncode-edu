@@ -5,7 +5,7 @@ required) so it can be passed as ``output_config.format`` to the Anthropic
 API and validated locally with ``jsonschema`` for every provider. Nullable
 fields use ``["string", "null"]`` rather than being optional.
 
-The schema version travels with ``prompts.PROMPT_VERSION``: changing a schema
+The schema version travels with ``prompts.prompt_version``: changing a schema
 means bumping that version so dedupe keys change too.
 """
 

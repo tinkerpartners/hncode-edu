@@ -139,6 +139,16 @@
     if (leftPct) main.style.setProperty('--hn-left', clamp(leftPct, 20, 75) + '%');
     var consolePx = parseFloat(store('hn-ide:console'));
     if (consolePx && consoleEl) consoleEl.style.setProperty('--hn-console', clamp(consolePx, 120, 900) + 'px');
+    var consoleWidth = parseFloat(store('hn-ide:console-w'));
+    if (consoleWidth && consoleEl) consoleEl.style.setProperty('--hn-console-w', clamp(consoleWidth, 260, 1200) + 'px');
+  }
+
+  // The third column only exists on wide screens (see ide.css); a narrow
+  // window stacks the panes even when the preference is on.
+  var wideScreen = window.matchMedia('(min-width: 900px)');
+
+  function isThreeColumns() {
+    return root.classList.contains('is-three-col') && wideScreen.matches;
   }
 
   function dragGutter(gutter, onMove, onEnd) {
@@ -173,6 +183,15 @@
     store('hn-ide:left', String(pct));
   }
 
+  // Third column: the console's width instead of its height.
+  function setConsoleWidth(px) {
+    if (!consoleEl) return;
+    var right = $id('ide-right');
+    px = clamp(px, 260, Math.max(280, right.clientWidth - 300));
+    consoleEl.style.setProperty('--hn-console-w', px + 'px');
+    store('hn-ide:console-w', String(px));
+  }
+
   function setConsole(px) {
     if (!consoleEl) return;
     var right = $id('ide-right');
@@ -188,7 +207,8 @@
 
   dragGutter(gutterH, function (e) {
     var rect = $id('ide-right').getBoundingClientRect();
-    setConsole(rect.bottom - e.clientY);
+    if (isThreeColumns()) setConsoleWidth(rect.right - e.clientX);
+    else setConsole(rect.bottom - e.clientY);
   });
 
   if (gutterV) {
@@ -203,6 +223,15 @@
   }
   if (gutterH) {
     gutterH.addEventListener('keydown', function (e) {
+      if (isThreeColumns()) {
+        var width = consoleEl.getBoundingClientRect().width;
+        if (e.key === 'ArrowLeft') setConsoleWidth(width + 30);
+        else if (e.key === 'ArrowRight') setConsoleWidth(width - 30);
+        else return;
+        e.preventDefault();
+        resizeEditor();
+        return;
+      }
       var current = consoleEl.getBoundingClientRect().height;
       if (e.key === 'ArrowUp') setConsole(current + 30);
       else if (e.key === 'ArrowDown') setConsole(current - 30);
@@ -217,6 +246,9 @@
     consoleEl.classList.toggle('is-collapsed', collapsed);
     var toggle = $id('ide-console-toggle');
     if (toggle) toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    // A folded third column is remembered, like a folded statement. Running
+    // or opening a console tab unfolds it, and that is remembered too.
+    if (isThreeColumns()) store('hn-ide:console-folded', collapsed ? '1' : null);
     resizeEditor();
   }
 
@@ -226,6 +258,76 @@
       setConsoleCollapsed(!consoleEl.classList.contains('is-collapsed'));
     });
   }
+
+  /* -------------------------------------------------- layout and statement */
+
+  // Two columns (test cases under the editor) or three (test cases beside it),
+  // a statement that folds away to the left, and its own text size. All are
+  // per-browser preferences.
+  function syncGutterOrientation() {
+    if (gutterH) gutterH.setAttribute('aria-orientation', isThreeColumns() ? 'vertical' : 'horizontal');
+  }
+
+  if (wideScreen.addEventListener) {
+    wideScreen.addEventListener('change', function () {
+      syncGutterOrientation();
+      resizeEditor();
+    });
+  }
+
+  function setThreeColumns(on, save) {
+    root.classList.toggle('is-three-col', on);
+    var toggle = $id('ide-layout-toggle');
+    if (toggle) toggle.setAttribute('aria-pressed', on ? 'true' : 'false');
+    syncGutterOrientation();
+    // Entering three columns restores the third column's own folded state;
+    // leaving keeps the console as it is.
+    if (on) setConsoleCollapsed(store('hn-ide:console-folded') === '1');
+    // Three columns is the default, so the choice to leave it is what must be
+    // remembered: '2' opts out, '3' (or nothing saved) keeps the default.
+    if (save) store('hn-ide:layout', on ? '3' : '2');
+    resizeEditor();
+  }
+
+  function setLeftCollapsed(collapsed, save) {
+    root.classList.toggle('is-left-collapsed', collapsed);
+    var toggle = $id('ide-left-toggle');
+    if (toggle) {
+      var label = toggle.getAttribute(collapsed ? 'data-show-label' : 'data-hide-label');
+      toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+      toggle.setAttribute('aria-label', label);
+      toggle.title = label;
+    }
+    if (save) store('hn-ide:left-collapsed', collapsed ? '1' : null);
+    resizeEditor();
+  }
+
+  var statementTab = $id('ide-tab-statement');
+
+  function statementFont() {
+    var statement = $id('ide-statement');
+    return statement ? parseFloat(window.getComputedStyle(statement).fontSize) || 16 : 16;
+  }
+
+  function setStatementFont(px, save) {
+    if (!statementTab) return;
+    px = clamp(px, 12, 26);
+    statementTab.style.setProperty('--hn-statement-font', px + 'px');
+    if (save) store('hn-ide:statement-font', String(px));
+  }
+
+  $('#ide-layout-toggle').on('click', function () { setThreeColumns(!isThreeColumns(), true); });
+  $('#ide-left-toggle').on('click', function () {
+    setLeftCollapsed(!root.classList.contains('is-left-collapsed'), true);
+  });
+  $('#ide-statement-font-inc').on('click', function () { setStatementFont(statementFont() + 1, true); });
+  $('#ide-statement-font-dec').on('click', function () { setStatementFont(statementFont() - 1, true); });
+
+  // The template renders three columns already; only a saved '2' turns it off.
+  setThreeColumns(store('hn-ide:layout') !== '2', false);
+  if (store('hn-ide:left-collapsed') === '1') setLeftCollapsed(true, false);
+  var savedStatementFont = parseFloat(store('hn-ide:statement-font'));
+  if (savedStatementFont) setStatementFont(savedStatementFont, false);
 
   applySizes();
   window.addEventListener('resize', resizeEditor);
@@ -254,9 +356,49 @@
     if (input) input.click();
   });
 
+  // An in-page question, never the browser's confirm dialog: that takes focus
+  // from the page, and under strict proctoring that blur was counted as the
+  // contestant leaving the exam -- for pressing the IDE's own reset button.
+  function confirmInPage(message, okLabel, trigger) {
+    return new Promise(function (resolve) {
+      var ok = el('button', {type: 'button', className: 'hn-btn hn-btn-danger', text: okLabel});
+      var cancel = el('button', {type: 'button', className: 'hn-btn hn-btn-ghost', text: T.cancel || 'Cancel'});
+      var text = el('p', {className: 'hn-confirm-text', id: 'ide-confirm-text', text: message});
+      var box = el('div', {
+        className: 'hn-confirm', role: 'alertdialog', 'aria-modal': 'true',
+        'aria-describedby': 'ide-confirm-text'
+      }, [text, el('div', {className: 'hn-confirm-actions'}, [cancel, ok])]);
+      var backdrop = el('div', {className: 'hn-confirm-backdrop', id: 'ide-confirm'}, [box]);
+      function close(answer) {
+        document.removeEventListener('keydown', onKey, true);
+        if (backdrop.parentNode) backdrop.parentNode.removeChild(backdrop);
+        if (trigger && trigger.isConnected) trigger.focus();
+        resolve(answer);
+      }
+      function onKey(e) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          close(false);
+        } else if (e.key === 'Tab') {
+          // Keep focus on the two buttons while the question is open.
+          e.preventDefault();
+          (document.activeElement === ok ? cancel : ok).focus();
+        }
+      }
+      ok.addEventListener('click', function () { close(true); });
+      cancel.addEventListener('click', function () { close(false); });
+      backdrop.addEventListener('click', function (e) { if (e.target === backdrop) close(false); });
+      document.addEventListener('keydown', onKey, true);
+      root.appendChild(backdrop);
+      cancel.focus();
+    });
+  }
+
   $('#ide-reset').on('click', function () {
-    if (!window.confirm(T.resetConfirm)) return;
-    if (window.resetSubmitDraft) window.resetSubmitDraft();
+    if ($id('ide-confirm')) return;
+    confirmInPage(T.resetConfirm, T.resetOk || 'Reset', this).then(function (yes) {
+      if (yes && window.resetSubmitDraft) window.resetSubmitDraft();
+    });
   });
 
   $('#ide-fullscreen').on('click', function () {

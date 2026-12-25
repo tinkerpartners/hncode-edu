@@ -58,13 +58,49 @@ class Readiness:
         }
 
 
-def fingerprint(problem):
-    # Tags, rating, authors and editorial edits must not retry a missing-source
-    # task. Judge identity covers the statement, limits and actual data files.
+def _fingerprint_language():
     language = Language.objects.filter(key="CPP17").first() or Language.objects.first()
     if language is None:
         raise ValueError("No verification language installed")
-    return compute_judge_hash(problem, language)
+    return language
+
+
+def fingerprint(problem):
+    # Tags, rating, authors and editorial edits must not retry a missing-source
+    # task. Judge identity covers the statement, limits and actual data files.
+    return compute_judge_hash(problem, _fingerprint_language())
+
+
+def quick_fingerprint(problem):
+    """``fingerprint`` from file revisions instead of contents: no test file
+    is read. Equal values mean nothing the fingerprint covers has changed
+    (any write changes a file's ctime); different values only mean it may
+    have."""
+    return compute_judge_hash(problem, _fingerprint_language(), read_files=False)
+
+
+PARKED_QUICK_KEY = "standardization:parked-quick:{}"
+
+
+def parked_data_changed(route):
+    """Whether a parked problem's judge data changed since it was parked.
+
+    The autopilot asks this for many parked problems every few minutes, and
+    ``fingerprint`` reads the test files. So the file revisions and judge
+    settings (``read_files=False``) are compared first with those seen at the
+    last check that found nothing changed: equal means unchanged, without
+    reading a file. Only otherwise is the full fingerprint computed."""
+    from django.core.cache import cache
+
+    problem = route.problem
+    key = PARKED_QUICK_KEY.format(route.pk)
+    quick = quick_fingerprint(problem)
+    if cache.get(key) == (quick, route.fingerprint):
+        return False
+    changed = fingerprint(problem) != route.fingerprint
+    if not changed:
+        cache.set(key, (quick, route.fingerprint), 7 * 24 * 3600)
+    return changed
 
 
 def _safe_path(name):
@@ -202,21 +238,130 @@ def test_data_issues(problem):
         return ["test_data_unreadable"]
 
 
+# A pointer to a figure ("như hình", "xem hình 2", "hình vẽ bên"), not
+# geometry vocabulary such as "điểm nằm trong hình chữ nhật".
+# "hình" is also the second syllable of ordinary words ("mô hình", "địa
+# hình", "hình chữ nhật"), so only explicit pointers count: a pointing verb
+# before it, "hình vẽ"/"hình minh họa", or a numbered figure caption.
+IMAGE_REFERENCE = re.compile(
+    r"(?<![\w])(?:như|theo|xem|ở|tại)\s+(?:các\s+)?(?:hình|ảnh)"
+    r"(?=\s*(?:$|[.,;:!?)]|vẽ\b|minh\s+h|\d|bên\b|dưới\b|sau\b|trên\b|này\b|đây\b))"
+    r"|(?<![\w])trong\s+(?:hình|ảnh)\s+(?:vẽ|minh\s+h[oọ]a|minh\s+ho[aạ]|\d+)\b"
+    r"|(?<![\w]\s)(?<![\w])(?:hình|ảnh)\s+(?:vẽ|minh\s+h[oọ]a|minh\s+ho[aạ])\b"
+    r"|(?:^|[.!?:;]\s+)[*_]*(?:hình|ảnh|figure|fig\.)\s*\d+\s*[:.]"
+    r"|\b(?:see|shown in|as in)\s+(?:the\s+)?(?:figure|picture|image)\b"
+    r"|\b(?:figure|fig\.)\s*\d+\b",
+    re.I,
+)
+MOJIBAKE = re.compile(r"Ã[\x80-\xbf]|Ä[\x80-\xbf]|Æ[\x80-\xbf]|á[º»]|�")
+IMAGE_TEXT_MIN_CHARS = 300
+MOJIBAKE_MIN = 5
+
+
+RULE_LINE = re.compile(r"(?m)^[ \t]*[-=*_~#]{3,}[ \t]*$")
+HEADING_MARK = re.compile(r"(?m)^[ \t]*#+[ \t]*")
+
+
+# Bump when readiness rules change: parked problems are then re-triaged
+# instead of keeping a verdict made by the old rules.
+READINESS_VERSION = "readiness_v3"
+
+
+def readiness_version():
+    return READINESS_VERSION
+
+
+def parked_verdict_stale(route):
+    """Whether a source-parked verdict was made under rules that changed.
+
+    Only a *recorded*, different rules version counts (routes written before
+    versions existed keep their verdict), and enabling PDF text only reopens
+    problems that were parked because their statement was PDF-only.
+    Verification-parked routes are not readiness verdicts and never qualify.
+    """
+    from django.conf import settings
+
+    if route.state != Route.State.DEFERRED_SOURCE:
+        return False
+    stored = (route.details_json or {}).get("readiness_version")
+    if stored and stored.split("|")[0] != READINESS_VERSION:
+        return True
+    return route.reason_code == "pdf_statement_only" and bool(
+        getattr(settings, "STANDARDIZATION_PDF_TEXT_SOURCE", False)
+    )
+
+
+def statement_body(text):
+    """Visible text without rule lines, heading marks or CR/LF noise."""
+    text = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    text = HEADING_MARK.sub("", RULE_LINE.sub("", text))
+    return " ".join(text.split()).strip(" -_:")
+
+
+def statement_form_issues(classification, plain):
+    """Statement forms automation must set aside rather than guess from.
+
+    * a statement that exists only as PDF text (formulas, tables and layout
+      are lost) unless ``STANDARDIZATION_PDF_TEXT_SOURCE`` allows it;
+    * a statement that lives in, or points the reader to, an image the model
+      cannot see;
+    * text with broken encoding.
+    """
+    from django.conf import settings
+
+    from judge.standardization.enums import SourceKind
+
+    issues = []
+    kinds = set(classification.source_kinds)
+    primary = classification.primary_source
+    if primary == SourceKind.PDF_TEXT and not getattr(
+        settings, "STANDARDIZATION_PDF_TEXT_SOURCE", False
+    ):
+        issues.append("pdf_statement_only")
+    headings = (classification.inventory or {}).get("headings") or {}
+    # A short statement with an illustration is fine when it still states its
+    # input and output; without them the task is probably in the picture.
+    short_without_io = len(plain) < IMAGE_TEXT_MIN_CHARS and not (
+        headings.get("input") and headings.get("output")
+    )
+    if SourceKind.IMAGE in kinds and (
+        not primary
+        or (
+            primary in (SourceKind.MARKDOWN, SourceKind.LEGACY_HTML)
+            and (short_without_io or IMAGE_REFERENCE.search(plain))
+        )
+    ):
+        issues.append("statement_needs_image")
+    if len(MOJIBAKE.findall(classification.extracted_text or "")) >= MOJIBAKE_MIN:
+        issues.append("statement_unreadable")
+    return issues
+
+
 def source_readiness(
-    problem, *, classification=None, require_tests=True, use_parking=True
+    problem,
+    *,
+    classification=None,
+    require_tests=True,
+    use_parking=True,
+    with_fingerprint=True,
 ):
     classification = classification or classify_problem(problem)
     contract = read_contract(problem, classification.extracted_text)
-    report = Readiness(fingerprint(problem), classification, contract)
-    plain = visible_text(classification.extracted_text).strip("# -_\n")
+    # The fingerprint hashes the test tree; storage-free callers skip it.
+    report = Readiness(
+        fingerprint(problem) if with_fingerprint else "", classification, contract
+    )
+    plain = statement_body(visible_text(classification.extracted_text))
+    # Specific reasons first: the first issue is what people see and act on.
+    report.issues.extend(statement_form_issues(classification, plain))
+    report.issues.extend(sorted(set(classification.quality_flags) & SOURCE_FLAGS))
     if (
         classification.needs_source
         or not TITLE_ONLY.sub("", plain).strip()
         or (TITLE_ONLY.match(plain) and len(plain.split()) <= 10)
-        or plain.casefold() == visible_text(problem.name).strip().casefold()
+        or plain.casefold() == statement_body(visible_text(problem.name)).casefold()
     ):
         report.issues.append("statement_missing")
-    report.issues.extend(sorted(set(classification.quality_flags) & SOURCE_FLAGS))
     if contract.issues:
         report.issues.append("grading_contract_conflict")
     if contract.kind in ("function", "interactive", "output_only"):
@@ -262,7 +407,7 @@ def source_readiness(
             fingerprint=report.fingerprint,
             state=Route.State.DEFERRED_SOURCE,
         ).first()
-        if parked:
+        if parked and not parked_verdict_stale(parked):
             report.issues = [parked.reason_code]
             report.reused_parking = True
     return report
@@ -292,6 +437,7 @@ def save_readiness(problem, report, batch=None):
             "details_json": {
                 **report.as_json(),
                 "category": issue_category(report.reason) if report.reason else "",
+                "readiness_version": readiness_version(),
             },
             "batch": batch,
         },

@@ -139,3 +139,21 @@ class CodeThemeTest(TestCase):
         self.assertIn('name="code_theme"', content)
         for preset in ("white", "gray", "dark"):
             self.assertIn(f'value="{preset}"', content)
+
+    def test_settings_page_previews_the_themes(self):
+        self.client.force_login(self.profile.user)
+        content = self.client.get(reverse("user_edit_profile")).content.decode()
+        self.assertIn('id="theme-preview-editor"', content)
+        # The editor preview follows the presets the server uses.
+        self.assertIn('"dark": "monokai"', content)
+        # Both samples are rendered as highlighted statement code blocks, not
+        # just carried in the script data.
+        blocks = content[
+            content.index('class="content-description theme-preview-block"') :
+        ]
+        blocks = blocks[
+            : blocks.index("</section>") if "</section>" in blocks else None
+        ]
+        self.assertEqual(blocks.count('class="highlight"'), 2)
+        self.assertIn('<span class="k">return</span>', blocks)
+        self.assertIn('<span class="nb">print</span>', blocks)

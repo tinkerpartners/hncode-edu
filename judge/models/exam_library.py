@@ -1,6 +1,5 @@
 import re
 
-from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.contrib.contenttypes.fields import GenericRelation
 from django.core.validators import MaxValueValidator, MinValueValidator
@@ -22,6 +21,25 @@ class ExamSeries(models.Model):
         "BlogPost", null=True, blank=True, on_delete=models.SET_NULL
     )
     is_published = models.BooleanField("Đã công bố", default=False, db_index=True)
+    course = models.ForeignKey(
+        "Course",
+        verbose_name="Course luyện tập",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="exam_series",
+        help_text="Dùng khi kỳ thi không chia bảng. Bảng nào có course riêng thì đặt ở bảng.",
+    )
+    mock_limit_default = models.PositiveSmallIntegerField(
+        "Thi thử: lượt nộp mỗi bài (0 là không giới hạn)",
+        default=0,
+        help_text="Mặc định cho bộ đề mới của kỳ thi, và khi áp mặc định cho các bộ đề đã có.",
+    )
+    mock_delayed_default = models.BooleanField(
+        "Thi thử: ẩn kết quả tới khi kết thúc",
+        default=False,
+        help_text="Bài nộp vẫn được chấm ngay; thí sinh xem kết quả khi hết giờ hoặc khi bấm kết thúc.",
+    )
 
     class Meta:
         ordering = ("title", "pk")
@@ -30,6 +48,13 @@ class ExamSeries(models.Model):
 
     def __str__(self):
         return self.title
+
+    def mock_defaults(self):
+        """Mock settings a new paper of this exam gets."""
+        return {
+            "mock_limit": self.mock_limit_default,
+            "mock_delayed": self.mock_delayed_default,
+        }
 
     def get_absolute_url(self):
         return reverse("exam_series", args=[self.slug])
@@ -85,6 +110,14 @@ class ExamGroup(models.Model):
     color = models.CharField("Màu", max_length=10, choices=COLORS, default="blue")
     order = models.PositiveSmallIntegerField("Thứ tự", default=0)
     divisions = models.ManyToManyField(ExamDivision, verbose_name="Gồm các bảng")
+    course = models.ForeignKey(
+        "Course",
+        verbose_name="Course luyện tập",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="exam_groups",
+    )
 
     class Meta:
         ordering = ("order", "pk")
@@ -162,7 +195,11 @@ class ExamPaper(models.Model):
     mock_limit = models.PositiveSmallIntegerField(
         "Lượt nộp mỗi bài (0 là không giới hạn)", default=0
     )
-    mock_delayed = models.BooleanField("Chấm và trả kết quả sau hết giờ", default=False)
+    mock_delayed = models.BooleanField(
+        "Ẩn kết quả tới khi kết thúc",
+        default=False,
+        help_text="Bài nộp vẫn được chấm ngay; thí sinh xem kết quả khi hết giờ hoặc khi bấm kết thúc.",
+    )
 
     class Meta:
         ordering = ("-year", "round_name", "title", "pk")
@@ -184,21 +221,55 @@ class ExamPaper(models.Model):
     def __str__(self):
         return self.title
 
-    def clean(self):
-        super().clean()
-        if self.mock_delayed:
-            if not settings.EXAM_LIBRARY_DELAYED_GRADING_ENABLED:
-                raise ValidationError(
-                    {
-                        "mock_delayed": "Quản trị hệ thống cần xác nhận bộ lập lịch trước khi bật chấm sau giờ."
-                    }
-                )
-            if not self.mock_limit:
-                raise ValidationError(
-                    {
-                        "mock_limit": "Chấm sau giờ cần giới hạn lượt nộp mỗi bài lớn hơn 0."
-                    }
-                )
+    def save(self, *args, **kwargs):
+        # A new paper left with the plain defaults takes those of its exam.
+        if (
+            self._state.adding
+            and self.series_id
+            and not self.mock_limit
+            and not self.mock_delayed
+        ):
+            for field, value in self.series.mock_defaults().items():
+                setattr(self, field, value)
+        super().save(*args, **kwargs)
+        self.sync_mock_result_visibility()
+
+    def sync_mock_result_visibility(self):
+        """Hide the mock contest's results exactly when the paper gives them after time.
+
+        The flags are set in two queries, as ContestProblem.save would, and the
+        scores are recomputed by a background task after the commit, so saving
+        a paper (or applying defaults to many) stays fast in the admin.
+        """
+        from django.db import transaction
+
+        from judge.models.contest import (
+            ContestProblem,
+            ContestSubmission,
+            get_contest_problem_ids,
+            get_contest_problem_points,
+        )
+        from judge.tasks.contest import rescore_contest
+
+        if not self.mock_contest_id:
+            return
+        changed = list(
+            self.mock_contest.contest_problems.exclude(
+                is_result_hidden=self.mock_delayed
+            ).values_list("id", flat=True)
+        )
+        if not changed:
+            return
+        ContestProblem.objects.filter(id__in=changed).update(
+            is_result_hidden=self.mock_delayed
+        )
+        ContestSubmission.objects.filter(problem_id__in=changed).update(
+            is_result_hidden=self.mock_delayed
+        )
+        get_contest_problem_points.dirty(self.mock_contest_id)
+        get_contest_problem_ids.dirty(self.mock_contest_id)
+        key = self.mock_contest.key
+        transaction.on_commit(lambda: rescore_contest.delay(key))
 
     @property
     def year_label(self):

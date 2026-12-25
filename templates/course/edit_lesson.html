@@ -1,11 +1,11 @@
 {% extends "course/base.html" %}
 
 {% block two_col_media %}
-  <link rel="stylesheet" href="{{ static('course.css') }}?v=20261125b">
+  <link rel="stylesheet" href="{{ static('course.css') }}?v=20261201a">
 {% endblock %}
 
 {% block js_media %}
-  <script src="https://code.jquery.com/ui/1.12.1/jquery-ui.min.js"></script>
+  <script src="{{ static('libs/jquery-ui/jquery-ui.min.js') }}"></script>
   <script>
     $(function() {
       {% if tab == 'prerequisites' %}

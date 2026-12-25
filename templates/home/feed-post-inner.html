@@ -29,7 +29,7 @@
   <a href="{{ url('blog_post', post.id, post.slug) }}">{{ post.title }}</a>
 </h2>
 {% call feed_preview(feed_preview_id|default('article-preview-' ~ post.id) if blog_cards else None) %}
-  {{ post.content|markdown(lazy_load=True)|reference|str|safe }}
+  {{ post.content|markdown(lazy_load=True, profile="rich")|reference|str|safe }}
 {% endcall %}
 {% if blog_cards %}
   <div class="home-news-footer">

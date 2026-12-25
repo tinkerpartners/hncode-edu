@@ -1,12 +1,14 @@
 {% set query_string = request.GET.urlencode() %}
-{% set my_courses_url = url('course_list') + '?tab=my' %}
-{% set joinable_courses_url = url('course_list') + '?tab=joinable' %}
-{% set all_courses_url = url('course_list') + '?tab=all' %}
+{# Switching tabs keeps the chosen exam and division. #}
+{% set tag_suffix = ('&' + tag_query) if tag_query else '' %}
+{% set my_courses_url = url('course_list') + '?tab=my' + tag_suffix %}
+{% set joinable_courses_url = url('course_list') + '?tab=joinable' + tag_suffix %}
+{% set all_courses_url = url('course_list') + '?tab=all' + tag_suffix %}
 <div class="left-sidebar">
-  {{ make_tab_item('featured', 'fa fa-star', url('course_list') + '?tab=featured', _('Featured courses')) }}
+  {{ make_tab_item('featured', 'fa fa-star', url('course_list') + '?tab=featured' + tag_suffix, _('Featured courses')) }}
   {% if request.user.is_authenticated %}
     {{ make_tab_item('my', 'fa fa-user', my_courses_url, _('My Courses')) }}
-    {{ make_tab_item('interested', 'fa fa-bookmark', url('course_list') + '?tab=interested', _('Saved courses')) }}
+    {{ make_tab_item('interested', 'fa fa-bookmark', url('course_list') + '?tab=interested' + tag_suffix, _('Saved courses')) }}
     {{ make_tab_item('joinable', 'fa fa-plus-circle', joinable_courses_url, _('Join Courses')) }}
   {% else %}
     {{ make_tab_item('joinable', 'fa fa-list', joinable_courses_url, _('Available Courses')) }}

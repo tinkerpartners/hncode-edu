@@ -235,3 +235,25 @@ class ContestIDETest(StrictContestMixin, TestCase):
         response = self.client.get(self.ide_url(), {"submission": submission.id})
 
         self.assertEqual(response.status_code, 404)
+
+
+@override_settings(LANGUAGE_CODE="en")
+class StrictBackToProblemTest(StrictContestMixin, TestCase):
+    """The contest screens offer a way back to the IDE in a proctored session."""
+
+    def ranking(self):
+        return self.client.get(reverse("contest_ranking", args=(self.contest.key,)))
+
+    def test_the_rankings_offer_a_way_back_in_a_strict_session(self):
+        self.join()
+        self.login()
+
+        self.assertContains(self.ranking(), 'id="strict-back-ide"')
+
+    def test_not_outside_strict_mode(self):
+        self.contest.is_strict = False
+        self.contest.save()
+        self.join()
+        self.login()
+
+        self.assertNotContains(self.ranking(), 'id="strict-back-ide"')

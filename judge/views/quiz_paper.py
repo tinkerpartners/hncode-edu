@@ -3401,6 +3401,8 @@ def _visible(request, quiz, session, slot=None):
     contest = participation.contest
     if contest.is_editable_by(request.user):
         return True
+    if participation.library_deadline is not None:
+        return participation.library_deadline <= timezone.now()
     # A practice run of a past contest ends with the person's own clock.
     over = participation.ended if participation.virtual else contest.ended
     if slot is not None:

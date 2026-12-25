@@ -1,6 +1,5 @@
 from datetime import timedelta
 
-from django.conf import settings
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import Max, Prefetch, prefetch_related_objects
@@ -14,6 +13,7 @@ from judge.models import (
     Course,
     CourseContest,
     CourseLessonProblem,
+    ExamDeferredSubmission,
     ExamMockArchive,
     ExamMockSession,
     ExamPaper,
@@ -271,11 +271,6 @@ def source_items(paper):
 def mock_configuration_error(paper):
     if not (paper.mock_contest_id and paper.mock_minutes):
         return "Chưa bật thi thử."
-    if paper.mock_delayed:
-        if not settings.EXAM_LIBRARY_DELAYED_GRADING_ENABLED:
-            return "Thi thử chấm sau giờ hiện chưa mở."
-        if not paper.mock_limit:
-            return "Chấm sau giờ cần giới hạn lượt nộp mỗi bài lớn hơn 0."
     contest = paper.mock_contest
     if (
         not contest.ended
@@ -301,16 +296,32 @@ def mock_configuration_error(paper):
         )
         for _, _, problem, quiz, points, row in source_items(paper)
     ]
-    if not signature or any(row.quiz_id for row in rows) or signature != source:
+    if not signature or signature != source:
         return "Danh sách bài, thứ tự hoặc cách tính điểm đã thay đổi. Hãy đồng bộ thi thử."
     return None
+
+
+def apply_series_mock_defaults(papers):
+    """Give papers the mock settings of their exam. Returns how many changed.
+
+    The submission limit applies to attempts started afterwards. Hiding results
+    applies to the mock contest at once, so also to attempts in progress.
+    """
+    changed = 0
+    for paper in papers.select_related("series", "mock_contest"):
+        defaults = paper.series.mock_defaults()
+        if any(getattr(paper, field) != value for field, value in defaults.items()):
+            for field, value in defaults.items():
+                setattr(paper, field, value)
+            paper.save(update_fields=list(defaults))
+            changed += 1
+    return changed
 
 
 def mock_configuration_matches(paper):
     return mock_configuration_error(paper) is None
 
 
-@transaction.atomic
 def _deliver_papers(rows, items):
     """Each paper keeps the version the source place used, or its newest."""
     from judge.models import QuizPaperDelivery
@@ -330,6 +341,7 @@ def _deliver_papers(rows, items):
         )
 
 
+@transaction.atomic
 def create_mock_contest(
     paper, owner, *, use_original_duration=False, synchronize=False
 ):
@@ -437,7 +449,7 @@ def create_mock_contest(
                 points=points,
                 order=index,
                 partial=getattr(row, "partial", True),
-                # A practice run shows the result when it ends.
+                is_result_hidden=paper.mock_delayed,
                 **({"max_submissions": 1} if quiz else {}),
             )
             for index, (_, _, problem, quiz, points, row) in enumerate(items, 1)
@@ -459,12 +471,6 @@ def start_mock(request, paper):
         .select_related("lesson__course", "contest", "mock_contest")
         .get(pk=paper.pk)
     )
-    if paper.mock_delayed and (
-        not settings.EXAM_LIBRARY_DELAYED_GRADING_ENABLED or not paper.mock_limit
-    ):
-        raise ValidationError(
-            _("Mock exams judged after time is up are not available yet.")
-        )
     profile = Profile.objects.select_for_update().get(pk=request.profile.pk)
     now = timezone.now()
     session = active_mock_sessions(profile, now).first()
@@ -540,13 +546,23 @@ def finish_mock(profile_id, contest, participation_id=None):
     )
     if session is None:
         return
-    # Existing delayed submissions keep their scheduled grading time.
     ContestParticipation.objects.filter(pk=session.participation_id).update(
         library_deadline=now
     )
+    # Finishing early hands results back now rather than at the original deadline:
+    # submissions held for after the attempt become due at once.
+    ExamDeferredSubmission.objects.filter(
+        submission__contest__participation_id=session.participation_id,
+        dispatched_at__isnull=True,
+        ready_at__gt=now,
+    ).update(ready_at=now)
     if profile.current_contest_id == session.participation_id:
         profile.current_contest_id = None
         profile.save(update_fields=["current_contest"])
+    # Results held back from the profile's points count again.
+    from judge.tasks.submission import update_user_points
+
+    transaction.on_commit(lambda: update_user_points.delay(profile_id))
 
 
 def active_paper_session(profile, paper):

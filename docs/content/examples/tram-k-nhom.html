@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Đoạn k nhóm gần trạm nhất</title>
+<style>
+  :root { --fg: #1f2933; --muted: #616e7c; --line: #cbd2d9; --hl: #f5a623; --best: #2f9e44; --bg: #fff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 12px; font: 14px/1.5 "Segoe UI", Arial, sans-serif; color: var(--fg); background: var(--bg); }
+  form { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; margin-bottom: 10px; }
+  label { display: flex; flex-direction: column; font-size: 12px; color: var(--muted); }
+  input { font: inherit; padding: 4px 6px; border: 1px solid var(--line); border-radius: 4px; min-width: 0; }
+  input#a { width: min(320px, 70vw); }
+  input#b, input#k { width: 80px; }
+  button { font: inherit; padding: 4px 10px; border: 1px solid var(--line); border-radius: 4px; background: #f5f7fa; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  .controls { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
+  #status { margin: 6px 0; min-height: 1.5em; }
+  #error { color: #c92a2a; min-height: 1.2em; font-size: 13px; }
+  svg { width: 100%; height: auto; display: block; }
+  table { border-collapse: collapse; margin-top: 8px; font-size: 13px; }
+  td, th { border: 1px solid var(--line); padding: 2px 8px; text-align: right; }
+  tr.cur td { background: #fff4e0; }
+  tr.best td { font-weight: 600; color: var(--best); }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<form id="f" autocomplete="off" onsubmit="return false">
+  <label>Tọa độ A (cách nhau bởi dấu cách hoặc phẩy)<input id="a" value="1 2 4 8 9 11"></label>
+  <label>Trạm b<input id="b" value="7"></label>
+  <label>Số nhóm k<input id="k" value="3"></label>
+  <button id="apply" type="button">Áp dụng</button>
+</form>
+<div id="error" role="alert"></div>
+<div class="controls">
+  <button id="prev" type="button" aria-label="Bước trước">◀ Trước</button>
+  <button id="play" type="button">▶ Chạy</button>
+  <button id="next" type="button" aria-label="Bước sau">Sau ▶</button>
+  <button id="best" type="button">Đến đoạn tốt nhất</button>
+</div>
+<div id="status" aria-live="polite"></div>
+<svg id="plot" viewBox="0 0 640 120" role="img" aria-label="Trục số với các nhóm và trạm"></svg>
+<table id="tbl"><thead><tr><th>Đoạn</th><th>Phần tử</th><th>Chi phí Σ|aᵢ − b|</th></tr></thead><tbody></tbody></table>
+<script>
+(function () {
+  'use strict';
+  var MAX_N = 60, MAX_ABS = 1e9;
+  var state = { a: [], b: 0, k: 0, windows: [], step: 0, bestIdx: -1, timer: null };
+  var $ = function (id) { return document.getElementById(id); };
+  var SVGNS = 'http://www.w3.org/2000/svg';
+
+  function parse() {
+    var raw = $('a').value.trim();
+    var parts = raw ? raw.split(/[\s,;]+/) : [];
+    if (parts.length > MAX_N) throw new Error('Tối đa ' + MAX_N + ' tọa độ.');
+    var a = parts.map(function (s) {
+      if (!/^-?\d+$/.test(s)) throw new Error('"' + s + '" không phải số nguyên.');
+      var v = Number(s);
+      if (Math.abs(v) > MAX_ABS) throw new Error('Tọa độ phải trong [-10^9, 10^9].');
+      return v;
+    });
+    var bs = $('b').value.trim(), ks = $('k').value.trim();
+    if (!/^-?\d+$/.test(bs) || Math.abs(Number(bs)) > MAX_ABS) throw new Error('b phải là số nguyên trong [-10^9, 10^9].');
+    if (!/^\d+$/.test(ks)) throw new Error('k phải là số nguyên không âm.');
+    var k = Number(ks);
+    if (k > a.length) throw new Error('k không được lớn hơn số tọa độ (' + a.length + ').');
+    a.sort(function (x, y) { return x - y; });
+    return { a: a, b: Number(bs), k: k };
+  }
+
+  // Sliding window over the sorted coordinates: cost of [i, i+k) is
+  // Σ|a_j − b|. Values stay below 60 · 2·10^9, well inside 2^53.
+  function compute(a, b, k) {
+    var windows = [];
+    if (k === 0) return [{ i: 0, cost: 0 }];
+    var cost = 0, j;
+    for (j = 0; j < k; j++) cost += Math.abs(a[j] - b);
+    windows.push({ i: 0, cost: cost });
+    for (j = k; j < a.length; j++) {
+      cost += Math.abs(a[j] - b) - Math.abs(a[j - k] - b);
+      windows.push({ i: j - k + 1, cost: cost });
+    }
+    return windows;
+  }
+
+  function el(name, attrs, text) {
+    var n = document.createElementNS(SVGNS, name);
+    for (var key in attrs) n.setAttribute(key, attrs[key]);
+    if (text !== undefined) n.textContent = text;
+    return n;
+  }
+
+  function draw() {
+    var svg = $('plot');
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    var a = state.a, b = state.b;
+    var lo = Math.min.apply(null, a.concat([b])), hi = Math.max.apply(null, a.concat([b]));
+    if (lo === hi) { lo -= 1; hi += 1; }
+    var x = function (v) { return 30 + (v - lo) / (hi - lo) * 580; };
+    svg.appendChild(el('line', { x1: 20, y1: 70, x2: 620, y2: 70, stroke: '#9aa5b1', 'stroke-width': 2 }));
+    var w = state.windows[state.step];
+    var best = state.windows[state.bestIdx];
+    if (state.k > 0 && w) {
+      var x0 = x(a[w.i]) - 10, x1 = x(a[w.i + state.k - 1]) + 10;
+      svg.appendChild(el('rect', { x: x0, y: 50, width: x1 - x0, height: 40, rx: 6,
+        fill: state.step === state.bestIdx ? '#d3f9d8' : '#fff4e0',
+        stroke: state.step === state.bestIdx ? '#2f9e44' : '#f5a623', 'stroke-width': 2 }));
+    }
+    var seen = {};
+    a.forEach(function (v, idx) {
+      var dup = seen[v] = (seen[v] || 0) + 1;
+      var inWin = w && state.k > 0 && idx >= w.i && idx < w.i + state.k;
+      var cy = 70 - (dup - 1) * 12;
+      svg.appendChild(el('circle', { cx: x(v), cy: cy, r: 7, fill: inWin ? '#f08c00' : '#52606d' }));
+      if (dup === 1) svg.appendChild(el('text', { x: x(v), y: 108, 'text-anchor': 'middle', 'font-size': 12, fill: '#323f4b' }, String(v)));
+    });
+    svg.appendChild(el('path', { d: 'M' + x(b) + ' 20 l -9 -14 h 18 z', fill: '#1971c2' }));
+    svg.appendChild(el('line', { x1: x(b), y1: 20, x2: x(b), y2: 92, stroke: '#1971c2', 'stroke-dasharray': '4 3' }));
+    svg.appendChild(el('text', { x: x(b) + 12, y: 16, 'font-size': 12, fill: '#1971c2' }, 'trạm b = ' + b));
+  }
+
+  function renderTable() {
+    var tb = $('tbl').tBodies[0];
+    while (tb.firstChild) tb.removeChild(tb.firstChild);
+    state.windows.forEach(function (w, idx) {
+      var tr = document.createElement('tr');
+      if (idx === state.step) tr.className = 'cur';
+      if (idx === state.bestIdx) tr.className += ' best';
+      var seg = state.k ? state.a.slice(w.i, w.i + state.k) : [];
+      [idx + 1, '[' + seg.join(', ') + ']', String(w.cost)].forEach(function (c) {
+        var td = document.createElement('td'); td.textContent = c; tr.appendChild(td);
+      });
+      tb.appendChild(tr);
+    });
+  }
+
+  function update() {
+    var w = state.windows[state.step], best = state.windows[state.bestIdx];
+    var seg = state.k ? state.a.slice(w.i, w.i + state.k) : [];
+    $('status').textContent = state.k === 0
+      ? 'k = 0: không chọn nhóm nào, chi phí 0.'
+      : 'Đoạn ' + (state.step + 1) + '/' + state.windows.length + ': [' + seg.join(', ') + '], chi phí ' + w.cost +
+        '. Tốt nhất đến giờ: ' + Math.min.apply(null, state.windows.slice(0, state.step + 1).map(function (q) { return q.cost; })) +
+        (state.step === state.bestIdx ? ' — đây là đoạn tối ưu.' : '');
+    $('prev').disabled = state.step === 0;
+    $('next').disabled = state.step >= state.windows.length - 1;
+    draw(); renderTable();
+  }
+
+  function stopPlay() { if (state.timer) { clearInterval(state.timer); state.timer = null; $('play').textContent = '▶ Chạy'; } }
+
+  function apply() {
+    stopPlay();
+    try {
+      var p = parse();
+      $('error').textContent = '';
+      state.a = p.a; state.b = p.b; state.k = p.k;
+      state.windows = compute(p.a, p.b, p.k);
+      state.bestIdx = 0;
+      state.windows.forEach(function (w, idx) { if (w.cost < state.windows[state.bestIdx].cost) state.bestIdx = idx; });
+      state.step = 0;
+      update();
+    } catch (e) {
+      $('error').textContent = e.message;
+    }
+  }
+
+  $('apply').addEventListener('click', apply);
+  $('f').addEventListener('keydown', function (e) { if (e.key === 'Enter') apply(); });
+  $('prev').addEventListener('click', function () { stopPlay(); if (state.step > 0) { state.step--; update(); } });
+  $('next').addEventListener('click', function () { stopPlay(); if (state.step < state.windows.length - 1) { state.step++; update(); } });
+  $('best').addEventListener('click', function () { stopPlay(); state.step = state.bestIdx; update(); });
+  $('play').addEventListener('click', function () {
+    if (state.timer) return stopPlay();
+    if (state.step >= state.windows.length - 1) state.step = 0;
+    $('play').textContent = '⏸ Tạm dừng';
+    update();
+    state.timer = setInterval(function () {
+      if (state.step >= state.windows.length - 1) return stopPlay();
+      state.step++; update();
+    }, 900);
+  });
+  document.addEventListener('visibilitychange', function () { if (document.hidden) stopPlay(); });
+  apply();
+})();
+</script>
+</body>
+</html>

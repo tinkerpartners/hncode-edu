@@ -51,7 +51,7 @@
     {% endif %}
     <link rel="stylesheet" type="text/css" href="{{ static('markdown.css') }}?v=20261124t">
     {% compress css %}
-      <link rel="stylesheet" href="{{ static('style.css') }}?v=20261125b">
+      <link rel="stylesheet" href="{{ static('style.css') }}?v=20261214a">
       {% if INLINE_FONTAWESOME %}
         <link rel="stylesheet" href="{{ static('fontawesome/css/all.min.css') }}">
       {% endif %}
@@ -59,9 +59,7 @@
       <link rel="stylesheet" type="text/css" href="{{ static('libs/clipboard/tooltip.css') }}">
       <link rel="stylesheet" type="text/css" href="{{ static('libs/select2/select2.css') }}">
     {% endcompress %}
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Fira+Code&family=Noto+Sans:ital,wght@0,400..800;1,400..800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ static('libs/fonts/fonts.css') }}">
     <link rel="canonical"
           href="{{ DMOJ_SCHEME }}://{{ DMOJ_CANONICAL|default(site.domain, true) }}{{ request.get_full_path() }}">
     {% if request.user.is_impersonate %}
@@ -392,7 +390,7 @@
         <script src="{{ static('libs/select2/select2.js') }}"></script>
         <script src="{{ static('libs/clipboard/clipboard.js') }}"></script>
         {% include "extra_js.html" %}
-        <script src="{{ static('common.js') }}?v=20261117b"></script>
+        <script src="{{ static('common.js') }}?v=20261214a"></script>
         <script src="{{ static('libs/clipboard/tooltip.js') }}"></script>
         <script type="text/javascript" src="{{ static('libs/featherlight/featherlight.min.js') }}"></script>
         <script>
@@ -411,7 +409,7 @@
            already bound, and outside the compress block above because that
            bundle is shared by every page and must not fork per contest. #}
         {{ strict_contest_config }}
-        <script src="{{ static('contest-strict.js') }}?v=20261124quiz"></script>
+        <script src="{{ static('contest-strict.js') }}?v=20261214quiz"></script>
       {% endif %}
       {% if request.in_contest %}
         <script>$(function () {
@@ -485,7 +483,7 @@
       <div id="bodyend">
         {% block bodyend %}{% endblock %}
       </div>
-      <script src="{{ static('katex_config.js') }}?v=20261124c"></script>
+      <script src="{{ static('katex_config.js') }}?v=20261126"></script>
       <script>renderKatex();</script>
       {% block footer %}
         <footer>
@@ -507,7 +505,7 @@
     {% if request.profile and request.profile.dynamic_effect != 'none' %}
       <div id="dynamic-effects-container"></div>
       <script>window.DYNAMIC_EFFECT = '{{ request.profile.dynamic_effect }}';</script>
-      <script src="{{ static('dynamic-effects.js') }}"></script>
+      <script src="{{ static('dynamic-effects.js') }}?v=20261126"></script>
     {% endif %}
   </body>
 
