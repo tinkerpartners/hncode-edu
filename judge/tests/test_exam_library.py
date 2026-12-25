@@ -6,7 +6,9 @@ from bs4 import BeautifulSoup
 from django.contrib.auth.models import Permission, User
 from django.contrib.contenttypes.models import ContentType
 from django.core.cache import cache
+from django.db import connection
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.contrib.auth.models import AnonymousUser
 from judge.sitemap import ContestSitemap
 from django.urls import reverse
@@ -29,6 +31,7 @@ from judge.models import (
     ExamMockArchive,
     ExamMockSession,
     ExamPaper,
+    ExamPaperMark,
     ExamSeries,
     Problem,
     ProblemData,
@@ -305,6 +308,25 @@ class ExamLibraryTests(TestCase):
             reverse("exam_mark", args=[self.paper.pk]), {"field": "saved", "value": "0"}
         )
         self.assertNotContains(self.client.get(listing), self.paper.title)
+
+    def test_mark_can_answer_with_the_new_button_only(self):
+        self.login()
+        url = reverse("exam_mark", args=[self.paper.pk])
+        data = {"field": "saved", "next": "/library/exams/?tab=saved", "icon_only": "1"}
+        response = self.client.post(
+            url, {**data, "value": "1"}, headers={"X-Exam-Mark": "1"}
+        )
+        self.assertEqual(response["X-Exam-Mark"], "1")
+        self.assertContains(response, 'aria-pressed="true"')
+        self.assertContains(response, 'value="/library/exams/?tab=saved"')
+        self.assertContains(response, "exam-icon-button")
+        self.assertNotContains(response, "<html")
+        self.assertTrue(ExamPaperMark.objects.get(user=self.profile).saved)
+        response = self.client.post(
+            url, {**data, "value": "0"}, headers={"X-Exam-Mark": "1"}
+        )
+        self.assertContains(response, 'aria-pressed="false"')
+        self.assertFalse(ExamPaperMark.objects.get(user=self.profile).saved)
 
     def test_preview_import_does_not_write_and_apply_is_repeatable(self):
         series = ExamSeries.objects.create(
@@ -1051,20 +1073,82 @@ class ExamLibraryTests(TestCase):
             "Hãy đồng bộ thi thử",
         )
 
+    def test_admin_list_points_out_papers_to_synchronize(self):
+        url = reverse("admin:judge_exampaper_changelist")
+        create_mock_contest(self.paper, self.profile)
+        self.login_admin()
+        response = self.client.get(url)
+        self.assertContains(response, "Đã tạo · 60 phút")
+        self.assertNotContains(response, "<strong>Cần đồng bộ</strong>")
+        self.assertEqual(
+            self.client.get(url, {"mock": "outdated"}).context["cl"].result_count, 0
+        )
+        CourseLessonProblem.objects.filter(lesson=self.lesson).update(score=80)
+        response = self.client.get(url, {"mock": "outdated"})
+        self.assertEqual(
+            [p.pk for p in response.context["cl"].result_list], [self.paper.pk]
+        )
+        self.assertContains(response, "<strong>Cần đồng bộ</strong>")
+        self.assertContains(
+            response, reverse("admin:judge_exampaper_mock", args=[self.paper.pk])
+        )
+
+    def test_admin_list_queries_do_not_grow_with_papers(self):
+        def add(number):
+            lesson = CourseLesson.objects.create(
+                course=self.course, title=f"Đề {number}", points=100
+            )
+            CourseLessonProblem.objects.create(
+                lesson=lesson, problem=self.problem, score=100
+            )
+            paper = ExamPaper.objects.create(
+                series=self.series,
+                title=f"Đề {number}",
+                slug=f"extra-{number}",
+                year=2020,
+                lesson=lesson,
+                mock_minutes=60,
+            )
+            create_mock_contest(paper, self.profile)
+
+        def queries(params):
+            self.client.get(url, params)
+            with CaptureQueriesContext(connection) as captured:
+                self.assertEqual(self.client.get(url, params).status_code, 200)
+            return len(captured)
+
+        url = reverse("admin:judge_exampaper_changelist")
+        self.login_admin()
+        add(1)
+        before = [queries(params) for params in ({}, {"mock": "outdated"})]
+        for number in range(2, 6):
+            add(number)
+        after = [queries(params) for params in ({}, {"mock": "outdated"})]
+        self.assertEqual(before, after)
+
     def test_contest_mock_list_shows_only_accessible_current_papers(self):
         target = create_mock_contest(self.paper, self.profile)
         contest_url = reverse("contest_view", args=[target.key])
         mock_url = reverse("mock_contest_list")
-        self.assertNotContains(self.client.get(mock_url), contest_url)
+        response = self.client.get(mock_url)
+        self.assertNotContains(response, contest_url)
+        self.assertContains(
+            response, gettext("Log in to see the mock exams of your courses.")
+        )
         self.login()
         response = self.client.get(mock_url, {"contest": target.key})
         self.assertContains(response, f'href="{contest_url}"')
         self.assertContains(response, gettext("%(count)s minutes") % {"count": 60})
-        self.assertRegex(
-            response.content.decode(), r"id='past-url'[^>]*aria-current=\"page\""
+        self.assertNotContains(
+            response, gettext("Log in to see the mock exams of your courses.")
         )
-        for tab in ("active", "current", "future"):
-            self.assertNotContains(
+        self.assertRegex(response.content.decode(), r'tab=all"[^>]*aria-current="page"')
+        self.assertNotContains(
+            self.client.get(mock_url, {"tab": "active"}), f'href="{contest_url}"'
+        )
+        # Links from before the time tabs were dropped still find the exam.
+        for tab in ("past", "current", "future"):
+            self.assertContains(
                 self.client.get(mock_url, {"tab": tab}), f'href="{contest_url}"'
             )
         self.assertNotContains(

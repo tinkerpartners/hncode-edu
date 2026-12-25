@@ -15012,6 +15012,18 @@ msgstr "Trả kết quả sau mỗi lần chấm"
 msgid "No matching mock exams."
 msgstr "Chưa có kỳ thi thử phù hợp."
 
+msgid "Log in to see the mock exams of your courses."
+msgstr "Đăng nhập để xem các đề thi thử trong khóa học của bạn."
+
+msgid "You are not taking a mock exam right now."
+msgstr "Bạn không có lượt thi thử nào đang chạy."
+
+msgid "No mock exams are open to you yet."
+msgstr "Bạn chưa có đề thi thử nào. Hãy tham gia khóa học có đề thi thử."
+
+msgid "Other papers"
+msgstr "Đề khác"
+
 msgid "Mock exam pages"
 msgstr "Phân trang kỳ thi thử"
 

@@ -11,5 +11,5 @@
 {% endblock %}
 {% block bodyend %}
   <script defer src="{{ static('exam-library-filters.js') }}?v=2"></script>
-  {% if request.profile %}{% include "exam_library/mock-dialog.html" %}{% endif %}
+  {% if request.profile %}<script defer src="{{ static('exam-library-marks.js') }}?v=1"></script>{% include "exam_library/mock-dialog.html" %}{% endif %}
 {% endblock %}

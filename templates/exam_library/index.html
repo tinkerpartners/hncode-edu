@@ -1,5 +1,4 @@
 {% extends "exam_library/base.html" %}
-{% from "exam_library/macros.html" import mark_button, mock_link, practice_link with context %}
 {% block exam_body %}
   <a class="exam-back" href="{{ series.get_absolute_url() if group else (url('exam_library') if series else url('library_root')) }}">
     <i class="fa fa-arrow-left" aria-hidden="true"></i> {{ series.title if group else (_('All exams') if series else _('Document library')) }}
@@ -105,6 +104,12 @@
         </article>
       {% endfor %}
     </div>
+    {% if other_papers %}
+      <section class="exam-paper-list" aria-labelledby="exam-other-title">
+        <h2 class="exam-year" id="exam-other-title">{{ _('Other papers') }}</h2>
+        {% for paper in other_papers %}{% include "exam_library/paper-row.html" %}{% endfor %}
+      </section>
+    {% endif %}
     {% if ungrouped %}<p class="exam-meta">{{ ngettext('%(count)s paper is not in any division yet. Set its division in the admin.', '%(count)s papers are not in any division yet. Set their divisions in the admin.', ungrouped, count=ungrouped) }}</p>{% endif %}
   {% elif page.object_list %}
     <div class="exam-paper-list">
@@ -114,30 +119,7 @@
           {% set shown.year = paper.year %}
           <h2 class="exam-year">{{ paper.year_label }}</h2>
         {% endif %}
-        <article class="exam-row">
-          <a class="exam-row-info" href="{{ paper.link }}">
-            {% if not series %}<span class="exam-meta">{{ paper.series.title }}</span>{% endif %}
-            <h2>{{ paper.title }} <i class="fa fa-chevron-right" aria-hidden="true"></i></h2>
-            {% if paper.matches %}<div class="exam-meta">{{ _('Matching problems: %(names)s', names=paper.matches|join(', ')) }}</div>{% endif %}
-            <ul class="exam-meta exam-paper-facts">
-              {% if not paper.year_in_title and not by_year %}<li>{{ paper.year_label }}</li>{% endif %}
-              {% if paper.round_name and paper.round_name not in paper.title %}<li>{{ paper.round_name }}</li>{% endif %}
-              {% for division in paper.divisions.all() %}
-                {% if division.name not in paper.title %}<li>{{ division.name }}</li>{% endif %}
-              {% endfor %}
-              {% if paper.duration_minutes %}<li>{{ _('%(count)s minutes', count=paper.duration_minutes) }}</li>{% endif %}
-              {% if paper.source_allowed %}<li>{{ ngettext('%(count)s problem', '%(count)s problems', paper.entries|length, count=paper.entries|length) }}</li><li>{{ _('%(count)s points', count=paper.total_points) }}</li>{% endif %}
-            </ul>
-            {% if request.profile and paper.source_allowed and paper.entries %}
-              <div class="exam-progress-line"><progress value="{{ paper.percent }}" max="100" aria-label="{{ _('Paper progress') }}"></progress><span>{{ _('Full score on %(done)s/%(total)s · %(earned)s/%(points)s points', done=paper.completed, total=paper.entries|length, earned=paper.earned|round(2), points=paper.total_points) }}</span></div>
-            {% endif %}
-          </a>
-          <div class="exam-actions">
-            {% if paper.practice_url and not request.in_contest and not paper.mock_active %}{{ practice_link(paper) }}{% endif %}
-            {% if paper.mock_active or (paper.mock_available and not request.in_contest) %}{{ mock_link(paper, paper.mock_active) }}{% endif %}
-            {% if request.profile %}{{ mark_button(paper, next_url=request.get_full_path(), icon_only=true) }}{% endif %}
-          </div>
-        </article>
+        {% include "exam_library/paper-row.html" %}
       {% endfor %}
     </div>
     {% if page.has_other_pages() %}
