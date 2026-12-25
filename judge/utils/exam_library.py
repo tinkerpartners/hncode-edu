@@ -301,6 +301,14 @@ def mock_configuration_error(paper):
     return None
 
 
+def prefetch_mock_configuration(papers):
+    """Load what ``mock_configuration_error`` compares, for many papers at once."""
+    papers = [paper for paper in papers if paper.mock_contest_id]
+    prefetch_items(papers)
+    prefetch_related_objects(papers, "mock_contest__contest_problems")
+    return papers
+
+
 def apply_series_mock_defaults(papers):
     """Give papers the mock settings of their exam. Returns how many changed.
 
