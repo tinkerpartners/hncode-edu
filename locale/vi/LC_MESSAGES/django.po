@@ -15024,6 +15024,9 @@ msgstr "Bạn chưa có đề thi thử nào. Hãy tham gia khóa học có đ�
 msgid "Other papers"
 msgstr "Đề khác"
 
+msgid "%(year)s paper"
+msgstr "Đề %(year)s"
+
 msgid "Mock exam pages"
 msgstr "Phân trang kỳ thi thử"
 

@@ -10,6 +10,6 @@
   <div class="exam-library">{% block exam_body %}{% endblock %}</div>
 {% endblock %}
 {% block bodyend %}
-  <script defer src="{{ static('exam-library-filters.js') }}?v=2"></script>
+  <script defer src="{{ static('exam-library-filters.js') }}?v=3"></script>
   {% if request.profile %}<script defer src="{{ static('exam-library-marks.js') }}?v=1"></script>{% include "exam_library/mock-dialog.html" %}{% endif %}
 {% endblock %}
