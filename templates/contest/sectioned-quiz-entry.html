@@ -1,0 +1,14 @@
+{% from "contest/sectioned-quiz-action.html" import action_url %}
+<section class="paper-page paper-contest-entry{{ ' paper-dark' if use_darkmode }}" aria-labelledby="contest-paper-title">
+  <h2 id="contest-paper-title">Đề kiểm tra</h2>
+  {% for paper in contest_papers.values() %}
+    <div class="paper-contest-card">
+      <div><strong>{{ paper.item.quiz.title }}</strong><p>{{ paper.count }} câu · {{ paper.item.points }} điểm · {{ paper.status }}</p></div>
+      {% if paper.action is defined %}
+        <a class="paper-button paper-primary" href="{{ action_url(paper) }}">{{ {'result': 'Xem kết quả', 'take': 'Tiếp tục làm', 'intro': 'Vào đề'}[paper.action] }}</a>
+      {% elif is_editor %}
+        <a class="paper-button" href="{{ url('paper_report', paper.item.quiz.code, contest.id) }}">Theo dõi và điểm</a>
+      {% endif %}
+    </div>
+  {% endfor %}
+</section>

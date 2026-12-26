@@ -35,6 +35,7 @@
 {% endblock %}
 
 {% block middle_content %}
+  {% include "messages.html" %}
   {% if lesson.id %}
     <center><h2>{{lesson.title}} </h2></center>
   {% endif %}
@@ -90,13 +91,13 @@
       {% if quiz_formset %}
         <h4 style="display: flex; align-items: center; gap: 0.5em;">
           {{_("Quizzes")}}
-          <a href="{{ url('quiz_create') }}" target="_blank" style="font-size: 0.8em; font-weight: normal;">
-            <i class="fa fa-plus"></i> {{_("Create Quiz")}}
-          </a>
+          {% if request.user.has_perm('judge.add_quiz') %}<a href="{{ url('paper_library') }}{{ '?lesson=%d'|format(lesson.id) if lesson and lesson.id }}" target="_blank" style="font-size: 0.8em; font-weight: normal;">
+            <i class="fa fa-plus"></i> {{_("Tạo đề Quiz")}}
+          </a>{% endif %}
         </h4>
         {{ sortable_formset(quiz_formset, {
         'order_field': 'order',
-        'add_text': _('Add Quiz'),
+        'add_text': _('Thêm đề Quiz'),
         'empty_text': _('No quizzes added yet.')
         }) }}
       {% endif %}

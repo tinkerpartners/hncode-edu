@@ -450,15 +450,22 @@ def _sanitize_iframe_autoplay(soup):
 _markdown_local = threading.local()
 
 
-def _get_markdown_instance(rich=False):
-    attr = "rich_instance" if rich else "instance"
-    inst = getattr(_markdown_local, attr, None)
+def _get_markdown_instance(rich=False, *, emoticons=True):
+    instances = getattr(_markdown_local, "instances", None)
+    if instances is None:
+        instances = _markdown_local.instances = {}
+    key = (rich, emoticons)
+    inst = instances.get(key)
     if inst is None:
         inst = _markdown.Markdown(
-            extensions=EXTENSIONS,
+            extensions=[
+                extension
+                for extension in EXTENSIONS
+                if emoticons or not isinstance(extension, EmoticonExtension)
+            ],
             extension_configs=RICH_EXTENSION_CONFIGS if rich else EXTENSION_CONFIGS,
         )
-        setattr(_markdown_local, attr, inst)
+        instances[key] = inst
     return inst
 
 
@@ -703,7 +710,9 @@ def _replace_placeholders(soup, stash, profile, nested=False):
     return counter
 
 
-def render_content_html(value, lazy_load=False, profile=PROFILE_BASIC, _nested=False):
+def render_content_html(
+    value, lazy_load=False, profile=PROFILE_BASIC, _nested=False, *, emoticons=True
+):
     """Render authored content to sanitized HTML, without the outer wrapper."""
     rich = profile == PROFILE_RICH
     # In "basic" there is no stash, so the ```svg / ```widget fences fall back
@@ -718,7 +727,7 @@ def render_content_html(value, lazy_load=False, profile=PROFILE_BASIC, _nested=F
         html = HTML_MODE_RE.sub("", value, count=1)
         html = _extract_html_mode_svgs(html, stash)
     else:
-        md = _get_markdown_instance(rich)
+        md = _get_markdown_instance(rich, emoticons=emoticons)
         md.reset()
         md._content_stash = stash
         try:
@@ -756,6 +765,8 @@ def render_content_html(value, lazy_load=False, profile=PROFILE_BASIC, _nested=F
     return html
 
 
-def markdown(value, lazy_load=False, profile=PROFILE_BASIC):
-    html = render_content_html(value, lazy_load=lazy_load, profile=profile)
+def markdown(value, lazy_load=False, profile=PROFILE_BASIC, *, emoticons=True):
+    html = render_content_html(
+        value, lazy_load=lazy_load, profile=profile, emoticons=emoticons
+    )
     return '<div class="md-typeset content-description">%s</div>' % html

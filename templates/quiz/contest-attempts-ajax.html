@@ -16,6 +16,9 @@
           {% if _is_result_hidden %}
             <td>?</td>
             <td></td>
+          {% elif attempt.score is none %}
+            <td>{{ _('Chờ chấm') }}</td>
+            <td></td>
           {% else %}
             <td class="case-{{ 'AC' if attempt.score == attempt.max_score else 'WA' }}">
               {{ attempt.score|floatformat(1) }} / {{ attempt.max_score|floatformat(1) }}
@@ -26,14 +29,14 @@
           {% endif %}
           {% if can_view_results %}
             <td>
-              &rarr; <a href="{{ url('quiz_result', quiz.code, attempt.id) }}">{{ attempt.id }}</a>
+              <a href="{{ url('quiz_result', quiz.code, attempt.id) }}">Xem bài</a>
             </td>
           {% endif %}
         </tr>
       {% endfor %}
     </tbody>
   </table>
-  {% if not _is_result_hidden and best_attempt %}
+  {% if not _is_result_hidden and best_attempt and best_attempt.score is not none %}
     <hr>
     <p>
       <strong>{{ _('Best score') }}:</strong> {{ best_attempt.score|floatformat(1) }} / {{ best_attempt.max_score|floatformat(1) }}

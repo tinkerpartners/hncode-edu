@@ -1,0 +1,64 @@
+{% extends "quiz/paper/base.html" %}
+{% macro comma(value) %}{{ (value ~ '')|replace('.', ',') }}{% endmacro %}
+{% block js_media %}<script defer src="{{ static('quiz_regrade_job.js') }}?v=20261126v2"></script>{% endblock %}
+{% block paper_content %}
+  <header class="paper-heading"><div><a class="paper-back" href="{{ url('paper_edit', quiz.code) }}#paper-assignments">← {{ quiz.title }}</a><h1>{{ _("Sửa đáp án và chấm lại") }}</h1></div></header>
+  {% if error %}<p class="paper-card paper-error" role="alert">{{ error }}</p>{% endif %}
+  {% if job %}<section class="paper-card paper-form" id="quiz-regrade-job" data-job="{{ job }}" data-poll="{{ url('paper_save', quiz.code) }}">{% csrf_token %}<strong role="status">Đang chấm lại ở máy chủ. Có thể tải lại trang này để kiểm tra tiến độ.</strong><a class="paper-button" href="{{ url('paper_regrade', quiz.code) }}">Xem lịch sử chấm lại</a></section>{% endif %}
+  {% if foreign %}<p class="paper-card pe-meta">Bỏ qua bản đang dùng ở nơi bạn không quản lý: {{ foreign|join(', ') }}.</p>{% endif %}
+  {% if not has_versions %}<p class="paper-card">Đề chưa được giao hoặc chưa có lượt làm trong phạm vi bạn quản lý.</p>
+  {% else %}
+    <form method="post" class="paper-form">
+      {% csrf_token %}<input type="hidden" name="revision" value="{{ revision }}">
+      <section class="paper-card paper-form">
+        <h2>{{ '%d câu có đáp án mới so với lúc chấm'|format(changed_count) if changed_count else 'Chưa có đáp án nào thay đổi' }}</h2>
+        <p class="pe-meta">Sửa đáp án ở <a href="{{ url('paper_edit', quiz.code) }}">trình soạn</a> trước, rồi chọn câu ở đây. Nội dung câu trong bài đã làm được giữ nguyên.</p>
+        {% for row in rows if row.changed or row.picked or row.special %}
+          <article class="qr-row">
+            <label class="paper-check"><input type="checkbox" name="question" value="{{ row.qid }}"{{ ' checked' if row.picked }}><strong class="pe-badge">{{ _("Câu") }} {{ row.number }}</strong></label>
+            <div class="qr-body">{{ row.html|safe }}
+              <p class="qr-keys"><span class="is-old">{{ row.old or 'chưa có' }}</span> → <span class="is-new">{{ row.new or '—' }}</span></p>
+              {% if row.free %}<p class="pe-meta">Đang tính điểm cho mọi bài. Chọn “Chỉ đáp án mới” để bỏ.</p>{% elif row.special %}<p class="pe-meta">Đang nhận nhiều đáp án. Chọn “Chỉ đáp án mới” để bỏ.</p>{% endif %}
+              {% if row.moved %}<p class="paper-error">Nội dung câu trong trình soạn cũng khác. Kiểm tra đây có phải cùng một câu.</p>{% endif %}
+            </div>
+            <label>Cách chấm<select name="mode_{{ row.qid }}">{% for key, label in modes.items() %}<option value="{{ key }}"{{ ' selected' if row.mode == key }}>{{ label }}</option>{% endfor %}</select></label>
+          </article>
+        {% endfor %}
+        {% set rest = rows|rejectattr('changed')|rejectattr('picked')|rejectattr('special')|list %}
+        {% if rest %}
+          <details><summary>Cho điểm mọi bài ở câu khác (đề sai, không có đáp án đúng)</summary><div class="paper-expand">
+            {% for row in rest %}
+              <article class="qr-row">
+                <label class="paper-check"><input type="checkbox" name="question" value="{{ row.qid }}"><strong>{{ _("Câu") }} {{ row.number }}</strong></label>
+                <div class="qr-body">{{ row.html|safe }}{% if row.moved %}<p class="paper-error">Bản nháp đã đổi nội dung, phương án hoặc ngữ liệu. Không áp đáp án mới vào bản này; chỉ có thể cho điểm mọi bài nếu câu gốc bị lỗi.</p>{% endif %}</div>
+                <input type="hidden" name="mode_{{ row.qid }}" value="free">
+              </article>
+            {% endfor %}
+          </div></details>
+        {% endif %}
+        <label>{{ _("Lý do") }}<input name="reason" maxlength="500" value="{{ reason }}" placeholder="Ví dụ: đáp án câu 5 nhập nhầm"></label>
+        <div class="paper-inline"><button type="submit" name="action" value="preview">{{ _("Xem trước") }}</button></div>
+      </section>
+      {% if result %}
+        <section class="paper-card paper-form">
+          <h2>{{ result.changed }}/{{ result.total }} bài đổi điểm</h2>
+          <p>{{ result.up }} bài tăng, {{ result.down }} bài giảm.</p>
+          {% if result.rows %}
+            <div class="quiz-table-wrap" role="region" aria-label="Bài đổi điểm" tabindex="0"><table class="quiz-management-table">
+              <thead><tr><th scope="col">{{ _("Học sinh") }}</th><th scope="col" class="quiz-table-number">{{ _("Điểm cũ") }}</th><th scope="col" class="quiz-table-number">{{ _("Điểm mới") }}</th></tr></thead>
+              <tbody>{% for row in result.rows %}<tr><td class="quiz-table-title" data-label="{{ _("Học sinh") }}">{{ row.name }}</td><td class="quiz-table-number" data-label="{{ _("Điểm cũ") }}">{{ comma(row.before) }}</td><td class="quiz-table-number" data-label="{{ _("Điểm mới") }}"><strong>{{ comma(row.after) }}</strong></td></tr>{% endfor %}</tbody>
+            </table></div>
+            {% if result.changed > result.rows|length %}<p class="pe-meta">Hiện {{ result.rows|length }} bài đầu.</p>{% endif %}
+          {% endif %}
+          <div class="paper-inline"><button type="submit" name="action" value="apply" class="paper-primary">Chấm lại {{ result.total }} bài</button></div>
+        </section>
+      {% endif %}
+    </form>
+  {% endif %}
+  {% if history %}
+    <section class="paper-card"><h2>Đã chấm lại</h2>
+      <ul class="paper-list">{% for entry in history %}<li><div><strong>{{ entry.reason }}</strong><small>{{ entry.created|date('H:i d/m/Y') }} · {{ entry.user.user.username if entry.user else '—' }} · {{ entry.changed }}/{{ entry.attempts }} bài đổi điểm</small>
+        {% for change in entry.changes %}{% for q in change.questions %}<small>{% if change.version > 1 %}bản {{ change.version }}, {% endif %}câu {{ numbers.get(q.qid, q.qid) }}: {{ q.before or '—' }} → {{ q.after or '—' }} ({{ modes[q.mode] }})</small>{% endfor %}{% endfor %}</div></li>{% endfor %}</ul>
+    </section>
+  {% endif %}
+{% endblock %}

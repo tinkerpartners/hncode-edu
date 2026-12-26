@@ -1,0 +1,20 @@
+{% extends "admin/change_list.html" %}
+{% load admin_urls static %}
+{% block extrahead %}
+  {# Django's actions.js initializes itself. WP Admin's parent block calls the removed jQuery actions plugin. #}
+  {{ media.js }}
+  <script src="{% static 'admin/js/filters.js' %}" defer></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      // WP Admin repeats the same select-all ID in its table footer.
+      document.querySelector('#result_list tfoot #action-toggle')?.remove();
+    });
+  </script>
+{% endblock %}
+{% block object-tools-items %}
+  {% if perms.judge.add_quiz %}<li><a href="{% url 'paper_upload' %}">Nhập đề Word / Markdown</a></li>{% endif %}
+  {% if perms.judge.add_quizquestion or perms.judge.add_quiz %}<li><a href="{% url 'paper_bank_import' %}">Nhập câu hỏi vào Ngân hàng</a></li>{% endif %}
+  {% url opts|admin_urlname:'recoverlist' as recover_url %}
+  {% if recover_url and has_add_permission %}<li><a href="{{ recover_url }}" class="recoverlink">Khôi phục bản ghi đã xóa</a></li>{% endif %}
+  {{ block.super }}
+{% endblock %}

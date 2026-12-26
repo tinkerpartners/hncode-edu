@@ -1,0 +1,19 @@
+{% macro workspace_nav(active, css_class, can_grade=False) -%}
+  <nav class="{{ css_class }}" aria-label="Quiz">
+    {% set nav_items = [('list', _('Luyện tập') if not request.in_contest else _('Quiz trong kỳ thi'), 'fa-list', url('quiz_list'))] %}
+    {% if request.user.is_authenticated %}
+      {% set nav_items = nav_items + [('history', _('Bài đã làm'), 'fa-history', url('quiz_my_attempts'))] %}
+      {% if not request.in_contest and (request.user.is_superuser or request.user.has_perm('judge.add_quiz') or request.user.has_perm('judge.change_quiz') or request.user.has_perm('judge.add_quizquestion') or active in ('papers', 'questions')) %}
+        {% set nav_items = nav_items + [('papers', _('Kho đề'), 'fa-file-text', url('paper_library')), ('questions', _('Ngân hàng câu hỏi'), 'fa-database', url('question_bank_list'))] %}
+      {% endif %}
+      {% if can_grade or request.user.is_superuser or request.user.has_perm('judge.add_quiz') or request.user.has_perm('judge.edit_all_contest') %}
+        {% set nav_items = nav_items + [('grading', _('Chấm bài'), 'fa-check-square', url('grading_dashboard'))] %}
+      {% endif %}
+    {% endif %}
+    {% for key, text, icon, link in nav_items %}
+      <a class="{{ 'left-sidebar-item' if css_class == 'left-sidebar' else 'paper-workspace-link' }}{{ ' active' if key == active }}" href="{{ link }}"{% if key == active %} aria-current="page"{% endif %}>
+        <span class="sidebar-icon"><i class="fa {{ icon }}" aria-hidden="true"></i></span><span class="sidebar-text">{{ text }}</span>
+      </a>
+    {% endfor %}
+  </nav>
+{%- endmacro %}

@@ -47,4 +47,5 @@ xxhash
 openpyxl>=3.1.5,<4
 anthropic>=2.8,<3  # standardization LLM provider (Messages + Batches)
 pypdf>=5,<7  # PDF statement text extraction
+PyMuPDF>=1.24,<2  # Quiz PDF source pages and text for optional AI intake
 jsonschema>=4.20  # validate LLM JSON payloads

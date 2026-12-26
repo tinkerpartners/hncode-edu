@@ -2,6 +2,7 @@ from django.db.models import F, Q
 from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils.encoding import smart_str
+from django.utils import timezone
 from django.views.generic.list import BaseListView
 
 from chat_box.utils import encrypt_url
@@ -130,12 +131,18 @@ class ContestSelect2View(Select2View):
         return super(ContestSelect2View, self).get(request, *args, **kwargs)
 
     def get_queryset(self):
-        q = Contest.get_visible_contests(self.request.user).filter(
-            Q(key__icontains=self.term) | Q(name__icontains=self.term)
-        )
+        if self.request.GET.get("editable") == "1":
+            from judge.utils.quiz_workspace import editable_contests
+
+            q = editable_contests(self.request.user)
+        else:
+            q = Contest.get_visible_contests(self.request.user)
+        q = q.filter(Q(key__icontains=self.term) | Q(name__icontains=self.term))
+        if self.request.GET.get("upcoming") == "1":
+            q = q.filter(start_time__gt=timezone.now())
         if self.problem_id:
             q = q.filter(problems=self.problem_id)
-        return q
+        return q.order_by("start_time", "pk")
 
 
 class UserSearchSelect2View(BaseListView):
@@ -343,7 +350,13 @@ class QuizQuestionSelect2View(Select2View):
 
 class CourseLessonSelect2View(Select2View):
     def get_queryset(self):
-        queryset = CourseLesson.objects.filter(title__icontains=self.term)
+        queryset = CourseLesson.objects.filter(
+            Q(title__icontains=self.term)
+            | Q(course__name__icontains=self.term)
+            | Q(course__slug__icontains=self.term)
+        )
+        if self.request.GET.get("visible") == "1":
+            queryset = queryset.filter(is_visible=True)
 
         # Lessons of courses the user can edit (A05). This feeds the admin
         # quiz-to-lesson picker. The old filter also listed lessons of every
@@ -360,7 +373,7 @@ class CourseLessonSelect2View(Select2View):
         elif not self.request.user.is_authenticated:
             queryset = queryset.none()
 
-        return queryset.select_related("course")
+        return queryset.select_related("course").order_by("course__name", "order", "pk")
 
     def get_name(self, obj):
         return f"{obj.course.name} - {obj.title}"

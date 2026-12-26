@@ -296,7 +296,7 @@ def mock_configuration_error(paper):
         )
         for _, _, problem, quiz, points, row in source_items(paper)
     ]
-    if not signature or any(row.quiz_id for row in rows) or signature != source:
+    if not signature or signature != source:
         return "Danh sách bài, thứ tự hoặc cách tính điểm đã thay đổi. Hãy đồng bộ thi thử."
     return None
 
@@ -320,6 +320,25 @@ def apply_series_mock_defaults(papers):
 
 def mock_configuration_matches(paper):
     return mock_configuration_error(paper) is None
+
+
+def _deliver_papers(rows, items):
+    """Each paper keeps the version the source place used, or its newest."""
+    from judge.models import QuizPaperDelivery
+
+    for row, item in zip(rows, items):
+        if not row.quiz_id:
+            continue
+        source = getattr(item[5], "paper_delivery", None)
+        version = (
+            source.version if source else row.quiz.paper_versions.defer("data").first()
+        )
+        QuizPaperDelivery.objects.create(
+            contest=row,
+            version=version,
+            review_what=source.review_what if source else "",
+            review_when=source.review_when if source else "submit",
+        )
 
 
 @transaction.atomic
@@ -351,8 +370,11 @@ def create_mock_contest(
     items = source_items(paper)
     if not items:
         raise ValidationError("Bộ đề chưa có bài.")
-    if any(quiz for _, _, _, quiz, _, _ in items):
-        raise ValidationError("Tạo thi thử từ thư viện hiện hỗ trợ bộ đề lập trình.")
+    for _, _, _, quiz, _, _ in items:
+        if quiz and quiz.is_sectioned and not quiz.paper_versions.exists():
+            raise ValidationError(f"Đề Quiz “{quiz.title}” chưa được giao lần nào.")
+        if quiz and not quiz.is_sectioned:
+            raise ValidationError("Thi thử chỉ dùng được Quiz nhiều phần.")
     source = paper.contest if paper.contest_id else None
     if source and source.key.startswith("library_mock_"):
         raise ValidationError("Hãy chọn Contest gốc làm nguồn.")
@@ -383,6 +405,7 @@ def create_mock_contest(
         any(
             (not problem.is_public or problem.is_organization_private)
             for _, _, problem, _, _, _ in items
+            if problem
         )
         and not course
     ):
@@ -417,19 +440,22 @@ def create_mock_contest(
             exclude_from_grades=True,
             order=order + 1,
         )
-    ContestProblem.objects.bulk_create(
+    rows = ContestProblem.objects.bulk_create(
         [
             ContestProblem(
                 contest=target,
                 problem=problem,
+                quiz=quiz,
                 points=points,
                 order=index,
                 partial=getattr(row, "partial", True),
                 is_result_hidden=paper.mock_delayed,
+                **({"max_submissions": 1} if quiz else {}),
             )
-            for index, (_, _, problem, _, points, row) in enumerate(items, 1)
+            for index, (_, _, problem, quiz, points, row) in enumerate(items, 1)
         ]
     )
+    _deliver_papers(rows, items)
     if previous:
         ExamMockArchive.objects.create(paper=paper, contest=previous)
     paper.mock_contest = target

@@ -1,0 +1,24 @@
+{% extends "quiz/paper/base.html" %}
+{% block paper_content %}
+  <header class="paper-heading"><div>{% if participation %}<a class="paper-back" href="{{ url('contest_view', participation.contest.key) }}">← {{ participation.contest.name }}</a>{% elif delivery and delivery.lesson_id %}<a class="paper-back" href="{{ url('course_lesson_detail', delivery.lesson.lesson.course.slug, delivery.lesson.lesson_id) }}">← {{ delivery.lesson.lesson.title }}</a>{% else %}<a class="paper-back" href="{{ url('quiz_list') }}">← Luyện tập</a>{% endif %}<h1>{{ version.data.title if version else quiz.title }}</h1></div>{% if can_edit %}<a class="paper-button" href="{{ url('paper_edit', quiz.code) }}">Soạn đề</a>{% endif %}</header>
+  {% if version %}
+    <section class="paper-card paper-form">
+      <div class="paper-inline"><span class="paper-chip">{{ version.question_count }} câu</span><span class="paper-chip">{{ (version.total ~ '')|replace('.', ',') }} điểm</span>{% if participation %}<span class="paper-chip">Hạn nộp {{ participation.end_time|date('H:i') }}</span>{% endif %}{% if limits.minutes %}<span class="paper-chip">{{ limits.minutes }} phút</span>{% endif %}{% if limits.maximum %}<span class="paper-chip">Lượt {{ [limits.used + 1, limits.maximum]|min }}/{{ limits.maximum }}</span>{% endif %}{% if limits.closes %}<span class="paper-chip">{{ _("Đóng") }} {{ limits.closes|date('H:i d/m/Y') }}</span>{% endif %}</div>
+      {% if version.data.description %}<div>{{ version.data.description|markdown|safe }}</div>{% endif %}
+      <ol class="paper-list">{% for section in version.data.sections %}<li>{{ section.title }}</li>{% endfor %}</ol>
+      <dl class="quiz-entry-policy">
+        <div><dt>{{ _("Đồng hồ") }}</dt><dd>{{ 'Theo kỳ thi; dùng chung cho tất cả phần' if participation else 'Một đồng hồ chung cho tất cả phần' }}</dd></div>
+        <div><dt>{{ _("Lượt làm") }}</dt><dd>{% if participation %}Theo giới hạn nộp của kỳ thi{% elif limits.maximum %}{{ limits.maximum }} lượt · Đã dùng {{ limits.used }}{% else %}{{ _("Không giới hạn") }}{% endif %}</dd></div>
+        <div><dt>{{ _("Xem kết quả") }}</dt><dd>{{ review_policy.level }} · {{ review_policy.timing }}</dd></div>
+        {% set audio_groups = version.data.sections|map(attribute='groups')|sum(start=[])|selectattr('audio')|list %}
+        {% if audio_groups %}<div><dt>{{ _("Bài nghe") }}</dt><dd>Có {{ audio_groups|length }} cụm nghe. Số lượt nghe ghi tại từng cụm; tải lại trang không cấp thêm lượt.</dd></div>{% endif %}
+      </dl>
+      {% if limits.early %}<p class="paper-notice">Đề mở lúc {{ limits.opens|date('H:i d/m/Y') }}.</p>{% elif limits.closed %}<p class="paper-notice">Đề đã đóng.</p>{% elif limits.spent %}<p class="paper-notice">Bạn đã dùng hết {{ limits.maximum }} lượt làm.</p>{% endif %}
+      {% if limits.used %}<p><a class="paper-button" href="{{ url('quiz_my_attempts') }}">Xem bài đã làm</a></p>{% endif %}
+      {% if can_begin %}
+        <p>Đáp án được tự lưu trong khi làm bài.{% if participation or (delivery and delivery.time_limit) %} Bấm bắt đầu sẽ tính giờ và ghi nhận một lượt làm. Hệ thống chốt bài khi hết giờ.{% else %} Bấm bắt đầu sẽ ghi nhận một lượt làm.{% endif %} Xem có dòng “Đã lưu” trước khi rời trang.</p>
+        <form action="{{ start_url }}" method="post">{% csrf_token %}<button type="submit" class="paper-primary">{{ _("Bắt đầu làm bài") }}</button></form>
+      {% endif %}
+    </section>
+  {% else %}<p class="paper-card">Đề chưa sẵn sàng để làm.</p>{% endif %}
+{% endblock %}

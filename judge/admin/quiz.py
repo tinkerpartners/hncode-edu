@@ -1,10 +1,10 @@
 from operator import attrgetter
 
 from django.contrib import admin
-from django.db.models import Q
+from django.db.models import OuterRef, Q, Subquery
 from django.forms import ModelForm
 from django.urls import reverse, reverse_lazy
-from django.utils.html import format_html
+from django.utils.html import format_html, format_html_join
 from django.utils.translation import gettext, gettext_lazy as _
 from reversion_compare.admin import CompareVersionAdmin
 
@@ -14,8 +14,11 @@ from judge.models import (
     QuizQuestionAssignment,
     QuizAnswer,
     QuizAnswerFile,
+    QuizPaperVersion,
     Profile,
 )
+from judge.utils.quiz_paper import KINDS
+from judge.utils.quiz_paper_import import format_key
 from judge.utils.identity import SemanticIdentityInlineFormSet
 from judge.widgets import (
     AdminHeavySelect2MultipleWidget,
@@ -31,8 +34,9 @@ from judge.widgets import (
 class QuizQuestionForm(ModelForm):
     def __init__(self, *args, **kwargs):
         super(QuizQuestionForm, self).__init__(*args, **kwargs)
-        self.fields["authors"].widget.can_add_related = False
-        self.fields["curators"].widget.can_add_related = False
+        for name in ("authors", "curators"):
+            if name in self.fields:
+                self.fields[name].widget.can_add_related = False
 
     class Meta:
         widgets = {
@@ -68,6 +72,7 @@ class QuizQuestionCreatorListFilter(admin.SimpleListFilter):
 
 
 class QuizQuestionAdmin(CompareVersionAdmin):
+    change_list_template = "admin/judge/quiz/change_list.html"
     fieldsets = (
         (
             _("Basic Information"),
@@ -86,6 +91,7 @@ class QuizQuestionAdmin(CompareVersionAdmin):
                 "fields": (
                     "choices",
                     "correct_answers",
+                    "grading_strategy",
                     "shuffle_choices",
                 ),
             },
@@ -99,7 +105,7 @@ class QuizQuestionAdmin(CompareVersionAdmin):
         (
             _("Categorization"),
             {
-                "fields": ("tags",),
+                "fields": ("subject", "topic", "tags"),
             },
         ),
         (
@@ -116,6 +122,8 @@ class QuizQuestionAdmin(CompareVersionAdmin):
         "id",
         "title",
         "question_type",
+        "subject",
+        "topic",
         "show_authors",
         "is_public",
         "created_at",
@@ -126,9 +134,16 @@ class QuizQuestionAdmin(CompareVersionAdmin):
         "title",
         "content",
         "tags",
+        "subject",
+        "topic",
         "authors__user__username",
     )
-    list_filter = ("question_type", "is_public", QuizQuestionCreatorListFilter)
+    list_filter = (
+        "question_type",
+        "subject",
+        "is_public",
+        QuizQuestionCreatorListFilter,
+    )
     form = QuizQuestionForm
     date_hierarchy = "created_at"
     actions_on_top = True
@@ -160,7 +175,8 @@ class QuizQuestionAdmin(CompareVersionAdmin):
 
     def get_form(self, *args, **kwargs):
         form = super(QuizQuestionAdmin, self).get_form(*args, **kwargs)
-        form.base_fields["authors"].queryset = Profile.objects.all()
+        if "authors" in form.base_fields:
+            form.base_fields["authors"].queryset = Profile.objects.all()
         return form
 
     def save_related(self, request, form, formsets, change):
@@ -201,9 +217,9 @@ class QuizQuestionAssignmentInline(admin.TabularInline):
 class QuizForm(ModelForm):
     def __init__(self, *args, **kwargs):
         super(QuizForm, self).__init__(*args, **kwargs)
-        self.fields["authors"].widget.can_add_related = False
-        self.fields["curators"].widget.can_add_related = False
-        self.fields["testers"].widget.can_add_related = False
+        for name in ("authors", "curators", "testers"):
+            if name in self.fields:
+                self.fields[name].widget.can_add_related = False
 
     class Meta:
         widgets = {
@@ -239,7 +255,12 @@ class QuizCreatorListFilter(admin.SimpleListFilter):
 
 
 class QuizAdmin(CompareVersionAdmin):
+    change_list_template = "admin/judge/quiz/change_list.html"
     fieldsets = (
+        (
+            "Phân loại",
+            {"fields": ("subject", "topic", "tags")},
+        ),
         (
             _("Basic Information"),
             {
@@ -276,12 +297,11 @@ class QuizAdmin(CompareVersionAdmin):
     list_display = [
         "code",
         "title",
+        "quiz_format",
+        "subject",
+        "topic",
         "show_authors",
         "is_public",
-        "time_limit",
-        "shuffle_questions",
-        "is_shown_correctness",
-        "is_shown_answer",
         "created_at",
         "show_public",
     ]
@@ -290,10 +310,15 @@ class QuizAdmin(CompareVersionAdmin):
     search_fields = (
         "code",
         "title",
+        "subject",
+        "topic",
+        "tags",
         "authors__user__username",
     )
     list_filter = (
         "is_public",
+        "is_sectioned",
+        "subject",
         "shuffle_questions",
         "is_shown_correctness",
         "is_shown_answer",
@@ -304,6 +329,54 @@ class QuizAdmin(CompareVersionAdmin):
     inlines = [QuizQuestionAssignmentInline]
     actions_on_top = True
     actions_on_bottom = True
+    readonly_fields = ("paper_links",)
+
+    def get_fieldsets(self, request, obj=None):
+        if obj and obj.is_sectioned:
+            return [
+                (
+                    "Đề có phiên bản",
+                    {"fields": ("code", "title", "description", "paper_links")},
+                ),
+                ("Phân loại", {"fields": ("subject", "topic", "tags")}),
+                (
+                    "Quyền quản lý",
+                    {"fields": ("is_public", "authors", "curators", "testers")},
+                ),
+            ]
+        return super().get_fieldsets(request, obj)
+
+    def get_readonly_fields(self, request, obj=None):
+        if obj and obj.is_sectioned:
+            return (*self.readonly_fields, "code", "title", "description", "is_public")
+        return self.readonly_fields
+
+    def get_inline_instances(self, request, obj=None):
+        if obj and obj.is_sectioned:
+            return []
+        return super().get_inline_instances(request, obj)
+
+    @admin.display(description="Cấu trúc đề", ordering="is_sectioned")
+    def quiz_format(self, obj):
+        if not obj.is_sectioned:
+            return "Quiz cơ bản cũ"
+        return (
+            f"Bản {obj.latest_paper_version}"
+            if obj.latest_paper_version
+            else "Bản nháp có phiên bản"
+        )
+
+    @admin.display(description="Trình soạn và bảng rà")
+    def paper_links(self, obj):
+        return format_html(
+            '<a href="{}">Mở trình soạn</a> · <a href="{}">Rà danh sách câu</a> · <a href="{}">Các lần giao</a> · <a href="{}">Chấm bài</a> · <a href="{}">Thống kê</a> · <a href="{}">Lịch sử chấm lại</a>',
+            reverse("paper_edit", args=[obj.code]),
+            reverse("paper_import_review", args=[obj.code]),
+            reverse("paper_edit", args=[obj.code]) + "#paper-assignments",
+            reverse("grading_dashboard") + "?quiz=" + obj.code,
+            reverse("paper_stats", args=[obj.code]),
+            reverse("paper_regrade", args=[obj.code]),
+        )
 
     def show_authors(self, obj):
         return ", ".join(map(attrgetter("user.username"), obj.authors.all()))
@@ -311,6 +384,8 @@ class QuizAdmin(CompareVersionAdmin):
     show_authors.short_description = _("Authors")
 
     def show_public(self, obj):
+        if obj.is_sectioned:
+            return self.paper_links(obj)
         try:
             url = obj.get_absolute_url()
             return format_html('<a href="{1}">{0}</a>', gettext("View on site"), url)
@@ -321,7 +396,14 @@ class QuizAdmin(CompareVersionAdmin):
     show_public.short_description = ""
 
     def get_queryset(self, request):
-        queryset = Quiz.objects.prefetch_related("authors__user")
+        latest = (
+            QuizPaperVersion.objects.filter(quiz_id=OuterRef("pk"))
+            .order_by("-number")
+            .values("number")[:1]
+        )
+        queryset = Quiz.objects.prefetch_related("authors__user").annotate(
+            latest_paper_version=Subquery(latest)
+        )
         if request.user.has_perm("judge.edit_all_problem"):
             return queryset
 
@@ -341,7 +423,8 @@ class QuizAdmin(CompareVersionAdmin):
 
     def get_form(self, *args, **kwargs):
         form = super(QuizAdmin, self).get_form(*args, **kwargs)
-        form.base_fields["authors"].queryset = Profile.objects.all()
+        if "authors" in form.base_fields:
+            form.base_fields["authors"].queryset = Profile.objects.all()
         return form
 
     def save_related(self, request, form, formsets, change):
@@ -376,6 +459,7 @@ class CourseLessonQuizForm(ModelForm):
 
 
 class CourseLessonQuizAdmin(CompareVersionAdmin):
+    change_list_template = "admin/judge/quiz/change_list.html"
     list_display = [
         "lesson",
         "quiz",
@@ -390,6 +474,130 @@ class CourseLessonQuizAdmin(CompareVersionAdmin):
     search_fields = ("lesson__title", "quiz__title", "quiz__code")
     form = CourseLessonQuizForm
     ordering = ["lesson", "order"]
+
+
+class QuizPaperRecordsAdmin(admin.ModelAdmin):
+    change_list_template = "admin/judge/quiz/change_list.html"
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+class QuizPaperBankItemAdmin(QuizPaperRecordsAdmin):
+    list_display = ("title", "bank_kind", "subject", "topic", "owner", "updated_at")
+    list_filter = ("kind", "subject")
+    search_fields = ("title", "subject", "topic", "tags", "owner__user__username")
+    fields = (
+        "title",
+        "bank_kind",
+        "subject",
+        "topic",
+        "tags",
+        "owner",
+        "updated_at",
+        "bank_preview",
+    )
+    readonly_fields = fields
+
+    def get_queryset(self, request):
+        queryset = (
+            super().get_queryset(request).select_related("owner__user").defer("data")
+        )
+        return (
+            queryset
+            if request.user.is_superuser
+            else queryset.filter(owner=request.profile)
+        )
+
+    @admin.display(description="Dạng mục", ordering="kind")
+    def bank_kind(self, obj):
+        return KINDS.get(obj.kind, "Cụm ngữ liệu")
+
+    @admin.display(description="Nội dung đã lưu")
+    def bank_preview(self, obj):
+        return format_html_join(
+            "",
+            "<p><strong>{}</strong> · {}<br>{}<br>Đáp án {}</p>",
+            (
+                (
+                    q.get("id", ""),
+                    KINDS.get(q.get("kind"), ""),
+                    q.get("body", ""),
+                    format_key(q) or "—",
+                )
+                for section in obj.data.get("sections", [])
+                for group in section.get("groups", [])
+                for q in group.get("questions", [])
+            ),
+        )
+
+
+class QuizPaperVersionAdmin(QuizPaperRecordsAdmin):
+    list_display = ("quiz", "number", "question_count", "total", "created")
+    search_fields = (
+        "quiz__title",
+        "quiz__code",
+        "quiz__subject",
+        "quiz__topic",
+        "quiz__tags",
+    )
+    fields = ("quiz", "number", "question_count", "total", "created")
+    readonly_fields = fields
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related("quiz").defer("data")
+
+
+class QuizPaperDeliveryAdmin(QuizPaperRecordsAdmin):
+    list_display = ("version_label", "delivery_context", "time_limit")
+    search_fields = (
+        "version__quiz__title",
+        "version__quiz__code",
+        "lesson__lesson__title",
+        "contest__contest__name",
+    )
+    fields = ("version_label", "delivery_context", "time_limit", "management_links")
+    readonly_fields = fields
+
+    def get_queryset(self, request):
+        return (
+            super()
+            .get_queryset(request)
+            .select_related("version__quiz", "lesson__lesson", "contest__contest")
+            .defer("version__data")
+        )
+
+    @admin.display(description="Đề và phiên bản", ordering="version__quiz__title")
+    def version_label(self, obj):
+        return format_html(
+            '<a href="{}">{} · bản {}</a>',
+            reverse("admin:judge_quizpaperversion_change", args=[obj.version_id]),
+            obj.version.quiz.title,
+            obj.version.number,
+        )
+
+    @admin.display(description="Bối cảnh giao bài")
+    def delivery_context(self, obj):
+        if obj.lesson_id:
+            return "Bài học · " + obj.lesson.lesson.title
+        if obj.contest_id:
+            return "Kỳ thi · " + obj.contest.contest.name
+        return "Luyện tập"
+
+    @admin.display(description="Thao tác nghiệp vụ")
+    def management_links(self, obj):
+        return format_html(
+            '<a href="{}">Quy tắc và gia hạn</a> · <a href="{}">Thống kê lần giao</a>',
+            reverse("paper_delivery_rules", args=[obj.version.quiz.code, obj.pk]),
+            reverse("paper_stats", args=[obj.version.quiz.code])
+            + f"?delivery={obj.pk}",
+        )
 
 
 # =============================================================================
@@ -417,6 +625,7 @@ class QuizAnswerInline(admin.TabularInline):
 
 
 class QuizAttemptAdmin(CompareVersionAdmin):
+    change_list_template = "admin/judge/quiz/change_list.html"
     list_display = [
         "id",
         "user_link",
@@ -447,6 +656,33 @@ class QuizAttemptAdmin(CompareVersionAdmin):
     ordering = ["-start_time"]
     date_hierarchy = "start_time"
     inlines = [QuizAnswerInline]
+
+    def get_inline_instances(self, request, obj=None):
+        if obj and obj.quiz.is_sectioned:
+            return []
+        return super().get_inline_instances(request, obj)
+
+    def get_readonly_fields(self, request, obj=None):
+        if obj and obj.quiz.is_sectioned:
+            return (
+                *self.readonly_fields,
+                "score",
+                "max_score",
+                "end_time",
+                "is_submitted",
+                "paper_grading",
+            )
+        return self.readonly_fields
+
+    @admin.display(description="Bài làm có phiên bản")
+    def paper_grading(self, obj):
+        session = getattr(obj, "paper_session", None)
+        if obj.is_submitted and session:
+            return format_html(
+                '<a href="{}">Mở bài và điểm từng câu</a>',
+                reverse("paper_manual", args=[obj.quiz.code, session.pk]),
+            )
+        return "Lượt đang làm. Điểm có sau khi nộp."
 
     def user_link(self, obj):
         url = reverse("admin:judge_profile_change", args=[obj.user.id])
@@ -485,6 +721,7 @@ class QuizAnswerFileInline(admin.TabularInline):
 
 
 class QuizAnswerAdmin(CompareVersionAdmin):
+    change_list_template = "admin/judge/quiz/change_list.html"
     list_display = [
         "id",
         "attempt_link",
@@ -539,6 +776,7 @@ class QuizAnswerAdmin(CompareVersionAdmin):
 
 
 class QuizAnswerFileAdmin(admin.ModelAdmin):
+    change_list_template = "admin/judge/quiz/change_list.html"
     list_display = ["id", "answer", "original_filename", "get_file_size", "uploaded_at"]
     list_display_links = ["id", "original_filename"]
     search_fields = ("original_filename", "answer__attempt__user__user__username")

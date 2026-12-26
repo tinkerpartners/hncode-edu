@@ -11,6 +11,7 @@ from typing import Tuple
 
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.html import format_html
 
 
 def normalize_sa(s, case_sensitive=False):
@@ -554,12 +555,20 @@ def calculate_attempt_score(attempt) -> Tuple[float, float]:
 
 def notify_graders_for_essay(attempt):
     """
-    Send notifications to quiz authors and curators when essay answers need grading.
+    Notify the people who grade this attempt when essay answers need grading.
+
+    An ordinary Quiz is graded by its authors and curators. A sectioned Quiz is
+    graded where it was assigned: the course teachers or the contest editors.
 
     Args:
         attempt: QuizAttempt instance
     """
-    from judge.models.notification import Notification, NotificationCategory
+    if attempt.quiz.is_sectioned:
+        session = attempt.paper_session
+        if session.pending:
+            url = reverse("paper_manual", args=[attempt.quiz.code, session.pk])
+            _notify_graders(attempt, _paper_grader_ids(attempt), url)
+        return
 
     # Check if there are essay questions that need grading
     has_essays = attempt.answers.filter(
@@ -570,33 +579,51 @@ def notify_graders_for_essay(attempt):
     if not has_essays:
         return
 
-    quiz = attempt.quiz
-    student_username = attempt.user.user.username
+    _notify_graders(
+        attempt,
+        _editor_ids(attempt.quiz),
+        reverse("attempt_grade", args=[attempt.id]),
+    )
 
-    # Get all graders (authors and curators)
-    grader_ids = set()
-    for author in quiz.authors.all():
-        grader_ids.add(author.id)
-    for curator in quiz.curators.all():
-        grader_ids.add(curator.id)
+
+def _editor_ids(item):
+    return {
+        *item.authors.values_list("id", flat=True),
+        *item.curators.values_list("id", flat=True),
+    }
+
+
+def _paper_grader_ids(attempt):
+    """The same people can_grade_paper lets in, without site administrators."""
+    from judge.models.course import EDITABLE_ROLES, CourseRole
+
+    if attempt.contest_participation_id:
+        return set(attempt.contest_participation.contest.editor_ids)
+    if attempt.lesson_quiz_id:
+        return set(
+            CourseRole.objects.filter(
+                course_id=attempt.lesson_quiz.lesson.course_id,
+                role__in=EDITABLE_ROLES,
+            ).values_list("user_id", flat=True)
+        )
+    return _editor_ids(attempt.quiz)
+
+
+def _notify_graders(attempt, grader_ids, url):
+    from judge.models.notification import Notification, NotificationCategory
 
     if not grader_ids:
         return
-
-    # Create notification link
-    grade_url = reverse("attempt_grade", args=[attempt.id])
-    html_link = f'<a href="{grade_url}">{quiz.title}</a>'
-
-    # Send notifications
+    quiz = attempt.quiz
     Notification.objects.bulk_create_notifications(
         user_ids=list(grader_ids),
         category=NotificationCategory.QUIZ_NEEDS_GRADING,
-        html_link=html_link,
+        html_link=format_html('<a href="{}">{}</a>', url, quiz.title),
         author=attempt.user,
         extra_data={
             "quiz_code": quiz.code,
             "quiz_title": quiz.title,
-            "student_username": student_username,
+            "student_username": attempt.user.user.username,
             "attempt_id": attempt.id,
         },
         deduplicate=True,

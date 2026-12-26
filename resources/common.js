@@ -1179,8 +1179,13 @@ $(function() {
     onWindowReady();
     registerNavList();
    
+    let leaving = false;
     window.addEventListener('popstate', (e) => {
         if (window.hnStrictHistory && window.hnStrictHistory()) return;
+        // With a #hash this assignment fires popstate again, synchronously.
+        if (leaving) return;
+        leaving = true;
         window.location.href = e.currentTarget.location.href;
+        leaving = false;
     });
 });

@@ -77,6 +77,13 @@ from judge.utils.exam_library import (
     mock_entry_available,
     mock_paper_for_contest,
 )
+from judge.utils.contest_quizzes import quiz_listing
+from judge.utils.quiz_delivery import (
+    copied_dates_notice,
+    copy_delivery,
+    STRICT_FILES_NOTICE,
+    strict_without_files,
+)
 from judge.models import (
     Contest,
     ContestMoss,
@@ -724,16 +731,8 @@ class ContestDetail(
         context["problems"] = context["contest_problems"]
         context["editable_organizations"] = self.get_editable_organizations()
 
-        # Get quizzes in this contest
-        contest_quizzes = (
-            ContestProblem.objects.filter(contest=self.object, quiz__isnull=False)
-            .select_related("quiz")
-            .order_by("order")
-        )
-        context["contest_quizzes"] = contest_quizzes
-        context["result_hidden_contest_quiz_ids"] = set(
-            cq.id for cq in contest_quizzes if cq.is_result_hidden
-        )
+        if self.object.can_see_problems(self.request.user):
+            context.update(quiz_listing(self.request, self.object))
 
         if self.object.is_in_course:
             course = CourseContest.get_course_of_contest(self.object)
@@ -749,31 +748,6 @@ class ContestDetail(
         context["current_contest"] = (
             self.request.participation.contest if is_in_viewed_contest else None
         )
-
-        # User's quiz attempt data for display
-        if self.profile and is_in_viewed_contest:
-            from judge.models.quiz import QuizAttempt
-
-            quiz_user_data = {}
-            for cq in context["contest_quizzes"]:
-                attempts = QuizAttempt.objects.filter(
-                    quiz=cq.quiz,
-                    user=self.profile,
-                    contest_participation=self.request.participation,
-                    is_submitted=True,
-                )
-                best = attempts.order_by("-score").first()
-                contest_score = None
-                if best and best.score is not None and best.max_score:
-                    contest_score = (
-                        float(best.score) / float(best.max_score) * cq.points
-                    )
-                quiz_user_data[cq.quiz.id] = {
-                    "best_score": contest_score,
-                    "best_attempt_id": best.id if best else None,
-                    "attempt_count": attempts.count(),
-                }
-            context["quiz_user_data"] = quiz_user_data
 
         context["has_hidden_subtasks"] = self.object.format.has_hidden_subtasks
         context["result_hidden_problem_ids"] = hidden_result_problem_ids(
@@ -834,42 +808,8 @@ class ContestProblems(ContestMixin, SolvedProblemMixin, TitleMixin, DetailView):
         if viewed.ended or viewed.is_editable_by(self.request.user):
             Problem.prefetch_cache_types_name(*contest_problem_ids)
 
-        # Quizzes
-        contest_quizzes = (
-            ContestProblem.objects.filter(contest=contest, quiz__isnull=False)
-            .select_related("quiz")
-            .order_by("order")
-        )
-        context["contest_quizzes"] = contest_quizzes
-        context["result_hidden_contest_quiz_ids"] = set(
-            cq.id for cq in contest_quizzes if cq.is_result_hidden
-        )
-
-        # User's quiz attempt data for display
+        context.update(quiz_listing(self.request, contest))
         is_in_contest = contest.is_in_contest(self.request.user)
-        if self.profile and is_in_contest and self.request.in_contest:
-            from judge.models.quiz import QuizAttempt
-
-            quiz_user_data = {}
-            for cq in contest_quizzes:
-                attempts = QuizAttempt.objects.filter(
-                    quiz=cq.quiz,
-                    user=self.profile,
-                    contest_participation=self.request.participation,
-                    is_submitted=True,
-                )
-                best = attempts.order_by("-score").first()
-                contest_score = None
-                if best and best.score is not None and best.max_score:
-                    contest_score = (
-                        float(best.score) / float(best.max_score) * cq.points
-                    )
-                quiz_user_data[cq.quiz.id] = {
-                    "best_score": contest_score,
-                    "best_attempt_id": best.id if best else None,
-                    "attempt_count": attempts.count(),
-                }
-            context["quiz_user_data"] = quiz_user_data
 
         # Determine if user is actively in this contest (live or virtual)
         context["is_in_contest"] = is_in_contest
@@ -1226,7 +1166,9 @@ class ContestClone(ContestMixin, TitleMixin, SingleObjectFormView):
 
         Copied: settings, tags, scoreboard viewers, and every ContestProblem
         row (problem or quiz, with order, points and limits). Quizzes are
-        referenced, not duplicated, as Clone Lesson does.
+        referenced, not duplicated, as Clone Lesson does. A sectioned Quiz keeps
+        its version and review rules, without the dates of the source; results
+        published after the source ended start hidden again.
         Not copied: participations, submissions, rankings, private
         contestants, authors/curators/testers (the cloner becomes the only
         author), and the source's group or course links.
@@ -1234,7 +1176,11 @@ class ContestClone(ContestMixin, TitleMixin, SingleObjectFormView):
         """
         tags = list(self.object.tags.all())
         view_contest_scoreboard = list(self.object.view_contest_scoreboard.all())
-        contest_problems = list(self.object.contest_problems.all())
+        contest_problems = list(
+            self.object.contest_problems.select_related("quiz", "paper_delivery")
+        )
+        deliveries = [getattr(row, "paper_delivery", None) for row in contest_problems]
+        source_ended = self.object.ended
 
         contest = deepcopy(self.object)
 
@@ -1278,7 +1224,16 @@ class ContestClone(ContestMixin, TitleMixin, SingleObjectFormView):
         for problem in contest_problems:
             problem.contest = contest
             problem.pk = None
-        ContestProblem.objects.bulk_create(contest_problems)
+            if source_ended and problem.quiz_id and problem.quiz.is_sectioned:
+                problem.is_result_hidden = True
+        copies = ContestProblem.objects.bulk_create(contest_problems)
+        undated = [
+            made
+            for row, source in zip(copies, deliveries)
+            if source and (made := copy_delivery(source, "contest", row))
+        ]
+        if undated:
+            messages.info(self.request, copied_dates_notice(undated))
 
         contest.save()
 
@@ -3172,6 +3127,8 @@ class ContestEdit(LoginRequiredMixin, ContestMixin, TitleMixin, SingleObjectForm
         self.object = form.save()
         maybe_trigger_contest_rescore(form, self.object, True)
         messages.success(self.request, _("Contest saved."))
+        if strict_without_files(self.object):
+            messages.warning(self.request, STRICT_FILES_NOTICE)
         return HttpResponseRedirect(self.get_success_url())
 
     def get_success_url(self):

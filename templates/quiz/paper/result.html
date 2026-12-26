@@ -1,0 +1,69 @@
+{% extends "quiz/paper/base.html" %}
+{% from "quiz/paper/_questions.html" import file_list with context %}
+{% block js_media %}<script>
+  document.addEventListener('DOMContentLoaded', () => {
+    const box = document.getElementById('paper-only-wrong');
+    if (!box) return;
+    box.addEventListener('change', () => {
+      for (const card of document.querySelectorAll('.paper-review .paper-question')) card.hidden = box.checked && card.dataset.state === 'right';
+      for (const group of document.querySelectorAll('.paper-review .paper-group')) group.hidden = ![...group.querySelectorAll('.paper-question')].some(card => !card.hidden);
+    });
+  });
+</script>{% endblock %}
+{% block paper_content %}
+  <header class="paper-heading"><div><a class="paper-back" href="{{ source_url }}">← {{ source }}</a><h1>{{ session.version.data.get('title', quiz.title) }}</h1></div><span class="paper-chip">Đã nộp</span></header>
+  <section class="paper-card">
+    {% if visible %}
+      {% if session.pending %}
+        {% if graded_max == 0 %}
+          <h2>Đang chờ giáo viên chấm</h2>
+          <p>Bài làm đã được ghi nhận. Điểm sẽ hiển thị sau khi giáo viên chấm xong.</p>
+        {% else %}
+          <h2>Đang chờ chấm tự luận</h2>
+          <p>Phần đã chấm: <strong>{{ (partial ~ ' / ' ~ graded_max)|replace('.', ',') }}</strong> điểm{% if waiting_max %} · Còn <strong>{{ (waiting_max ~ '')|replace('.', ',') }}</strong> điểm tự luận chờ chấm{% endif %}</p>
+        {% endif %}
+      {% else %}<h2>{{ (session.attempt.score ~ ' / ' ~ session.attempt.max_score ~ '')|replace('.', ',') }} điểm</h2>{% endif %}
+      <ul class="paper-list">{% for title, earned, maximum, sec_waiting in report %}<li><span>{{ title }}</span><strong>{% if earned is none %}{{ _('Chờ chấm') }} · {{ (maximum ~ '')|replace('.', ',') }} điểm{% elif sec_waiting > 0 %}{{ (earned ~ ' / ' ~ (maximum - sec_waiting) ~ '')|replace('.', ',') }} <small class="pe-meta">(chờ chấm {{ (sec_waiting ~ '')|replace('.', ',') }} điểm)</small>{% else %}{{ (earned ~ ' / ' ~ maximum ~ '')|replace('.', ',') }}{% endif %}</strong></li>{% endfor %}</ul>
+      {% if notice %}<p class="pe-meta">{{ notice }}</p>{% endif %}
+    {% else %}<h2>Đã ghi nhận bài làm</h2><p>{{ 'Đề đang ngừng giao. Kết quả hiện lại khi giáo viên mở đề.' if stopped else 'Kết quả chưa được công bố.' }}</p>{% endif %}
+  </section>
+  {% if details %}
+    <div class="paper-review">
+      <nav class="qr-map" aria-label="Các câu">{% for section in details %}{% for block in section.blocks %}{% for q in block['items'] %}<a class="is-{{ q.state }}" href="#cau-{{ q.ordinal }}" aria-label="Câu {{ q.ordinal }}, {{ {'right': 'đúng', 'wrong': 'chưa đúng', 'partly': 'đúng một phần', 'pending': 'chờ chấm'}[q.state] }}">{{ q.ordinal }}</a>{% endfor %}{% endfor %}{% endfor %}</nav>
+      <div class="paper-heading"><h2>Xem lại bài làm</h2><label class="paper-check"><input type="checkbox" id="paper-only-wrong"> Chỉ câu chưa đúng</label></div>
+      {% for section in details %}
+        {% if details|length > 1 %}<h3>{{ section.title }}</h3>{% endif %}
+        {% for block in section.blocks %}
+          <div class="paper-group{{ ' has-side' if block.prompt_html|length > 600 or '<img' in block.prompt_html }}">
+            {% if block.title or block.prompt_html or block.audio %}<div class="paper-side"><div class="paper-prompt">{% if block.title %}<h3>{{ block.title }}</h3>{% endif %}{{ block.prompt_html|safe }}{% if block.audio %}<audio controls preload="none" src="{{ block.audio.url }}"></audio>{% endif %}</div></div>{% endif %}
+            <div class="paper-items">
+              {% for q in block['items'] %}
+                <article class="paper-question" id="cau-{{ q.ordinal }}" data-state="{{ q.state }}">
+                  <header><strong>{{ _("Câu") }} {{ q.ordinal }}</strong><span class="paper-mark is-{{ q.state }}">{{ {'right': 'Đúng', 'wrong': 'Chưa đúng', 'partly': 'Đúng một phần', 'pending': _('Chờ chấm')}[q.state] }}</span><span>{{ ((q.detail.earned if q.detail.earned is not none else '—') ~ ' / ' ~ q.points ~ '')|replace('.', ',') }}</span></header>
+                  {{ q.body_html|safe }}
+                  {% if q.kind in ('MC', 'MA', 'TF') %}
+                    <ul class="paper-review-options">{% for option in q.options %}
+                      <li class="{{ 'is-right' if option.right }}{{ ' is-given' if option.given }}">{% if q.kind != 'TF' and not q.bare %}<span class="paper-letter">{{ 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[loop.index0] }}</span>{% endif %}<div>{{ option.html|safe }}</div>{% if option.given %}<em>Bạn chọn</em>{% endif %}{% if option.right %}<em>✓ Đáp án</em>{% endif %}</li>
+                    {% endfor %}</ul>
+                  {% elif q.kind == 'TG' %}
+                    <ul class="paper-review-options">{% for option in q.options %}
+                      <li class="{{ 'is-right' if option.truth is not none and option.said == option.truth }}"><div>{{ option.html|safe }}</div><em>Bạn: {{ 'Đúng' if option.said is sameas true else ('Sai' if option.said is sameas false else 'bỏ trống') }}</em>{% if option.truth is not none %}<em>Đáp án: {{ 'Đúng' if option.truth else 'Sai' }}</em>{% endif %}</li>
+                    {% endfor %}</ul>
+                  {% else %}
+                    <p>Bạn trả lời: {% if q.detail.given %}<span class="paper-essay-inline">{{ q.detail.given }}</span>{% elif q.files %}<em>nộp bằng tệp</em>{% else %}<em>bỏ trống</em>{% endif %}</p>
+                    {% if q.files %}{{ file_list(q.files, quiz.code) }}{% endif %}
+                    {% if q.detail.key %}<p>Đáp án: <strong>{{ q.detail.key }}</strong></p>{% endif %}
+                  {% endif %}
+                  {% if q.detail.free %}<p class="pe-meta">Câu này được tính điểm cho mọi bài.</p>{% endif %}
+                  {% if q.detail.explanation %}<details class="paper-solution"{{ ' open' if q.state != 'right' }}><summary>{{ _("Lời giải") }}</summary>{{ q.detail.explanation|safe }}</details>{% endif %}
+                  {% if q.detail.comment %}<p class="paper-teacher-comment"><strong>Nhận xét của giáo viên</strong><br>{{ q.detail.comment }}</p>{% endif %}
+                </article>
+              {% endfor %}
+            </div>
+          </div>
+        {% endfor %}
+      {% endfor %}
+    </div>
+  {% endif %}
+  <div class="paper-inline">{% if again %}<a class="paper-button paper-primary" href="{{ again }}">{{ _("Làm lại") }}</a>{% endif %}<a class="paper-button" href="{{ url('quiz_my_attempts') }}">{{ _("Bài đã làm") }}</a></div>
+{% endblock %}
