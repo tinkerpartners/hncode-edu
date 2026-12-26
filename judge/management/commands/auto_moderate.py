@@ -15,6 +15,7 @@ from django.utils import timezone
 # Add llm_service to Python path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../..", ".."))
 
+from llm_service.config import get_config
 from llm_service.llm_api import LLMService
 from judge.models import (
     Organization,
@@ -116,9 +117,9 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         # Get LLM settings
-        api_key = getattr(settings, "POE_API_KEY", None)
+        api_key = get_config(require_key=False).api_key
         if not api_key:
-            self.stderr.write(self.style.ERROR("POE_API_KEY not found in settings"))
+            self.stderr.write(self.style.ERROR("No AI key: add one in the admin site"))
             return
 
         bot_name = getattr(settings, "POE_BOT_NAME", "Gemini-3-Flash")

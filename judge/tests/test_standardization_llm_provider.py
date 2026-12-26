@@ -164,6 +164,8 @@ class PricingTest(SimpleTestCase):
 
 
 class AnthropicProviderTest(SimpleTestCase):
+    databases = {"default"}  # the keys of the admin page are read first
+
     def test_params_use_structured_output_and_cache_without_batch_forbidden_keys(self):
         provider, _ = provider_with(fake_message("{}"))
         params = provider._params(
@@ -305,6 +307,8 @@ class AnthropicProviderTest(SimpleTestCase):
 
 
 class PoeProviderTest(SimpleTestCase):
+    databases = {"default"}  # the keys of the admin page are read first
+
     def test_json_suffix_and_unknown_usage(self):
         service = mock.Mock()
         service.bot_name = "Claude-Opus-4.7"
@@ -336,6 +340,8 @@ class PoeProviderTest(SimpleTestCase):
 
 
 class OpenRouterProviderTest(SimpleTestCase):
+    databases = {"default"}  # the keys of the admin page are read first
+
     def test_wire_schema_is_portable_without_weakening_local_validation(self):
         from copy import deepcopy
         from judge.standardization.independent_review import SCHEMA as REVIEW_SCHEMA
