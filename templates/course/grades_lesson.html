@@ -90,6 +90,7 @@
                     Q{{ loop.index }}
                     <div class="point-denominator">{{ lesson_quiz.points }}</div>
                   </a>
+                  {% if waiting_counts.get(lesson_quiz.id) %}<a class="point-denominator" href="{{ url('grading_dashboard') }}?quiz={{ lesson_quiz.quiz.code }}&amp;scope=lesson&amp;lesson={{ lesson.id }}&amp;status=needs_grading">Chấm {{ waiting_counts[lesson_quiz.id] }} bài</a>{% endif %}
                 </th>
               {% endfor %}
               {% for lesson_problem in problems %}
@@ -129,8 +130,15 @@
                 <td class="partial-score quiz-score">
                   <a data-featherlight="{{ url('course_lesson_user_quiz_attempts_ajax', course.slug, lesson.id, student.username, lesson_quiz.id) }}"
                      data-featherlight-variant="contest-tag-lightbox" href="#">
-                    {% if quiz_grade and quiz_grade['achieved'] %}
+                    {% if quiz_grade and quiz_grade['state'] != 'submitted' and not quiz_grade['achieved'] %}
+                      <span class="point-denominator">{{ 'Đang làm' if quiz_grade['state'] == 'working' else 'Chưa làm' }}</span>
+                    {% elif quiz_grade and quiz_grade['is_result_hidden'] %}
+                      ?
+                    {% elif quiz_grade and quiz_grade['achieved'] %}
                       {{ quiz_grade['achieved'] | floatformat(1) }}
+                      {% if quiz_grade['pending'] %}<div class="point-denominator">{{ _('Chờ chấm') }}</div>{% endif %}
+                    {% elif quiz_grade and quiz_grade['pending'] %}
+                      {{ _('Chờ chấm') }}
                     {% else %}
                       0
                     {% endif %}

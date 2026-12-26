@@ -247,7 +247,16 @@ def _merge(old, new):
         return deepcopy(old)
     merged = deepcopy(old)
     if old.get("kind") != new["kind"]:
-        for field in ("options", "targets", "key", "tolerance", "decimals", "ladder"):
+        for field in (
+            "options",
+            "targets",
+            "key",
+            "tolerance",
+            "decimals",
+            "ladder",
+            "rule",
+            "files",
+        ):
             merged.pop(field, None)
     for field in CORE:
         if field in new:

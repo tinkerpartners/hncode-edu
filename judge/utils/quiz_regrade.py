@@ -18,11 +18,24 @@ from judge.models import (
     QuizPaperSession,
     QuizPaperVersion,
 )
-from judge.utils.quiz_paper import PaperError, normalize_question, questions
+from judge.utils.quiz_paper import (
+    MULTIPLE_RULES,
+    PaperError,
+    normalize_question,
+    questions,
+)
 from judge.utils.quiz_paper_import import key_label
-from judge.utils.quiz_paper_sessions import grade_answers
+from judge.utils.quiz_paper_sessions import answered, grade_answers
 
-FIELDS = ("key", "tolerance", "decimals", "case_sensitive", "partial", "ladder")
+FIELDS = (
+    "key",
+    "tolerance",
+    "decimals",
+    "case_sensitive",
+    "partial",
+    "ladder",
+    "rule",
+)
 MODES = {
     "new": "Chỉ đáp án mới",
     "both": "Nhận cả hai đáp án",
@@ -61,6 +74,12 @@ def _contexts(data):
     }
 
 
+def _label(question):
+    """The key, with how it is marked when that is not the usual way."""
+    rule = MULTIPLE_RULES.get(question.get("rule"))
+    return key_label(question) + (f" ({rule})" if rule else "")
+
+
 def current_keys(draft):
     """Questions of the draft that are complete enough to compare."""
     found = {}
@@ -96,8 +115,8 @@ def differences(version, fresh):
                 "number": number,
                 "version": version.pk,
                 "body": question["body"],
-                "old": key_label(question),
-                "new": key_label(new) if same else "",
+                "old": _label(question),
+                "new": _label(new) if same else "",
                 "changed": changed,
                 "moved": new is not None and not same,
                 "free": bool(question.get("free")),
@@ -118,7 +137,7 @@ def corrected(data, choices, fresh):
         if mode is None:
             continue
         new = fresh.get(qid)
-        before = key_label(question)
+        before = _label(question)
         if mode == "free":
             question["free"] = True
         else:
@@ -133,6 +152,8 @@ def corrected(data, choices, fresh):
             for field in FIELDS:
                 if field in new:
                     question[field] = deepcopy(new[field])
+                elif field == "rule":
+                    question.pop(field, None)
             question.pop("free", None)
             if mode == "both" and old_key != question["key"]:
                 keys = question.get("alt_keys", []) + [old_key]
@@ -144,13 +165,15 @@ def corrected(data, choices, fresh):
             if new.get("explanation"):
                 question["explanation"] = new["explanation"]
         log.append(
-            {"qid": qid, "mode": mode, "before": before, "after": key_label(question)}
+            {"qid": qid, "mode": mode, "before": before, "after": _label(question)}
         )
     return data, log
 
 
 def _scores(session, data):
-    return grade_answers(data, session.answers, session.results.get("questions", {}))
+    return grade_answers(
+        data, answered(session, data), session.results.get("questions", {})
+    )
 
 
 def preview(versions, choices, fresh, limit=200):

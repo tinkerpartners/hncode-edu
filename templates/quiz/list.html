@@ -1,6 +1,6 @@
 {% extends "quiz/workspace.html" %}
 {% from 'quiz/catalog-filters.html' import fields %}
-{% block workspace_title %}{{ _('Quiz trong Contest') if in_contest else _('Luyện tập Quiz') }}{% endblock %}
+{% block workspace_title %}{{ _('Quiz trong kỳ thi') if in_contest else _('Luyện tập Quiz') }}{% endblock %}
 {% block workspace_content %}
   <section class="paper-card quiz-workspace-panel">
     <form class="quiz-workspace-filters" id="filter-form" method="get">
@@ -17,8 +17,8 @@
             {% if entry and entry.action is not defined %}<strong class="quiz-workspace-name">{{ quiz.title }}</strong>
             {% else %}<a class="quiz-workspace-name" href="{{ url('quiz_detail', quiz.code) }}">{{ quiz.title }}</a>{% endif %}
             {% if quiz.topic %}<small class="quiz-table-meta">{{ quiz.topic }}</small>{% endif %}
-            {% if in_contest and quiz_points.get(quiz.id) %}<small class="quiz-table-meta">{{ quiz_points[quiz.id] }} điểm Contest</small>{% endif %}
-          </td><td data-label="{{ _('Lĩnh vực') }}">{{ quiz.subject or '—' }}</td><td class="quiz-table-number" data-label="{{ _('Số câu') }}">{{ question_counts.get(quiz.id, 0) }}</td><td data-label="{{ _('Thời gian') }}">{{ 'Theo giờ Contest' if in_contest else (limit ~ ' phút' if limit else 'Không giới hạn') }}</td>
+            {% if in_contest and quiz_points.get(quiz.id) %}<small class="quiz-table-meta">{{ quiz_points[quiz.id] }} điểm trong kỳ thi</small>{% endif %}
+          </td><td data-label="{{ _('Lĩnh vực') }}">{{ quiz.subject or '—' }}</td><td class="quiz-table-number" data-label="{{ _('Số câu') }}">{{ question_counts.get(quiz.id, 0) }}</td><td data-label="{{ _('Thời gian') }}">{{ 'Theo giờ kỳ thi' if in_contest else (limit ~ ' phút' if limit else 'Không giới hạn') }}</td>
           <td data-label="{{ _('Kết quả của tôi') }}"><div class="quiz-row-status">
             {% if not quiz.is_public and not in_contest %}<span class="paper-chip">{{ _("Riêng tư") }}</span>{% endif %}
             {% if attempt_counts.get(quiz.id, 0) %}<span class="paper-chip">{{ attempt_counts[quiz.id] }} lượt</span>{% endif %}

@@ -455,17 +455,18 @@ class PaperContestTest(TestCase):
         self.assertContains(self.client.get(bank, {"kind": "groups"}), "Đoạn đọc QA")
         item = self.author.profile.paper_bank.get(title="Đoạn đọc QA")
         detail = reverse("paper_saved_group", args=[item.pk])
-        self.assertRedirects(
-            self.client.post(
-                detail,
-                {
-                    "title": "Đoạn đọc lớp 9",
-                    "subject": "Anh",
-                    "revision": item.updated_at.isoformat(),
-                },
-            ),
-            detail,
+        renamed = self.client.post(
+            reverse("paper_bank_save", args=[item.pk]),
+            {
+                "action": "store",
+                "title": "Đoạn đọc lớp 9",
+                "labels": {"subject": "Anh"},
+                "revision": item.updated_at.isoformat(),
+                "paper": item.data,
+            },
+            content_type="application/json",
         )
+        self.assertEqual(renamed.status_code, 200, renamed.content[:300])
         self.assertContains(
             self.client.get(bank, {"kind": "groups", "search": "Anh"}), "Đoạn đọc lớp 9"
         )
@@ -490,7 +491,7 @@ class PaperContestTest(TestCase):
                 "tags": "QA, qa, lớp 6",
             },
         )
-        self.assertContains(result, "4 / 5 mục hợp lệ")
+        self.assertContains(result, "4 / 5 mục đủ thông tin")
         self.assertContains(result, "Chưa có đáp án")
         self.assertEqual(self.author.profile.paper_bank.count(), 0)
         batch = self.client.session["quiz_bank_import_preview"]["id"]
@@ -550,7 +551,7 @@ class PaperContestTest(TestCase):
         self.assertRedirects(response, review)
         response = self.client.get(review)
         self.assertContains(response, 'class="quiz-import-table"')
-        self.assertContains(response, "1 / 2 mục hợp lệ")
+        self.assertContains(response, "1 / 2 mục đủ thông tin")
         self.assertContains(response, "Chưa có đáp án")
         self.assertFalse(quiz.paper_versions.exists())
         edits = {
@@ -561,7 +562,7 @@ class PaperContestTest(TestCase):
             "revision": 0,
         }
         self.assertRedirects(self.client.post(review, edits), review)
-        self.assertContains(self.client.get(review), "2 / 2 mục hợp lệ")
+        self.assertContains(self.client.get(review), "2 / 2 mục đủ thông tin")
         self.assertRedirects(self.client.post(review, {**edits, "answer": "B"}), review)
         draft = QuizPaperDraft.objects.get(quiz=quiz)
         self.assertEqual(draft.revision, 1)
@@ -574,7 +575,7 @@ class PaperContestTest(TestCase):
     def test_bank_review_can_apply_answer_file_before_saving_selected_items(self):
         url = reverse("paper_bank_import")
         response = self.client.post(url, {"markdown": "Câu 1. Chọn.\nA. Một\nB. Hai"})
-        self.assertContains(response, "0 / 1 mục hợp lệ")
+        self.assertContains(response, "0 / 1 mục đủ thông tin")
         batch = self.client.session["quiz_bank_import_preview"]["id"]
         keys = {
             "action": "keys",
@@ -583,7 +584,7 @@ class PaperContestTest(TestCase):
             "key": SimpleUploadedFile("dap-an.md", b"1 | B\n"),
         }
         self.assertRedirects(self.client.post(url, keys), url)
-        self.assertContains(self.client.get(url), "1 / 1 mục hợp lệ")
+        self.assertContains(self.client.get(url), "1 / 1 mục đủ thông tin")
         self.assertEqual(self.author.profile.paper_bank.count(), 0)
         result = self.client.post(
             url, {"action": "apply", "batch": batch, "revision": 1, "selected": ["0"]}
@@ -1072,7 +1073,7 @@ class PaperContestTest(TestCase):
         self.assertContains(self.client.get(contest), self.route("result", session.pk))
         self.client.force_login(self.outside)
         page = self.client.get(contest)
-        self.assertContains(page, "Tham gia Contest để làm bài")
+        self.assertContains(page, "Tham gia kỳ thi để làm bài")
         self.assertNotContains(page, self.route("result", session.pk))
         self.assertNotContains(page, self.route("take", session.pk))
 

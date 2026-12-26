@@ -1,4 +1,5 @@
 {% extends "quiz/paper/base.html" %}
+{% from "quiz/paper/_questions.html" import file_list with context %}
 {% block js_media %}<script>
   document.addEventListener('DOMContentLoaded', () => {
     const box = document.getElementById('paper-only-wrong');
@@ -13,10 +14,18 @@
   <header class="paper-heading"><div><a class="paper-back" href="{{ source_url }}">← {{ source }}</a><h1>{{ session.version.data.get('title', quiz.title) }}</h1></div><span class="paper-chip">Đã nộp</span></header>
   <section class="paper-card">
     {% if visible %}
-      {% if session.pending %}<h2>Đang chờ chấm tự luận</h2><p>Phần đã chấm: <strong>{{ (partial ~ ' / ' ~ session.attempt.max_score)|replace('.', ',') }}</strong> điểm</p>{% else %}<h2>{{ (session.attempt.score ~ ' / ' ~ session.attempt.max_score ~ '')|replace('.', ',') }} điểm</h2>{% endif %}
-      <ul class="paper-list">{% for title, earned, maximum in report %}<li><span>{{ title }}</span><strong>{{ ((earned if earned is not none else _('Chờ chấm')) ~ ' / ' ~ maximum ~ '')|replace('.', ',') }}</strong></li>{% endfor %}</ul>
+      {% if session.pending %}
+        {% if graded_max == 0 %}
+          <h2>Đang chờ giáo viên chấm</h2>
+          <p>Bài làm đã được ghi nhận. Điểm sẽ hiển thị sau khi giáo viên chấm xong.</p>
+        {% else %}
+          <h2>Đang chờ chấm tự luận</h2>
+          <p>Phần đã chấm: <strong>{{ (partial ~ ' / ' ~ graded_max)|replace('.', ',') }}</strong> điểm{% if waiting_max %} · Còn <strong>{{ (waiting_max ~ '')|replace('.', ',') }}</strong> điểm tự luận chờ chấm{% endif %}</p>
+        {% endif %}
+      {% else %}<h2>{{ (session.attempt.score ~ ' / ' ~ session.attempt.max_score ~ '')|replace('.', ',') }} điểm</h2>{% endif %}
+      <ul class="paper-list">{% for title, earned, maximum, sec_waiting in report %}<li><span>{{ title }}</span><strong>{% if earned is none %}{{ _('Chờ chấm') }} · {{ (maximum ~ '')|replace('.', ',') }} điểm{% elif sec_waiting > 0 %}{{ (earned ~ ' / ' ~ (maximum - sec_waiting) ~ '')|replace('.', ',') }} <small class="pe-meta">(chờ chấm {{ (sec_waiting ~ '')|replace('.', ',') }} điểm)</small>{% else %}{{ (earned ~ ' / ' ~ maximum ~ '')|replace('.', ',') }}{% endif %}</strong></li>{% endfor %}</ul>
       {% if notice %}<p class="pe-meta">{{ notice }}</p>{% endif %}
-    {% else %}<h2>Đã ghi nhận bài làm</h2><p>Kết quả chưa được công bố.</p>{% endif %}
+    {% else %}<h2>Đã ghi nhận bài làm</h2><p>{{ 'Đề đang ngừng giao. Kết quả hiện lại khi giáo viên mở đề.' if stopped else 'Kết quả chưa được công bố.' }}</p>{% endif %}
   </section>
   {% if details %}
     <div class="paper-review">
@@ -41,7 +50,8 @@
                       <li class="{{ 'is-right' if option.truth is not none and option.said == option.truth }}"><div>{{ option.html|safe }}</div><em>Bạn: {{ 'Đúng' if option.said is sameas true else ('Sai' if option.said is sameas false else 'bỏ trống') }}</em>{% if option.truth is not none %}<em>Đáp án: {{ 'Đúng' if option.truth else 'Sai' }}</em>{% endif %}</li>
                     {% endfor %}</ul>
                   {% else %}
-                    <p>Bạn trả lời: {% if q.detail.given %}<span class="paper-essay-inline">{{ q.detail.given }}</span>{% else %}<em>bỏ trống</em>{% endif %}</p>
+                    <p>Bạn trả lời: {% if q.detail.given %}<span class="paper-essay-inline">{{ q.detail.given }}</span>{% elif q.files %}<em>nộp bằng tệp</em>{% else %}<em>bỏ trống</em>{% endif %}</p>
+                    {% if q.files %}{{ file_list(q.files, quiz.code) }}{% endif %}
                     {% if q.detail.key %}<p>Đáp án: <strong>{{ q.detail.key }}</strong></p>{% endif %}
                   {% endif %}
                   {% if q.detail.free %}<p class="pe-meta">Câu này được tính điểm cho mọi bài.</p>{% endif %}

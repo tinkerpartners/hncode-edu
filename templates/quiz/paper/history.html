@@ -8,7 +8,7 @@
         <label>{{ _('Tìm đề') }}<input name="search" type="search" value="{{ search }}" placeholder="Tên đề, kiến thức hoặc thẻ"></label>
         {{ fields(catalog) }}
         <label>{{ _("Nguồn bài") }}<select name="scope">
-          {% for key, name in [('', _('Tất cả')), ('practice', _('Luyện tập')), ('lesson', _('Bài học')), ('contest', 'Contest')] %}
+          {% for key, name in [('', _('Tất cả')), ('practice', _('Luyện tập')), ('lesson', _('Bài học')), ('contest', _('Kỳ thi'))] %}
             <option value="{{ key }}"{% if scope == key %} selected{% endif %}>{{ name }}</option>
           {% endfor %}
         </select></label>

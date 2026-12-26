@@ -13,8 +13,20 @@ from django.urls import reverse
 from judge.models import Quiz
 from judge.tests import test_quiz_paper as paper_tests
 from judge.utils.quiz_latex_import import read_latex
-from judge.utils.quiz_paper import normalize_paper, questions
-from judge.utils.quiz_paper_import import parse_markdown, read_source
+from judge.utils.quiz_paper import KINDS, normalize_paper, questions
+from judge.utils.quiz_paper_import import (
+    apply_key,
+    parse_markdown,
+    read_docx,
+    read_source,
+)
+from judge.utils.quiz_samples import (
+    KEYS,
+    QUESTIONS,
+    SAMPLES,
+    sample_file,
+    sample_paper,
+)
 from judge.utils.quiz_templates import PROFILES, template_file
 
 
@@ -196,3 +208,108 @@ class QuizImportWorkflowTest(TestCase):
             next(q for qid, _, q in questions(draft.data) if qid == "A/A01")["points"],
             "3.50",
         )
+
+
+class QuizSampleTest(TestCase):
+    """The samples teachers read on the page, paste and download."""
+
+    setUpTestData = classmethod(paper_tests.PaperContestTest.setUpTestData.__func__)
+
+    def setUp(self):
+        self.client.force_login(self.author)
+        self.url = reverse("paper_samples")
+
+    @staticmethod
+    def items(data):
+        return [
+            (q["kind"], q.get("key"), q["body"])
+            for s in data["sections"]
+            for g in s["groups"]
+            for q in g["questions"]
+        ]
+
+    def test_each_question_sample_makes_its_kind(self):
+        self.assertEqual(set(QUESTIONS), set(KINDS))
+        for kind in KINDS:
+            with self.subTest(kind=kind):
+                paper = sample_paper("question-" + kind.lower())
+                self.assertEqual([q[0] for q in self.items(paper)], [kind])
+        self.assertEqual(
+            [q[0] for q in self.items(sample_paper("all-kinds"))], list(QUESTIONS)
+        )
+
+    def test_word_and_text_say_the_same(self):
+        for slug, sample in SAMPLES.items():
+            if "docx" not in dict(sample["files"]) or sample["group"] == KEYS:
+                continue
+            with self.subTest(slug=slug):
+                text, warnings = read_docx(sample_file(slug, "docx")[0], None)
+                plain = parse_markdown(sample_file(slug, "md")[0].decode())
+                self.assertEqual(warnings, [])
+                self.assertEqual(self.items(parse_markdown(text)), self.items(plain))
+                self.assertFalse(
+                    [
+                        q
+                        for s in plain["sections"]
+                        for g in s["groups"]
+                        for q in g["questions"]
+                        if q.get("import_issues")
+                    ]
+                )
+
+    def test_key_samples_fill_their_paper(self):
+        for slug, count in (("key-list", 2), ("key-parts", 8)):
+            source = SAMPLES[SAMPLES[slug]["pair"]]["source"]
+            word = read_docx(sample_file(slug, "docx")[0], None)[0]
+            read = []
+            for key in (SAMPLES[slug]["source"], word):
+                paper = parse_markdown(source)
+                for section in paper["sections"]:
+                    for group in section["groups"]:
+                        for question in group["questions"]:
+                            question.pop("key", None)
+                self.assertEqual(len(apply_key(paper, key)), count)
+                normalize_paper(paper)
+                read.append(self.items(paper))
+            self.assertEqual(*read)
+
+    def test_every_sample_opens_and_downloads(self):
+        for slug, sample in SAMPLES.items():
+            with self.subTest(slug=slug):
+                shown = self.client.get(self.url, {"sample": slug, "part": 1})
+                self.assertContains(shown, f'data-sample="{slug}"')
+                self.assertNotContains(shown, "<html")
+                self.assertContains(
+                    shown, "data-sample-link", len(SAMPLES) + bool(sample.get("pair"))
+                )
+                pasted = sample["source"] and sample["group"] != KEYS
+                self.assertEqual(
+                    "data-sample-use" in shown.content.decode(), bool(pasted)
+                )
+                for kind, _ in sample["files"]:
+                    link = reverse("paper_sample", args=[kind]) + "?sample=" + slug
+                    self.assertContains(shown, link)
+                    reply = self.client.get(link)
+                    self.assertEqual(reply.status_code, 200)
+                    self.assertIn("attachment", reply["Content-Disposition"])
+                    self.assertTrue(reply.content)
+        self.assertContains(self.client.get(self.url), "<html")
+
+    def test_unknown_sample_and_student(self):
+        for url in (
+            self.url + "?sample=none",
+            reverse("paper_sample", args=["docx"]) + "?sample=none",
+            reverse("paper_sample", args=["tex"]) + "?sample=question-mc",
+        ):
+            self.assertEqual(self.client.get(url).status_code, 404)
+        self.client.force_login(self.student)
+        self.assertEqual(self.client.get(self.url).status_code, 403)
+
+    def test_import_page_links_and_takes_a_sample(self):
+        page = self.client.get(reverse("paper_upload"), {"sample": "question-tg"})
+        self.assertContains(page, '?sample=independent" data-quiz-samples')
+        self.assertContains(page, '?sample=key-parts" data-quiz-samples')
+        self.assertContains(page, "Loại: Cụm đúng/sai")
+        for slug in ("key-parts", "none"):
+            page = self.client.get(reverse("paper_upload"), {"sample": slug})
+            self.assertContains(page, "></textarea>")

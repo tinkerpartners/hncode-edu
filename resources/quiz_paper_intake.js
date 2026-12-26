@@ -580,7 +580,9 @@ window.quizIntake = ({root, data, element, action, api, mark, byId, paint, paint
             const result = await repair({kind: 'whole', text: before}, 'all', '');
             if (mine.stop || state() !== source || before !== whole() || key !== source.key || !dialog.open) return;
             // Reject unparseable proposals before allowing replacement of the source.
-            const checked = await call({step: 'take', text: result.text, key: source.key || ''});
+            const checked = await call({step: 'take', text: result.text, key: source.key || ''}).catch(() => {
+                throw new Error('AI chưa tách được đề này thành câu. Thử lại, hoặc viết “Câu 1.”, “Câu 2.” trước mỗi câu.');
+            });
             if (mine.stop || state() !== source || before !== whole() || key !== source.key || !dialog.open) return;
             const count = checked.paper.sections.reduce((total, section) =>
                 total + section.groups.reduce((sum, group) => sum + group.questions.length, 0), 0);
@@ -627,7 +629,7 @@ window.quizIntake = ({root, data, element, action, api, mark, byId, paint, paint
                     x.failed = failed;
                 }
                 mine.done++;
-                if (/khóa AI|hạn mức|cổng OpenRouter/i.test(failed)) mine.stop = true;
+                if (/khóa AI|hạn mức|cổng OpenRouter|mô hình AI/i.test(failed)) mine.stop = true;
                 if (failed) say(failed, true);
                 // A field being typed in is not redrawn under the teacher.
                 if (dialog.contains(document.activeElement) && /^(TEXTAREA|INPUT)$/.test(document.activeElement.tagName)) { drawHead(); drawList(); if (view === 'one' && blocks[at]) drawView(blocks[at]); }

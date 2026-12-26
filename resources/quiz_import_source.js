@@ -1,14 +1,6 @@
 (() => {
     'use strict';
     const t = value => window.gettext ? gettext(value) : value;
-    for (const picker of document.querySelectorAll('.quiz-template-picker')) {
-        picker.querySelector('[data-template-profile]').addEventListener('change', event => {
-            const profile = event.target.value;
-            for (const link of picker.querySelectorAll('[data-template-link]')) {
-                link.href = link.dataset.base + '?profile=' + profile;
-            }
-        });
-    }
     for (const form of document.querySelectorAll('[data-quiz-source]')) {
         const source = form.querySelector('[name=source]');
         const text = form.querySelector('[name=markdown]');

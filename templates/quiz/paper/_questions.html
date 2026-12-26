@@ -1,3 +1,6 @@
+{% macro file_list(files, quiz_code, removable=False, turnable=False) %}
+  <ul class="paper-files-list">{% for f in files %}<li data-token="{{ f.token }}"><a href="{{ url('paper_answer_file', quiz_code, f.token) }}" target="_blank" rel="noopener">{% if f.mime.startswith('image/') %}<img src="{{ url('paper_answer_file', quiz_code, f.token) }}" alt="{{ f.name }}" loading="lazy">{% else %}<i class="fa fa-file" aria-hidden="true"></i> {{ f.name }}{% endif %}</a>{% if removable %}<button type="button" class="paper-quiet" data-file-remove aria-label="Bỏ tệp {{ f.name }}">×</button>{% elif turnable and f.mime.startswith('image/') %}<button type="button" class="paper-quiet" data-file-turn aria-label="Xoay ảnh {{ f.name }}"><i class="fa fa-repeat" aria-hidden="true"></i> Xoay</button>{% endif %}</li>{% endfor %}</ul>
+{% endmacro %}
 {% macro blocks(section, interactive=True) %}
   {% if section.instructions_html %}<div class="paper-instructions">{{ section.instructions_html|safe }}</div>{% endif %}
   {% for block in section.blocks %}
@@ -43,16 +46,26 @@
                   </div>
                 {% endfor %}
               {% elif q.kind == 'OR' %}
-                <p>Dùng nút lên, xuống để đặt các mục theo thứ tự. Bấm Lưu thứ tự khi đã chọn xong.</p>
+                <p>Dùng nút lên, xuống để đặt các mục theo thứ tự. Thứ tự được lưu sau mỗi lần chuyển.</p>
                 <ol class="paper-order" data-accepted="{{ '1' if q.answer else '0' }}">
                   {% for option in q.options %}<li data-option="{{ option.id }}"><div>{{ option.html|safe }}</div><div class="paper-inline"><button type="button" data-move="-1" aria-label="Đưa mục lên">↑</button><button type="button" data-move="1" aria-label="Đưa mục xuống">↓</button></div></li>{% endfor %}
-                </ol><button type="button" data-order-save>Lưu thứ tự</button> <button type="button" class="paper-quiet" data-order-clear>Bỏ câu trả lời</button>
+                </ol><button type="button" data-order-save>Giữ thứ tự này</button> <button type="button" class="paper-quiet" data-order-clear>Bỏ câu trả lời</button>
               {% elif q.kind == 'FB' %}
                 {% if not q.inline %}<div class="paper-form-grid">{% for i in range(q.blanks) %}<label>Ô {{ i + 1 }}<input type="text" data-blank-index="{{ i + 1 }}" maxlength="400" value="{{ q.answer[i] if q.answer and i < q.answer|length else '' }}" autocomplete="off"></label>{% endfor %}</div>{% endif %}
               {% elif q.kind == 'ES' %}
                 <label>Câu trả lời<textarea rows="6" maxlength="12000">{{ q.answer or '' }}</textarea></label>
+                {% if q.files_closed %}<p class="pe-meta">Kỳ thi nghiêm ngặt không nhận ảnh hoặc PDF. Trình bày bài làm ở ô trên.</p>
+                {% elif q.takes_files %}<div class="paper-files" data-upload="{{ q.upload_url or '' }}">
+                  <p>Ảnh hoặc PDF bài làm viết tay</p>
+                  {{ file_list(q.files, quiz.code if quiz else '', True) }}
+                  <div class="paper-inline">
+                    <label class="paper-button"><i class="fa fa-camera" aria-hidden="true"></i> Chụp / chọn ảnh<input class="paper-sr" type="file" accept="image/jpeg,image/png,image/webp" multiple data-file-pick></label>
+                    <label class="paper-button"><i class="fa fa-file" aria-hidden="true"></i> Chọn PDF<input class="paper-sr" type="file" accept="application/pdf" data-file-pick></label>
+                  </div>
+                  <p class="pe-meta" data-file-note role="status">{{ 'Lưu ngay khi tải xong, tối đa 10 tệp.' if q.upload_url else 'Học sinh tải tệp lên ở đây khi làm bài.' }}</p>
+                </div>{% endif %}
               {% else %}
-                <label class="paper-reply">{{ _('Đáp số') if q.kind == 'NU' else 'Câu trả lời' }}<input type="text" {{ 'inputmode=decimal' if q.kind == 'NU' }} maxlength="400" value="{{ q.answer or '' }}" autocomplete="off"></label>
+                <label class="paper-reply">{{ _('Đáp số') if q.kind == 'NU' else 'Câu trả lời' }}{# No numeric keypad: the one on an iPhone has no minus sign. #}<input type="text" maxlength="400" value="{{ q.answer or '' }}" autocomplete="off"></label>
               {% endif %}
             {% elif q.earned is defined %}
               <p><strong>{{ q.earned if q.earned is not none else _('Chờ chấm') }}</strong> / {{ q.points }}</p>

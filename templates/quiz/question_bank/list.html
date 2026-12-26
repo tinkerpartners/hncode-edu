@@ -2,8 +2,8 @@
 {% block workspace_title %}{{ _("Ngân hàng câu hỏi") }}{% endblock %}
 {% block workspace_actions %}
   {% if not in_contest %}<div class="paper-inline">
-    {% if can_import %}<a class="paper-button paper-primary" href="{{ url('paper_bank_import') }}"><i class="fa fa-upload" aria-hidden="true"></i> {{ _("Nhập câu hỏi") }}</a>{% endif %}
-    {% if can_create %}<a class="paper-button" href="{{ url('paper_bank_import') }}?paste=1">{{ _("Viết câu hỏi") }}</a>{% endif %}
+    {% if can_import %}<a class="paper-button" href="{{ url('paper_bank_import') }}"><i class="fa fa-upload" aria-hidden="true"></i> {{ _("Nhập câu hỏi") }}</a>
+    <a class="paper-button paper-primary" href="{{ url('paper_bank_new') }}"><i class="fa fa-pencil" aria-hidden="true"></i> {{ _("Viết câu hỏi") }}</a>{% endif %}
   </div>{% endif %}
 {% endblock %}
 {% block workspace_content %}
@@ -39,7 +39,7 @@
           <td data-label="{{ _("Phân loại") }}">{{ item.subject or '—' }}{% if item.topic %}<small class="quiz-table-meta">{{ item.topic }}</small>{% endif %}{% if item.tags %}<small class="quiz-table-meta">{{ item.tags }}</small>{% endif %}</td>
           <td data-label="{{ _("Dạng") }}">{{ paper_kinds.get(item.kind, _('Cụm ngữ liệu')) if item.saved else paper_kinds.get(item.question_type, item.get_question_type_display()) }}</td>
           <td data-label="{{ _("Hiển thị") }}">{{ _('Cá nhân') if item.saved else (_('Công khai') if item.is_public else _('Riêng tư')) }}</td>
-          <td class="quiz-table-actions" data-label="{{ _("Thao tác") }}">{% if item.saved %}<a class="paper-button" href="{{ url('paper_saved_group', item.pk) }}">{{ _("Quản lý") }}</a>{% elif item.may_edit %}<a class="paper-button" href="{{ url('question_bank_edit', item.pk) }}">{{ _("Sửa câu") }}</a>{% else %}<a class="paper-button" href="{{ url('question_bank_detail', item.pk) }}">{{ _("Xem câu") }}</a>{% endif %}</td>
+          <td class="quiz-table-actions" data-label="{{ _("Thao tác") }}">{% if item.saved %}<a class="paper-button" href="{{ url('paper_saved_group', item.pk) }}">{{ _("Sửa câu") }}</a>{% elif item.may_edit %}<a class="paper-button" href="{{ url('question_bank_edit', item.pk) }}">{{ _("Sửa câu") }}</a>{% else %}<a class="paper-button" href="{{ url('question_bank_detail', item.pk) }}">{{ _("Xem câu") }}</a>{% endif %}</td>
         </tr>{% else %}<tr><td colspan="6" class="quiz-empty">Không có câu hoặc cụm phù hợp.</td></tr>{% endfor %}</tbody>
       </table>
     </div>

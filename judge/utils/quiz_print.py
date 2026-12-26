@@ -643,12 +643,14 @@ def document(data, title, options, render, size_of):
             right.append(f"\\textit{{Thời gian làm bài: {minutes} phút}}")
         if code:
             right.append(f"Mã đề: \\textbf{{{code}}}")
+        # Joined first: an f-string cannot hold a backslash before Python 3.12.
+        right = "\\par ".join(right)
         if left:
             return (
                 f"\\begin{{minipage}}[t]{{.4\\linewidth}}\\centering {left}\\end{{minipage}}\\hfill"
-                f"\\begin{{minipage}}[t]{{.56\\linewidth}}\\centering {'\\par '.join(right)}\\end{{minipage}}\\par\\bigskip"
+                f"\\begin{{minipage}}[t]{{.56\\linewidth}}\\centering {right}\\end{{minipage}}\\par\\bigskip"
             )
-        return f"{{\\centering {'\\par '.join(right)}\\par}}\\bigskip"
+        return f"{{\\centering {right}\\par}}\\bigskip"
 
     heading = escape(title)
     columns = (

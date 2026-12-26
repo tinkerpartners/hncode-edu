@@ -139,12 +139,12 @@ def _paper_entries(request, contest, papers, participation):
         elif live and item.question_count:
             entry.update(status="Chưa bắt đầu", action="intro")
         elif contest.ended:
-            entry.update(status="Ca thi đã kết thúc")
+            entry.update(status="Kỳ thi đã kết thúc")
         elif not contest.can_join:
             entry.update(status="Chưa đến giờ thi")
         elif item.question_count:
-            entry.update(status="Tham gia Contest để làm bài")
+            entry.update(status="Tham gia kỳ thi để làm bài")
         else:
-            entry.update(status="Đề chưa được phát hành")
+            entry.update(status="Đề chưa sẵn sàng")
         entries[item.quiz_id] = entry
     return entries

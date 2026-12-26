@@ -1,10 +1,10 @@
-from base64 import b64encode
 import io
 import json
 import logging
 import os
 import re
 import zlib
+from base64 import b64encode
 from contextlib import contextmanager
 from copy import deepcopy
 from decimal import Decimal
@@ -62,6 +62,7 @@ from judge.models import (
     CourseRole,
     Profile,
     Quiz,
+    QuizAttempt,
     QuizPaperAsset,
     QuizPaperBankItem,
     QuizPaperDelivery,
@@ -69,27 +70,42 @@ from judge.models import (
     QuizPaperJob,
     QuizPaperSession,
     QuizPaperVersion,
-    QuizAttempt,
     QuizQuestion,
     QuizQuestionAssignment,
 )
-from judge.models.quiz import get_fill_blanks
 from judge.models.course import EDITABLE_ROLES
+from judge.models.quiz import get_fill_blanks
 from judge.utils import quiz_ai, quiz_ai_auto, quiz_intake
-from judge.utils.permissions import can_use_ai_features
 from judge.utils.contest_strict import strict_quiz_gate, strict_session_ok
 from judge.utils.course_prerequisites import get_lesson_lock_status
-from judge.utils.quiz_delivery import configure_delivery
-from judge.utils.quiz_filters import QuizFilters, page_prefix
 from judge.utils.grades_export import grades_workbook
+from judge.utils.permissions import can_use_ai_features
+from judge.utils.quiz_delivery import (
+    STRICT_FILES_NOTICE,
+    configure_delivery,
+    strict_without_files,
+)
+from judge.utils.quiz_filters import QuizFilters, page_prefix
+from judge.utils.quiz_import_review import (
+    review_rows,
+    review_totals,
+    update_import_question,
+)
+from judge.utils.quiz_latex_import import (
+    EXTRA_EXTENSIONS,
+    LatexProject,
+    choose_main,
+    main_candidates,
+    project_files,
+)
 from judge.utils.quiz_paper import (
     ASSET,
     KINDS,
-    kind_labels,
     MAX_QUESTIONS,
     PaperError,
     as_answer,
     assets_in,
+    kind_labels,
     make_layout,
     normalize_paper,
     normalize_question,
@@ -99,13 +115,6 @@ from judge.utils.quiz_paper import (
     score,
     text,
 )
-from judge.utils.quiz_paper_import import (
-    MAX_FILE,
-    MAX_PROJECT,
-    apply_key,
-    parse_markdown,
-    read_source,
-)
 from judge.utils.quiz_paper_examples import (
     SAMPLE_KEY,
     SAMPLE_MD,
@@ -113,25 +122,24 @@ from judge.utils.quiz_paper_examples import (
     SIMPLE_MD,
     word_document,
 )
-from judge.utils.quiz_latex_import import (
-    EXTRA_EXTENSIONS,
-    choose_main,
-    LatexProject,
-    main_candidates,
-    project_files,
-)
-from judge.utils.quiz_import_review import (
-    review_rows,
-    review_totals,
-    update_import_question,
+from judge.utils.quiz_paper_import import (
+    MAX_FILE,
+    MAX_PROJECT,
+    apply_key,
+    key_label,
+    parse_markdown,
+    read_source,
 )
 from judge.utils.quiz_paper_sessions import (
     GRACE,
+    essay_files,
     finalize_locked,
-    grade_session,
+    mark_essays,
     start_session,
-    sync_attempt_score,
+    takes_files,
 )
+from judge.utils.quiz_paper_text import read_text, write_text
+from judge.utils.quiz_print import document as print_document
 from judge.utils.quiz_rules import (
     REVIEW_WHAT,
     REVIEW_WHEN,
@@ -142,13 +150,17 @@ from judge.utils.quiz_rules import (
     review_notice,
     review_rights,
 )
-from judge.utils.quiz_paper_text import read_text, write_text
-from judge.utils.quiz_print import document as print_document
 from judge.utils.quiz_tikz import (
     MAX_DRAWINGS,
     build_project,
+)
+from judge.utils.quiz_tikz import (
     clean as clean_drawing,
+)
+from judge.utils.quiz_tikz import (
     render as render_drawings,
+)
+from judge.utils.quiz_tikz import (
     service_url as drawing_service,
 )
 from judge.utils.quiz_workspace import (
@@ -203,6 +215,34 @@ def editor(request, quiz):
         raise PermissionDenied
 
 
+def managed_lessons(request):
+    courses = Course.objects.all()
+    if not request.user.is_superuser:
+        courses = courses.filter(
+            pk__in=CourseRole.objects.filter(
+                user=request.profile, role__in=EDITABLE_ROLES
+            ).values("course_id")
+        )
+    return CourseLesson.objects.filter(course__in=courses).select_related("course")
+
+
+def lesson_asked(request):
+    """The lesson this visit started from, when its teacher opened the link."""
+    value = request.GET.get("lesson", "")
+    if not re.fullmatch(r"[0-9]{1,18}", value):
+        return None
+    return managed_lessons(request).filter(pk=int(value)).first()
+
+
+def _remember_lesson(request, quiz, lesson):
+    """Keep where a new paper is meant to go while it is imported and reviewed."""
+    if lesson:
+        plans = dict(request.session.get("paper_lessons") or {})
+        plans.pop(str(quiz.pk), None)
+        plans[str(quiz.pk)] = lesson.pk
+        request.session["paper_lessons"] = dict(list(plans.items())[-20:])
+
+
 def contest_editors(request, quiz):
     choices = Contest.objects.filter(contest_problems__quiz=quiz).order_by(
         "-start_time"
@@ -238,6 +278,51 @@ def _check_assets(quiz, data):
         raise PaperError(
             "Có ảnh không thuộc đề này. Hãy tải ảnh lên lại hoặc dùng chức năng sao chép đề."
         )
+
+
+class BankDesk:
+    """Stands in for a paper while one item of the question bank is written.
+
+    An item has no paper. Its pictures belong to the item once it is saved, and
+    until then to the session of the person who uploaded them.
+    """
+
+    code = title = ""
+    uploads_key = "paper_bank_uploads"
+
+    def __init__(self, request, pk):
+        self.request = request
+        if getattr(request, "in_contest", False):
+            raise Http404
+        self.item = get_object_or_404(_bank(request), pk=pk) if pk else None
+        if self.item is None and not _may_fill_bank(request):
+            raise PermissionDenied
+
+    def keep(self, link):
+        """Remember an upload that no saved item holds yet."""
+        held = self.request.session.get(self.uploads_key) or []
+        self.request.session[self.uploads_key] = [*held, link[6:]][-200:]
+        return link
+
+    def assets(self):
+        mine = Q(
+            quiz__isnull=True,
+            token__in=self.request.session.get(self.uploads_key) or [],
+        )
+        if self.item:
+            mine |= Q(pk__in=self.item.assets.values("pk"))
+        return QuizPaperAsset.objects.filter(mine)
+
+    def asset_url(self, token):
+        return reverse(
+            "paper_bank_asset", args=[self.item.pk if self.item else 0, token]
+        )
+
+
+def _asset_url(quiz, token):
+    if isinstance(quiz, BankDesk):
+        return quiz.asset_url(token)
+    return reverse("paper_asset", args=[quiz.code, token])
 
 
 def _save_image(quiz, raw):
@@ -440,9 +525,10 @@ def library(request):
                 return redirect(request.get_full_path())
             if import_mode:
                 quiz, warnings = _create_uploaded_paper(request)
+                _remember_lesson(request, quiz, lesson_asked(request))
                 messages.success(
                     request,
-                    "Đã nhập vào bản nháp. Kiểm tra nội dung và đáp án trước khi phát hành.",
+                    "Đã nhập vào bản nháp. Kiểm tra nội dung và đáp án trước khi giao bài.",
                 )
                 for warning in warnings + _question_warnings(quiz.paper_draft.data):
                     messages.warning(request, warning)
@@ -463,6 +549,7 @@ def library(request):
                     source,
                 )
                 Quiz.objects.filter(pk=quiz.pk).update(**quiz_labels(request.POST))
+            _remember_lesson(request, quiz, lesson_asked(request))
             return redirect("paper_edit", quiz.code)
         except (ValidationError, IntegrityError, PaperError) as err:
             messages.error(
@@ -601,6 +688,7 @@ def library(request):
         subjects=subjects,
         catalog=catalog.context(),
         catalog_page_prefix=page_prefix(request),
+        for_lesson=lesson_asked(request),
     )
 
 
@@ -626,6 +714,7 @@ def paper_upload(request):
                 ),
             )
         else:
+            _remember_lesson(request, quiz, lesson_asked(request))
             for warning in warnings:
                 messages.warning(request, warning)
             if request.POST.get("flow") == "editor" and not quiz.paper_draft.data.get(
@@ -641,7 +730,12 @@ def paper_upload(request):
                 quiz.code,
             )
     return page(
-        request, "batch-import", gettext("Nhập đề"), mode="paper", show_upload=True
+        request,
+        "batch-import",
+        gettext("Nhập đề"),
+        mode="paper",
+        show_upload=True,
+        sample_text=_sample_text(request),
     )
 
 
@@ -874,17 +968,12 @@ def edit(request, code):
     upcoming = managed_contests.filter(start_time__gt=timezone.now()).order_by(
         "start_time"
     )[:100]
-    managed_courses = Course.objects.all()
-    if not request.user.is_superuser:
-        managed_courses = managed_courses.filter(
-            pk__in=CourseRole.objects.filter(
-                user=request.profile,
-                role__in=EDITABLE_ROLES,
-            ).values("course_id")
-        )
-    lessons = CourseLesson.objects.filter(
-        is_visible=True, course__in=managed_courses
-    ).select_related("course")
+    all_lessons = managed_lessons(request)
+    lessons = all_lessons.filter(is_visible=True)
+    _remember_lesson(request, quiz, lesson_asked(request))
+    planned = lessons.filter(
+        pk=(request.session.get("paper_lessons") or {}).get(str(quiz.pk))
+    ).first()
     scoped_attempts = (
         QuizAttempt.objects.filter(quiz_id=OuterRef("version__quiz_id"))
         .filter(
@@ -905,7 +994,7 @@ def edit(request, code):
         QuizPaperDelivery.objects.filter(version__quiz=quiz)
         .filter(
             Q(practice=quiz)
-            | Q(lesson__lesson__course__in=managed_courses)
+            | Q(lesson__lesson__in=all_lessons.order_by().values("pk"))
             | Q(contest__contest__in=managed_contests)
         )
         .select_related(
@@ -952,24 +1041,7 @@ def edit(request, code):
             delivery.open = delivery.lesson.is_visible
         else:
             delivery.open = bool(delivery.contest_id) or quiz.is_public
-        now = timezone.now()
-        delivery.lifecycle = (
-            "Ngừng giao"
-            if not delivery.open
-            else (
-                "Theo ca thi"
-                if delivery.contest_id
-                else (
-                    "Chưa mở"
-                    if delivery.open_at and delivery.open_at > now
-                    else (
-                        "Đã đóng"
-                        if delivery.close_at and delivery.close_at <= now
-                        else "Đang mở"
-                    )
-                )
-            )
-        )
+        delivery.lifecycle = place_state(delivery, timezone.now())
         delivery_configs.append(
             {
                 "id": delivery.pk,
@@ -1002,10 +1074,17 @@ def edit(request, code):
         quiz=quiz,
         draft=draft,
         version=version,
+        has_multiple_versions=bool(version and version.number > 1),
         kinds=kind_labels(),
         contests=contest_editors(request, quiz),
         upcoming=upcoming,
-        lessons=lessons.order_by("course__name", "order", "pk")[:100],
+        lessons=[
+            *([planned] if planned else []),
+            *lessons.exclude(pk=planned.pk if planned else None).order_by(
+                "course__name", "order", "pk"
+            )[:100],
+        ],
+        planned_lesson=planned,
         deliveries=deliveries,
         delivery_configs=delivery_configs,
         review_whats=REVIEW_WHAT,
@@ -1030,7 +1109,7 @@ def _publish(quiz, data, count, total, settings):
         paper_delivery__isnull=True,
     ).exists():
         raise PaperError(
-            "Đề đang được dùng trong ca thi. Có thể lưu nháp và phát hành sau khi ca kết thúc."
+            "Đề đang được dùng trong kỳ thi. Có thể lưu nháp và giao bản mới sau khi kỳ thi kết thúc."
         )
     number = (quiz.paper_versions.values_list("number", flat=True).first() or 0) + 1
     quiz.is_shown_answer = settings.get("answers") is True
@@ -1142,12 +1221,21 @@ def _project_images(quiz, images):
 
 @contextmanager
 def _heavy(kind, seconds):
-    """A few long tasks at a time for the whole site: each holds a web process."""
-    total = getattr(site_settings, "QUIZ_HEAVY_SLOTS", 2)
+    """A few long tasks at a time for the whole site: each holds a process.
+
+    AI only waits for the network, so it has its own, larger share and never
+    blocks a LaTeX build.
+    """
+    total = (
+        getattr(site_settings, "QUIZ_AI_SLOTS", 6)
+        if kind == "ai"
+        else getattr(site_settings, "QUIZ_HEAVY_SLOTS", 2)
+    )
+    pool = "quiz-ai-slot" if kind == "ai" else "quiz-heavy"
     slot = next(
         (
             name
-            for name in (f"quiz-heavy:{i}" for i in range(total))
+            for name in (f"{pool}:{i}" for i in range(total))
             if cache.add(name, kind, seconds)
         ),
         None,
@@ -1688,6 +1776,49 @@ def run_job(pk):
     QuizPaperJob.objects.filter(pk=pk).update(state=state, result=_pack(result))
 
 
+def _editor_tool(quiz, data):
+    """Actions of the editor that only read what is on screen, or None."""
+    action = data.get("action")
+    if action in {"to_text", "from_text"}:
+        return private(JsonResponse(_text_view(data)))
+    if action == "try_answer":
+        question = normalize_question(data.get("question", {}))
+        earned = score(question, as_answer(question, data.get("answer")))
+        return private(
+            JsonResponse(
+                {
+                    "earned": str(earned) if earned is not None else None,
+                    "maximum": question["points"],
+                }
+            )
+        )
+    if action == "render":
+        # Editor cards, sanitized by the same renderer as the student page.
+        values = data.get("texts")
+        if (
+            not isinstance(values, list)
+            or len(values) > 400
+            or any(not isinstance(v, str) or len(v) > 30000 for v in values)
+        ):
+            raise PaperError("Nội dung hiển thị không hợp lệ.")
+        return private(JsonResponse({"html": [_html(quiz, v) for v in values]}))
+    return None
+
+
+def _preview(request, quiz, title, normalized, count, total):
+    # Keep preview answer-free and use the exact same renderer as the student route.
+    return page(
+        request,
+        "preview",
+        "Xem trước",
+        quiz=quiz,
+        preview_title=title,
+        sections=display(quiz, normalized, make_layout(normalized, 42)),
+        count=count,
+        total=total,
+    )
+
+
 def _text_view(data):
     """Show draft sections as plain exam text, or read edited text back."""
     old = data.get("sections")
@@ -1736,29 +1867,9 @@ def save(request, code):
             return private(JsonResponse(JOBS[action](request, quiz, data)))
         if action == "intake":
             return private(JsonResponse(_intake(data)))
-        if data.get("action") in {"to_text", "from_text"}:
-            return private(JsonResponse(_text_view(data)))
-        if action == "try_answer":
-            question = normalize_question(data.get("question", {}))
-            earned = score(question, as_answer(question, data.get("answer")))
-            return private(
-                JsonResponse(
-                    {
-                        "earned": str(earned) if earned is not None else None,
-                        "maximum": question["points"],
-                    }
-                )
-            )
-        if data.get("action") == "render":
-            # Editor cards, sanitized by the same renderer as the student page.
-            values = data.get("texts")
-            if (
-                not isinstance(values, list)
-                or len(values) > 400
-                or any(not isinstance(v, str) or len(v) > 30000 for v in values)
-            ):
-                raise PaperError("Nội dung hiển thị không hợp lệ.")
-            return private(JsonResponse({"html": [_html(quiz, v) for v in values]}))
+        shown = _editor_tool(quiz, data)
+        if shown is not None:
+            return shown
         title = text(data.get("title", ""), 255, True)
         description = text(data.get("description", ""), 6000)
         labels = quiz_labels(data.get("labels", {})) if "labels" in data else None
@@ -1774,17 +1885,7 @@ def save(request, code):
             normalized, count, total = _normalize(raw)
             _check_assets(quiz, normalized)
         if action == "preview":
-            # Keep preview answer-free and use the exact same renderer as the student route.
-            return page(
-                request,
-                "preview",
-                "Xem trước",
-                quiz=quiz,
-                preview_title=title,
-                sections=display(quiz, normalized, make_layout(normalized, 42)),
-                count=count,
-                total=total,
-            )
+            return _preview(request, quiz, title, normalized, count, total)
         if action not in {"save", "publish", "prepare"}:
             raise PaperError("Thao tác không hợp lệ.")
         with transaction.atomic():
@@ -1938,6 +2039,22 @@ def _question_warnings(data):
     return []
 
 
+def _editor_upload(quiz, files):
+    """Keep one picture or recording sent by the editor, or return None."""
+    audio, image = files.get("audio"), files.get("image")
+    if audio:
+        if audio.size > MAX_AUDIO:
+            raise PaperError(
+                "Tệp âm thanh phải nhỏ hơn 7 MB. Nén MP3 64 kbps rồi tải lại."
+            )
+        return {"audio": _save_audio(quiz, audio.read())}
+    if image:
+        if image.size > MAX_IMAGE:
+            raise PaperError("Mỗi ảnh phải nhỏ hơn 4 MB.")
+        return {"image": f"![Hình minh họa]({_save_image(quiz, image.read())})"}
+    return None
+
+
 @login_required
 @require_POST
 def ingest(request, code):
@@ -1949,22 +2066,9 @@ def ingest(request, code):
             def save_image(raw):
                 return _save_image(quiz, raw)
 
-            audio = request.FILES.get("audio")
-            if audio:
-                if audio.size > MAX_AUDIO:
-                    raise PaperError(
-                        "Tệp âm thanh phải nhỏ hơn 7 MB. Nén MP3 64 kbps rồi tải lại."
-                    )
-                return private(JsonResponse({"audio": _save_audio(quiz, audio.read())}))
-            image = request.FILES.get("image")
-            if image:
-                if image.size > MAX_IMAGE:
-                    raise PaperError("Mỗi ảnh phải nhỏ hơn 4 MB.")
-                return private(
-                    JsonResponse(
-                        {"image": f"![Hình minh họa]({save_image(image.read())})"}
-                    )
-                )
+            media = _editor_upload(quiz, request.FILES)
+            if media:
+                return private(JsonResponse(media))
             if request.POST.get("latex_source"):
                 source = json.loads(request.POST["latex_source"])
                 files, main, images = _project_source({"_source": source})
@@ -1998,7 +2102,19 @@ def ingest(request, code):
                 if not key_upload:
                     raise PaperError("Chưa chọn tệp đáp án.")
                 key, warnings = _read_upload(key_upload, save_image)
-                apply_key(raw, key)
+                covered = apply_key(raw, key)
+                kept = [
+                    str(at)
+                    for at, (_, part, q) in enumerate(questions(raw), 1)
+                    if q["kind"] != "ES" and (part, q["id"]) not in covered
+                ]
+                if kept:
+                    warnings.append(
+                        f"Tệp đáp án không có {len(kept)} câu, các câu này giữ đáp án "
+                        "đang có: câu "
+                        + ", ".join(kept[:20])
+                        + ("…." if len(kept) > 20 else ".")
+                    )
                 return private(JsonResponse({"paper": raw, "warnings": warnings}))
             data, warnings = _read_paper(
                 quiz,
@@ -2019,6 +2135,31 @@ def ingest(request, code):
 
 def _bank(request):
     return QuizPaperBankItem.objects.filter(owner=request.profile)
+
+
+def _may_fill_bank(request):
+    return request.user.has_perm("judge.add_quiz") or request.user.has_perm(
+        "judge.add_quizquestion"
+    )
+
+
+def _bank_paper(group):
+    return {"sections": [{"id": "bank", "title": "Ngân hàng", "groups": [group]}]}
+
+
+def _store_bank_item(item, paper, title, labels):
+    """Put one checked question or cluster into its item. Pictures are the caller's."""
+    group = paper["sections"][0]["groups"][0]
+    item.title = text(title, 255, True)
+    for name, value in labels.items():
+        setattr(item, name, value)
+    item.kind = (
+        group["questions"][0]["kind"]
+        if len(group["questions"]) == 1 and not group["prompt"]
+        else ""
+    )
+    item.data = paper
+    item.save()
 
 
 def _apply_review_key(paper, upload):
@@ -2076,10 +2217,7 @@ def _bank_import_rows(paper, labels):
 @login_required
 @require_http_methods(["GET", "POST"])
 def bank_import(request):
-    if getattr(request, "in_contest", False) or not (
-        request.user.has_perm("judge.add_quiz")
-        or request.user.has_perm("judge.add_quizquestion")
-    ):
+    if getattr(request, "in_contest", False) or not _may_fill_bank(request):
         raise PermissionDenied
     key = "quiz_bank_import_preview"
     staged = request.session.get(key)
@@ -2189,83 +2327,147 @@ def bank_import(request):
         kinds=kind_labels(),
         mode="bank",
         show_upload=not staged,
+        sample_text=_sample_text(request),
         rows=rows,
         totals=review_totals(rows),
         revision=staged["revision"] if staged else None,
     )
 
 
+def _bank_editor(request, desk):
+    """The editor of papers, opened on one question or cluster of the bank."""
+    item = desk.item
+    return page(
+        request,
+        "edit",
+        "Sửa câu hỏi" if item else "Viết câu hỏi",
+        desk=desk,
+        item=item,
+        draft={"data": item.data if item else {"sections": []}},
+        revision=item.updated_at.isoformat() if item else "",
+        labels={
+            name: getattr(item, name) if item else ""
+            for name in ("subject", "topic", "tags")
+        },
+        may_add=_may_fill_bank(request),
+        kinds=kind_labels(),
+    )
+
+
+@login_required
+@require_GET
+def write_question(request):
+    return _bank_editor(request, BankDesk(request, 0))
+
+
 @login_required
 @require_http_methods(["GET", "POST"])
 def saved_group(request, pk):
-    if getattr(request, "in_contest", False):
-        raise Http404
-    item = get_object_or_404(_bank(request), pk=pk)
-    if request.method == "POST":
-        try:
-            with transaction.atomic():
-                item = get_object_or_404(_bank(request).select_for_update(), pk=pk)
-                if request.POST.get("revision") != item.updated_at.isoformat():
-                    raise PaperError(
-                        "Mục ngân hàng vừa thay đổi. Tải lại và kiểm tra trước khi lưu."
-                    )
-                action = request.POST.get("action", "metadata")
-                if action == "delete":
-                    item.delete()
-                    messages.success(
-                        request,
-                        "Đã xóa mục. Các đề đã sao chép vẫn giữ nội dung riêng.",
-                    )
-                    return redirect(reverse("question_bank_list") + "?kind=groups")
-                if action == "update":
-                    _update_review_question(request, item.data)
-                    paper, _, _ = _normalize(item.data)
-                    allowed = set(item.assets.values_list("token", flat=True))
-                    if not _asset_ids(paper).issubset(allowed):
-                        raise PaperError(
-                            "Nội dung chỉ được dùng ảnh và âm thanh đã lưu trong mục này."
-                        )
-                    item.data = paper
-                    group = paper["sections"][0]["groups"][0]
-                    item.kind = (
-                        group["questions"][0]["kind"]
-                        if len(group["questions"]) == 1 and not group["prompt"]
-                        else ""
-                    )
-                    item.save(update_fields=["data", "kind", "updated_at"])
-                elif action == "metadata":
-                    item.title = text(request.POST.get("title", ""), 255, True)
-                    for name, value in quiz_labels(request.POST).items():
-                        setattr(item, name, value)
-                    item.save(
-                        update_fields=[
-                            "title",
-                            "subject",
-                            "topic",
-                            "tags",
-                            "updated_at",
-                        ]
-                    )
-                else:
-                    raise PaperError("Thao tác ngân hàng không hợp lệ.")
-            messages.success(
-                request, "Đã lưu mục ngân hàng. Những đề đã sao chép không thay đổi."
+    desk = BankDesk(request, pk)
+    if request.method == "GET":
+        return _bank_editor(request, desk)
+    if request.POST.get("action") != "delete":
+        return json_error("Thao tác ngân hàng không hợp lệ.")
+    with transaction.atomic():
+        item = get_object_or_404(_bank(request).select_for_update(), pk=pk)
+        if request.POST.get("revision") != item.updated_at.isoformat():
+            messages.error(
+                request, "Câu này vừa được sửa ở nơi khác. Kiểm tra lại rồi xóa."
             )
-        except PaperError as err:
-            messages.error(request, str(err))
-        return redirect("paper_saved_group", pk)
-    rows = review_rows(item.data, {})
-    return page(
-        request,
-        "batch-import",
-        item.title,
-        bank_item=item,
-        mode="saved",
-        rows=rows,
-        totals=review_totals(rows),
-        kinds=kind_labels(),
-        revision=item.updated_at.isoformat(),
+            return redirect("paper_saved_group", pk)
+        # Pictures made for this item alone go with it; those of a paper stay.
+        held = list(item.assets.filter(quiz__isnull=True).values_list("pk", flat=True))
+        item.delete()
+        QuizPaperAsset.objects.filter(
+            pk__in=held, quiz__isnull=True, quizpaperbankitem__isnull=True
+        ).delete()
+    messages.success(
+        request, "Đã xóa khỏi Ngân hàng. Các đề đã lấy câu này vẫn giữ nội dung riêng."
     )
+    return redirect("question_bank_list")
+
+
+@login_required
+@require_POST
+def bank_save(request, pk):
+    """What the editor asks for while it writes a bank item."""
+    desk = BankDesk(request, pk)
+    try:
+        data = payload(request)
+        shown = _editor_tool(desk, data)
+        if shown is not None:
+            return shown
+        action, raw = data.get("action"), data.get("paper")
+        if action not in {"preview", "store"}:
+            raise PaperError("Thao tác ngân hàng không hợp lệ.")
+        sections = raw.get("sections") if isinstance(raw, dict) else None
+        groups = [
+            group
+            for section in (sections if isinstance(sections, list) else [])
+            for group in section["groups"]
+        ]
+        if len(groups) != 1 or not groups[0].get("questions"):
+            raise PaperError("Mỗi mục ngân hàng là một câu hoặc một cụm câu.")
+        if len(json.dumps(groups)) > 1400000:
+            raise PaperError(
+                "Nội dung vượt giới hạn dung lượng. Tải hình qua nút chèn ảnh."
+            )
+        paper, count, total = _normalize(_bank_paper(groups[0]))
+        used = _asset_ids(paper)
+        if desk.assets().filter(token__in=used).count() != len(used):
+            raise PaperError(
+                "Có ảnh hoặc bài nghe không thuộc câu này. Hãy tải lên lại."
+            )
+        if action == "preview":
+            paper["sections"][0]["title"] = "Câu hỏi"
+            return _preview(request, desk, "Xem như học sinh", paper, count, total)
+        with transaction.atomic():
+            if pk:
+                item = get_object_or_404(_bank(request).select_for_update(), pk=pk)
+                if data.get("revision") != item.updated_at.isoformat():
+                    return json_error(
+                        "Câu này vừa được sửa ở nơi khác. Tải lại trang trước khi lưu.",
+                        409,
+                    )
+            else:
+                item = QuizPaperBankItem(owner=request.profile)
+            # Read before saving: these are the pictures the item may keep.
+            chosen = list(desk.assets().filter(token__in=used))
+            _store_bank_item(
+                item, paper, data.get("title", ""), quiz_labels(data.get("labels", {}))
+            )
+            item.assets.set(chosen)
+            item.refresh_from_db(fields=["updated_at"])
+        return private(
+            JsonResponse({"id": item.pk, "revision": item.updated_at.isoformat()})
+        )
+    except (PaperError, AttributeError, KeyError, TypeError) as err:
+        return json_error(
+            err
+            if isinstance(err, PaperError)
+            else "Một phần hoặc câu hỏi có cấu trúc không hợp lệ."
+        )
+
+
+@login_required
+@require_POST
+def bank_upload(request, pk):
+    desk = BankDesk(request, pk)
+    try:
+        media = _editor_upload(None, request.FILES)
+        if not media:
+            raise PaperError("Chọn một ảnh hoặc tệp âm thanh.")
+    except PaperError as err:
+        return json_error(err)
+    desk.keep("asset:" + ASSET.search(next(iter(media.values())))[1])
+    return private(JsonResponse(media))
+
+
+@login_required
+@require_GET
+def bank_asset(request, pk, token):
+    desk = BankDesk(request, pk)
+    return _send_asset(request, get_object_or_404(desk.assets(), token=token))
 
 
 @login_required
@@ -2494,60 +2696,45 @@ def bank(request, code):
                 "subject": i.subject,
                 "topic": i.topic,
                 "tags": i.tags,
+                "kind": KINDS.get(i.kind, "Cụm ngữ liệu"),
                 "source": "paper",
             }
-            for i in items[:30]
+            for i in items[:101]
         ]
+        more = len(found) > 100
+        found = found[:100]
         found.extend(
             {
                 "id": i.pk,
                 "title": i.title,
-                "subject": i.subject or KINDS.get(i.question_type, ""),
+                "subject": i.subject,
+                "kind": KINDS.get(i.question_type, ""),
                 "topic": i.topic,
                 "tags": i.tags,
                 "source": "quiz",
             }
             for i in ordinary[:20]
         )
-        return private(JsonResponse({"items": found}))
+        return private(JsonResponse({"items": found, "more": more}))
     try:
         data = payload(request)
         action = data.get("action")
         with transaction.atomic():
             if action in {"store", "update"}:
-                paper, _, _ = _normalize(
-                    {
-                        "sections": [
-                            {
-                                "id": "bank",
-                                "title": "Ngân hàng",
-                                "groups": [data.get("group")],
-                            }
-                        ]
-                    }
-                )
+                paper, _, _ = _normalize(_bank_paper(data.get("group")))
                 _check_assets(quiz, paper)
                 if action == "update":
                     item = get_object_or_404(_bank(request), pk=data.get("id"))
                 else:
                     item = QuizPaperBankItem(owner=request.profile)
-                item.title = text(data.get("title", ""), 255, True)
-                for name, value in quiz_labels(data).items():
-                    if name in data:
-                        setattr(item, name, value)
-                group = paper["sections"][0]["groups"][0]
-                item.kind = (
-                    group["questions"][0]["kind"]
-                    if len(group["questions"]) == 1 and not group["prompt"]
-                    else ""
+                _store_bank_item(
+                    item,
+                    paper,
+                    data.get("title", ""),
+                    {k: v for k, v in quiz_labels(data).items() if k in data},
                 )
-                item.data = paper
-                item.save()
                 item.assets.set(quiz.paper_assets.filter(token__in=_asset_ids(paper)))
                 return private(JsonResponse({"id": item.pk}))
-            if action == "remove":
-                get_object_or_404(_bank(request), pk=data.get("id")).delete()
-                return private(JsonResponse({"ok": True}))
             if action == "load":
                 if data.get("source") == "draft":
                     return private(
@@ -2665,17 +2852,19 @@ def attach(request, code):
         if not 1 <= weight <= 1000:
             raise ValueError
     except ValueError:
-        messages.error(request, "Trọng số Contest phải là số nguyên từ 1 đến 1000.")
+        messages.error(request, "Điểm trong kỳ thi phải là số nguyên từ 1 đến 1000.")
         return redirect("paper_edit", code)
     with transaction.atomic():
         Quiz.objects.select_for_update().get(pk=quiz.pk)
         contest = Contest.objects.select_for_update().get(pk=contest.pk)
         if contest.start_time <= timezone.now():
-            messages.error(request, "Chọn Contest chưa bắt đầu.")
+            messages.error(request, "Chọn kỳ thi chưa bắt đầu.")
             return redirect("paper_edit", code)
         version = assignment_version(request, quiz)
         if not version:
-            messages.error(request, "Hãy phát hành đề trước khi thêm vào Contest.")
+            messages.error(
+                request, "Đề chưa sẵn sàng. Mở đề, bấm Giao bài rồi chọn kỳ thi."
+            )
             return redirect("paper_edit", code)
         rows = contest.contest_problems
         slot = rows.filter(quiz=quiz).first()
@@ -2704,9 +2893,33 @@ def attach(request, code):
         else:
             messages.success(
                 request,
-                "Đã lưu lần giao trong Contest. Kiểm tra cấu hình công bố ở nguồn.",
+                "Đã giao đề vào kỳ thi. Xem và công bố điểm ở trang Theo dõi.",
             )
+            if strict_without_files(contest):
+                messages.warning(request, STRICT_FILES_NOTICE)
     return redirect("paper_edit", code)
+
+
+def _lessons_to_assign(request):
+    ids = set(request.POST.getlist("lesson")) - {""}
+    if not ids:
+        raise PaperError("Chọn ít nhất một bài học.")
+    if len(ids) > 50:
+        raise PaperError("Mỗi lần giao tối đa 50 bài học.")
+    if any(not re.fullmatch(r"[0-9]{1,18}", value) for value in ids):
+        raise Http404
+    # A fixed order keeps two teachers from locking each other out.
+    lessons = list(
+        CourseLesson.objects.select_related("course")
+        .select_for_update()
+        .filter(pk__in=ids, is_visible=True)
+        .order_by("pk")
+    )
+    if len(lessons) != len(ids):
+        raise Http404
+    if any(not Course.is_editable_by(item.course, request.profile) for item in lessons):
+        raise PermissionDenied
+    return lessons
 
 
 @login_required
@@ -2714,6 +2927,7 @@ def attach(request, code):
 def assign(request, code):
     quiz = get_paper(code)
     editor(request, quiz)
+    where = ""
     try:
         time_limit = int(request.POST.get("time_limit", 0))
         if not 0 <= time_limit <= 1440:
@@ -2722,7 +2936,7 @@ def assign(request, code):
             Quiz.objects.select_for_update().get(pk=quiz.pk)
             version = assignment_version(request, quiz)
             if version is None:
-                raise PaperError("Hãy phát hành đề trước khi giao bài.")
+                raise PaperError("Đề chưa sẵn sàng. Mở đề rồi bấm Giao bài.")
             target = request.POST.get("target")
             rules = read_rules(request.POST)
             if target == "practice":
@@ -2731,13 +2945,7 @@ def assign(request, code):
                 )
                 Quiz.objects.filter(pk=quiz.pk).update(is_public=True)
             elif target == "lesson":
-                lesson = get_object_or_404(
-                    CourseLesson.objects.select_related("course").select_for_update(),
-                    pk=request.POST.get("lesson"),
-                    is_visible=True,
-                )
-                if not Course.is_editable_by(lesson.course, request.profile):
-                    raise PermissionDenied
+                lessons = _lessons_to_assign(request)
                 maximum = int(request.POST.get("max_attempts", 1))
                 weight = int(request.POST.get("points", 10))
                 if not 0 <= maximum <= 100 or not 0 <= weight <= 1000:
@@ -2747,18 +2955,45 @@ def assign(request, code):
                     "points": weight,
                     "is_result_hidden": request.POST.get("hide_results") == "1",
                 }
-                last = lesson.lesson_quizzes.aggregate(last=Max("order"))["last"] or 0
-                slot, _ = CourseLessonQuiz.objects.get_or_create(
-                    lesson=lesson,
-                    quiz=quiz,
-                    defaults={**settings, "order": last + 1},
-                )
-                configure_delivery(
-                    quiz, version, "lesson", slot, time_limit, settings, rules
-                )
+                done, refused = [], []
+                for lesson in lessons:
+                    try:
+                        # One lesson in use must not hold back the others.
+                        with transaction.atomic():
+                            last = lesson.lesson_quizzes.aggregate(last=Max("order"))
+                            slot, _ = CourseLessonQuiz.objects.get_or_create(
+                                lesson=lesson,
+                                quiz=quiz,
+                                defaults={
+                                    **settings,
+                                    "order": (last["last"] or 0) + 1,
+                                },
+                            )
+                            configure_delivery(
+                                quiz,
+                                version,
+                                "lesson",
+                                slot,
+                                time_limit,
+                                settings,
+                                rules,
+                            )
+                        done.append(lesson)
+                    except PaperError as error:
+                        refused.append(f"{lesson.title}: {error}")
+                if refused and not done:
+                    raise PaperError(" ".join(refused))
+                for text_refused in refused:
+                    messages.error(request, "Chưa giao " + text_refused)
+                plans = dict(request.session.get("paper_lessons") or {})
+                if plans.get(str(quiz.pk)) in {lesson.pk for lesson in done}:
+                    del plans[str(quiz.pk)]
+                    request.session["paper_lessons"] = plans
+                where = f" cho {len(done)} bài học" if len(lessons) > 1 else ""
             else:
                 raise PaperError("Chọn nơi giao bài.")
-        messages.success(request, f"Đã giao phiên bản {version.number}.")
+        edition = f", bản {version.number}" if version.number > 1 else ""
+        messages.success(request, f"Đã giao đề{where}{edition}.")
     except (ValueError, PaperError) as err:
         messages.error(
             request,
@@ -2971,13 +3206,13 @@ def _cached_markdown(value):
     return markdown(value, emoticons=False)
 
 
-def _html(quiz, value, review_session=None, work_session=None):
+def _html(quiz, value, review_session=None, work_session=None, grade_session=None):
     suffix = f"?review={review_session}" if review_session is not None else ""
     if work_session is not None:
         suffix = f"?work={work_session}"
-    source = ASSET.sub(
-        lambda m: reverse("paper_asset", args=[quiz.code, m[1]]) + suffix, value
-    )
+    if grade_session is not None:
+        suffix = f"?grade={grade_session}"
+    source = ASSET.sub(lambda m: _asset_url(quiz, m[1]) + suffix, value)
     source = source.replace("<u>", '<span style="text-decoration:underline">').replace(
         "</u>", "</span>"
     )
@@ -2992,6 +3227,26 @@ INLINE_BLANK = re.compile(r"\[\[([0-9]{1,2})\]\]")
 ANSWER_FRACTION = re.compile(
     r"\(\s*(\[\[[0-9]{1,2}\]\])\s*\)\s*/\s*\(\s*(\[\[[0-9]{1,2}\]\])\s*\)"
 )
+
+
+def place_state(delivery, now):
+    """A place in a word; a contest opens and closes by its own clock."""
+    opens, closes = delivery.open_at, delivery.close_at
+    if delivery.contest_id:
+        opens = delivery.contest.contest.start_time
+        closes = delivery.contest.contest.end_time
+    if not delivery.open:
+        return "Ngừng giao"
+    if opens and opens > now:
+        return "Chưa mở"
+    if closes and closes <= now:
+        return "Đã đóng"
+    return "Đang mở"
+
+
+def show_blanks(html):
+    """A page without inputs shows where the blanks were, not their marks."""
+    return INLINE_BLANK.sub(r"____ (\1)", html)
 
 
 def _inline_blanks(html, count, answer):
@@ -3062,9 +3317,13 @@ def display(
     answers=None,
     session_results=None,
     work_session=None,
+    upload=True,
     review_session=None,
+    files=None,
+    grade_session=None,
 ):
     answers = answers or {}
+    files = files or {}
     sections = []
     ordinal = 0
     render = lru_cache(maxsize=256)(
@@ -3074,6 +3333,7 @@ def display(
                 value,
                 review_session=review_session,
                 work_session=work_session,
+                grade_session=grade_session,
             )
             if value
             else ""
@@ -3106,16 +3366,18 @@ def display(
                     "key": f"{section['id']}/{gid}",
                     "plays": plays,
                     "left": max(0, plays - used),
-                    "url": reverse(
-                        "paper_asset", args=[quiz.code, group["audio"]["asset"][6:]]
-                    )
+                    "url": _asset_url(quiz, group["audio"]["asset"][6:])
                     + (
                         f"?work={work_session}"
                         if work_session is not None
                         else (
                             f"?review={review_session}"
                             if review_session is not None
-                            else ""
+                            else (
+                                f"?grade={grade_session}"
+                                if grade_session is not None
+                                else ""
+                            )
                         )
                     ),
                 }
@@ -3142,6 +3404,8 @@ def display(
                 inline = False
                 if blanks and session_results is None:
                     rendered, inline = _inline_blanks(rendered, len(blanks), previous)
+                elif blanks:
+                    rendered = show_blanks(rendered)
                 item = dict(
                     ordinal=ordinal,
                     key=qid,
@@ -3162,6 +3426,14 @@ def display(
                     ),
                     touched=qid in answers and bool(previous),
                 )
+                if q["kind"] == "ES" and (q.get("files") or qid in files):
+                    item["takes_files"] = True
+                    item["files"] = files.get(qid, [])
+                    item["files_closed"] = not upload
+                    if work_session is not None and upload:
+                        item["upload_url"] = reverse(
+                            "paper_answer_files", args=[quiz.code, work_session]
+                        )
                 if session_results is not None:
                     item["earned"] = session_results.get(qid)
                 block["items"].append(item)
@@ -3212,6 +3484,8 @@ def take(request, code, pk):
             _with_extra_plays(session),
             session.answers,
             work_session=session.pk,
+            upload=takes_files(session),
+            files=essay_files(session),
         ),
         seconds=(
             max(0, (session.deadline - timezone.now()).total_seconds())
@@ -3302,7 +3576,7 @@ def work(request, code, pk):
                 finalize_locked(session, now)
                 return private(JsonResponse({"result": result_url, "expired": True}))
             if not _may_work(request, quiz, session):
-                return json_error("Ca thi đang bị khóa hoặc bạn đã rời ca thi.", 403)
+                return json_error("Kỳ thi đang bị khóa hoặc bạn đã rời kỳ thi.", 403)
             if "play" in data:
                 return _count_play(session, data["play"])
             changes = data.get("answers", {})
@@ -3315,7 +3589,7 @@ def work(request, code, pk):
                 index = {qid: q for qid, _, q in questions(session.version.data)}
                 for qid, answer in changes.items():
                     if qid not in index:
-                        raise PaperError("Câu hỏi không thuộc phiên bản đề của bạn.")
+                        raise PaperError("Câu hỏi không thuộc bản đề của bạn.")
                     normalized[qid] = _clean_paper_answer(index[qid], answer)
             changed = {
                 qid: value
@@ -3394,6 +3668,7 @@ def _visible(request, quiz, session, slot=None):
             and lesson_quiz.lesson.is_visible
             and Course.is_accessible_by(lesson_quiz.lesson.course, request.profile)
             and not lesson_quiz.is_result_hidden
+            and not getattr(request, "in_contest", False)
         )
     if not session.attempt.contest_participation_id:
         return not getattr(request, "in_contest", False)
@@ -3450,6 +3725,7 @@ def _review_sections(quiz, session, show_keys):
         session.answers,
         session_results=session.results["questions"],
         review_session=session.pk,
+        files=essay_files(session),
     )
     for section in sections:
         for block in section["blocks"]:
@@ -3484,7 +3760,8 @@ def _review_sections(quiz, session, show_keys):
 def _key_label(q, variants):
     """A corrected question may accept more than one key."""
     keys = [q.get("key"), *q.get("alt_keys", [])]
-    return " hoặc ".join(_answer_label(q, key, variants) for key in keys if key)
+    label = " hoặc ".join(_answer_label(q, key, variants) for key in keys if key)
+    return label.replace(".", ",") if q["kind"] == "NU" else label
 
 
 def index_in_order(session):
@@ -3511,7 +3788,11 @@ def _answer_label(q, value, variants):
         )
     if kind == "MT":
         targets = {item["id"]: strip_tags(item["text"]) for item in q["targets"]}
-        return ", ".join(f"{key} → {targets[arg]}" for key, arg in value.items())
+        return "; ".join(
+            f"{strip_tags(item['text'])} → {targets[value[item['id']]]}"
+            for item in q["options"]
+            if item["id"] in value
+        )
     if kind == "OR":
         labels = {item["id"]: strip_tags(item["text"]) for item in q["options"]}
         return " → ".join(labels[choice] for choice in value)
@@ -3550,21 +3831,22 @@ def result(request, code, pk):
     source, source_url = _delivery_source(session)
     report = []
     details = []
-    notice, partial = "", None
+    notice, partial, graded_max, waiting_max = "", None, Decimal(0), Decimal(0)
     if visible:
+        waiting = _waiting(session)
         for section in session.version.data["sections"]:
-            total = sum(
-                Decimal(q["points"])
-                for group in section["groups"]
-                for q in group["questions"]
+            qs = [q for group in section["groups"] for q in group["questions"]]
+            total = sum((Decimal(q["points"]) for q in qs), Decimal(0))
+            sec_waiting = waiting.get(section["id"], Decimal(0))
+            sec_graded_max = total - sec_waiting
+            graded_max += sec_graded_max
+            waiting_max += sec_waiting
+            earned = (
+                None
+                if sec_graded_max == 0 and sec_waiting > 0
+                else session.results["sections"].get(section["id"])
             )
-            report.append(
-                (
-                    section["title"],
-                    session.results["sections"].get(section["id"]),
-                    total,
-                )
-            )
+            report.append((section["title"], earned, total, sec_waiting))
         marks, answers = review_rights(session)
         if marks or answers:
             details = _review_sections(quiz, session, answers)
@@ -3578,10 +3860,16 @@ def result(request, code, pk):
         quiz=quiz,
         session=session,
         visible=visible,
+        stopped=bool(
+            session.attempt.lesson_quiz_id
+            and not session.attempt.lesson_quiz.is_visible
+        ),
         report=report,
         details=details,
         notice=notice,
         partial=partial,
+        graded_max=graded_max,
+        waiting_max=waiting_max,
         again=_may_try_again(request, session),
         source=source,
         source_url=source_url,
@@ -3621,6 +3909,29 @@ def asset(request, code, token):
             and (shown or explained)
         ):
             raise Http404
+    elif "grade" in request.GET:
+        # A teacher of the class may grade a paper that somebody else wrote.
+        if not re.fullmatch(r"[0-9]{1,18}", request.GET["grade"]):
+            raise Http404
+        session = get_object_or_404(
+            QuizPaperSession.objects.select_related(
+                "version",
+                "attempt__quiz",
+                "attempt__contest_participation__contest",
+                "attempt__lesson_quiz__lesson__course",
+            ),
+            pk=int(request.GET["grade"]),
+            attempt__quiz=quiz,
+        )
+        data = session.version.data
+        if not can_grade_paper(request.user, session.attempt) or not (
+            str(token) in data.get("assets", [])
+            or any(
+                str(token) in ASSET.findall(q["explanation"])
+                for _, _, q in questions(data)
+            )
+        ):
+            raise Http404
     elif not quiz.is_editable_by(request.user):
         participation = _participation(request, quiz)
         candidates = QuizPaperSession.objects.filter(
@@ -3640,7 +3951,12 @@ def asset(request, code, token):
             and not _visible(request, quiz, session)
         ):
             raise Http404
-    record = get_object_or_404(QuizPaperAsset, quiz=quiz, token=token)
+    return _send_asset(
+        request, get_object_or_404(QuizPaperAsset, quiz=quiz, token=token)
+    )
+
+
+def _send_asset(request, record):
     content = bytes(record.content)
     wanted = re.fullmatch(
         r"bytes=(\d{0,12})-(\d{0,12})", request.headers.get("Range", "")
@@ -3682,6 +3998,17 @@ def _report_sessions(quiz, contest):
     )
 
 
+def _waiting(session):
+    """Points of the essays nobody has marked yet, by section."""
+    found = {}
+    if session.pending:
+        marks = session.results.get("questions", {})
+        for qid, sid, q in questions(session.version.data):
+            if marks.get(qid) is None:
+                found[sid] = found.get(sid, Decimal(0)) + Decimal(q["points"])
+    return found
+
+
 def _with_partial(sessions):
     sessions = list(sessions)
     for session in sessions:
@@ -3704,7 +4031,7 @@ def report(request, code, contest_id):
         raise PermissionDenied
     if request.method == "POST":
         if not contest.ended:
-            messages.error(request, "Chỉ công bố điểm sau khi ca thi kết thúc.")
+            messages.error(request, "Chỉ công bố điểm sau khi kỳ thi kết thúc.")
         else:
             cp.is_result_hidden = request.POST.get("visible") != "1"
             cp.save(update_fields=["is_result_hidden"])
@@ -3779,6 +4106,11 @@ def report(request, code, contest_id):
         request,
         "report",
         "Điểm · " + quiz.title,
+        essays_url=(
+            reverse("paper_essays", args=[code, cp.paper_delivery.pk])
+            if hasattr(cp, "paper_delivery") and sessions.filter(pending=True).exists()
+            else ""
+        ),
         quiz=quiz,
         contest=contest,
         cp=cp,
@@ -3818,10 +4150,11 @@ def manual(request, code, pk):
         )
     else:
         back_url = reverse("grading_dashboard")
+    files = essay_files(session)
     essays = {
         qid: q
         for qid, _, q in questions(session.version.data)
-        if q["kind"] == "ES" and session.answers.get(qid)
+        if q["kind"] == "ES" and (session.answers.get(qid) or qid in files)
     }
     if request.method == "POST":
         try:
@@ -3834,35 +4167,17 @@ def manual(request, code, pk):
                     raise PaperError(f"Câu {qid} vượt điểm tối đa.")
                 grades[qid] = value
             with transaction.atomic():
-                current = QuizPaperSession.objects.select_for_update().get(pk=pk)
-                if request.POST.get("revision") != str(current.revision):
-                    raise PaperError(
-                        "Bài đã được chấm hoặc chấm lại ở một cửa sổ khác. "
-                        "Điểm mới nhất được hiển thị bên dưới; kiểm tra trước khi lưu lại."
-                    )
-                previous = dict(current.results.get("questions", {}))
-                grade_session(current, grades)
-                comments = current.results.setdefault("comments", {})
-                for qid in essays:
-                    field = "comment_" + qid
-                    if field in request.POST:
-                        comments[qid] = text(request.POST[field], 6000)
-                log = current.results.setdefault("grading_log", [])
-                log.append(
+                mark_essays(
+                    pk,
+                    request.POST.get("revision"),
+                    grades,
                     {
-                        "user": request.user.pk,
-                        "at": timezone.now().isoformat(),
-                        "before": previous,
-                        "after": current.results["questions"],
-                    }
+                        qid: text(request.POST["comment_" + qid], 6000)
+                        for qid in essays
+                        if "comment_" + qid in request.POST
+                    },
+                    request.user,
                 )
-                current.results["grading_log"] = log[-100:]
-                current.revision += 1
-                current.attempt.save(update_fields=["score"])
-                current.save(
-                    update_fields=["pending", "results", "revision", "updated_at"]
-                )
-                sync_attempt_score(current.attempt)
             messages.success(request, "Đã lưu điểm chấm.")
             if request.POST.get("next") == "1":
                 candidates = (
@@ -3886,6 +4201,8 @@ def manual(request, code, pk):
         except PaperError as err:
             messages.error(request, str(err))
             session.refresh_from_db()
+    # The number the student saw, which shuffling may have changed.
+    numbers = {qid: i for i, (qid, _, _) in enumerate(index_in_order(session), 1)}
     return page(
         request,
         "manual",
@@ -3898,6 +4215,10 @@ def manual(request, code, pk):
             if session.pending
             else None
         ),
+        graded_max=(
+            sum(Decimal(q["points"]) for _, _, q in questions(session.version.data))
+            - sum(_waiting(session).values())
+        ),
         corrections=[
             entry
             for entry in session.results.get("grading_log", [])
@@ -3909,24 +4230,97 @@ def manual(request, code, pk):
             session.layout,
             session.answers,
             session.results.get("questions"),
+            grade_session=session.pk,
         ),
-        essays=[(qid, q, _html(quiz, q["body"])) for qid, q in essays.items()],
+        essays=[
+            (qid, q, _html(quiz, q["body"], grade_session=session.pk), numbers[qid])
+            for qid, q in essays.items()
+        ],
+        files=files,
     )
+
+
+def _may_see_samples(user):
+    return any(
+        user.has_perm(p)
+        for p in ("judge.add_quiz", "judge.change_quiz", "judge.add_quizquestion")
+    )
+
+
+def _sample_text(request):
+    """What a sample chosen on its page puts in the box of the import page."""
+    from judge.utils.quiz_samples import KEYS, SAMPLES
+
+    chosen = SAMPLES.get(request.GET.get("sample"))
+    return chosen["source"] if chosen and chosen["group"] != KEYS else ""
+
+
+@login_required
+@require_GET
+def samples(request):
+    """Read a sample as text and as students get it; the dialog asks for a part."""
+    from judge.utils.quiz_samples import (
+        KEYS,
+        SAMPLES,
+        grouped,
+        sample_paper,
+    )
+    from judge.utils.quiz_templates import GUIDE, PROFILES, template_file
+
+    if not _may_see_samples(request.user):
+        raise PermissionDenied
+    slug = request.GET.get("sample") or "independent"
+    chosen = SAMPLES.get(slug)
+    if chosen is None:
+        raise Http404
+    context = {
+        "slug": slug,
+        "sample": chosen,
+        "menu": grouped(),
+        "pair": SAMPLES.get(chosen.get("pair")),
+        "takes_paste": bool(chosen["source"]) and chosen["group"] != KEYS,
+        "import_url": (
+            reverse("paper_upload")
+            if request.user.has_perm("judge.add_quiz")
+            else reverse("paper_bank_import") if _may_fill_bank(request) else None
+        ),
+    }
+    if slug == "guide":
+        context["text_html"] = markdown(GUIDE.partition("\n")[2], emoticons=False)
+    elif chosen["group"] == KEYS:
+        context["text_html"] = markdown(chosen["source"], emoticons=False)
+    else:
+        paper = sample_paper(slug)
+        context["sections"] = display(None, paper, make_layout(paper, 42))
+        context["answers"] = [
+            (section["title"], n, key_label(q) or "Giáo viên chấm tay")
+            for section in paper["sections"]
+            for n, q in enumerate(
+                (q for g in section["groups"] for q in g["questions"]), 1
+            )
+        ]
+    if slug in PROFILES:
+        context["latex"] = template_file(slug, "tex")[0].decode()
+    if request.GET.get("part"):
+        return private(TemplateResponse(request, "quiz/paper/_sample.html", context))
+    return page(request, "samples", gettext("Tệp mẫu"), page_type="papers", **context)
 
 
 @login_required
 @require_GET
 def sample(request, kind):
-    if not any(
-        request.user.has_perm(p)
-        for p in ("judge.add_quiz", "judge.change_quiz", "judge.add_quizquestion")
-    ):
+    if not _may_see_samples(request.user):
         raise PermissionDenied
-    if request.GET.get("profile"):
+    if request.GET.get("profile") or request.GET.get("sample"):
+        from judge.utils.quiz_samples import sample_file
         from judge.utils.quiz_templates import template_file
 
         try:
-            content, filename, mime = template_file(request.GET["profile"], kind)
+            content, filename, mime = (
+                sample_file(request.GET["sample"], kind)
+                if request.GET.get("sample")
+                else template_file(request.GET["profile"], kind)
+            )
         except PaperError:
             raise Http404
         response = HttpResponse(content, content_type=mime)
@@ -4007,11 +4401,20 @@ def project_manifest(request):
 urlpatterns = [
     path("papers/project/", project_manifest, name="paper_project_manifest"),
     path("questions/import/", bank_import, name="paper_bank_import"),
+    path("questions/write/", write_question, name="paper_bank_new"),
     path("questions/groups/<int:pk>/", saved_group, name="paper_saved_group"),
+    path("questions/desk/<int:pk>/save/", bank_save, name="paper_bank_save"),
+    path("questions/desk/<int:pk>/files/", bank_upload, name="paper_bank_upload"),
+    path(
+        "questions/desk/<int:pk>/asset/<uuid:token>/",
+        bank_asset,
+        name="paper_bank_asset",
+    ),
     path("papers/labels/", label_suggestions, name="paper_label_suggestions"),
     path("papers/", library, name="paper_library"),
     path("papers/import/", paper_upload, name="paper_upload"),
     path("my-attempts/", history, name="quiz_my_attempts"),
+    path("papers/samples/", samples, name="paper_samples"),
     path("papers/sample/<slug:kind>/", sample, name="paper_sample"),
     path("paper/<slug:code>/", intro, name="paper_intro"),
     path("paper/<slug:code>/edit/", edit, name="paper_edit"),
@@ -4046,6 +4449,6 @@ urlpatterns = [
 ]
 
 # These screens reuse the helpers above, so they are loaded last.
-from judge.views import quiz_paper_manage  # noqa: E402
+from judge.views import quiz_paper_essay, quiz_paper_manage  # noqa: E402
 
-urlpatterns += quiz_paper_manage.urlpatterns
+urlpatterns += quiz_paper_manage.urlpatterns + quiz_paper_essay.urlpatterns

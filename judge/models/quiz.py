@@ -1412,13 +1412,15 @@ class BestQuizAttempt(models.Model):
         except CourseLessonQuiz.DoesNotExist:
             return None
 
-        # Find the best submitted attempt for this user in this lesson context only
+        # Find the best submitted attempt for this user in this lesson context only.
+        # One still waiting for its essay marks has no score and is not a zero.
         best_attempt = (
             QuizAttempt.objects.filter(
                 user_id=user_id,
                 quiz_id=lesson_quiz.quiz_id,
                 lesson_quiz=lesson_quiz,
                 is_submitted=True,
+                score__isnull=False,
             )
             .order_by("-score")
             .first()

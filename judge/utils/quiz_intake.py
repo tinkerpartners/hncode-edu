@@ -28,6 +28,7 @@ from judge.utils.quiz_paper_import import (
     _key_table,
     apply_key,
     format_key,
+    open_key_list,
     parse_markdown,
 )
 
@@ -39,7 +40,8 @@ STARRED = re.compile(r"(^\s*|(?<=\s))[*#](?=[A-Ha-h][.)]\s*\S)", re.M)
 def clean_source(text):
     """Show Word's underlined answer letters as the written star."""
     text = re.sub(MARKED + r"(?=[A-Ha-h][.)])", "*", text)
-    return text.replace(MARKED, "").replace("\r\n", "\n").replace("\r", "\n")
+    text = text.replace(MARKED, "").replace("\r\n", "\n").replace("\r", "\n")
+    return open_key_list(text)
 
 
 def _marker(line):

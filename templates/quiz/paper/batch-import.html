@@ -1,26 +1,21 @@
 {% extends "quiz/workspace.html" %}
-{% from "quiz/paper/import-guide.html" import answer_file, label_fields, source_fields, template_picker with context %}
-{% set workspace_tab = 'questions' if mode in ('bank', 'saved') else 'papers' %}
-{% block media %}{{ super() }}<link rel="stylesheet" href="{{ static('quiz_import_table.css') }}?v=20261126thinkmath1">{% endblock %}
+{% from "quiz/paper/import-guide.html" import answer_file, label_fields, sample_link, source_fields, template_picker with context %}
+{% set workspace_tab = 'questions' if mode == 'bank' else 'papers' %}
+{% block media %}{{ super() }}<link rel="stylesheet" href="{{ static('quiz_import_table.css') }}?v=20261226a">{% endblock %}
 {% block js_media %}<script defer src="{{ static('quiz_import_table.js') }}?v=20261126import"></script>{% endblock %}
 {% block workspace_actions %}
-  {% if mode in ('bank', 'saved') %}<a class="paper-button" href="{{ url('question_bank_list') }}">{{ _("Về Ngân hàng") }}</a>
+  {% if mode == 'bank' %}<a class="paper-button" href="{{ url('question_bank_list') }}">{{ _("Về Ngân hàng") }}</a>
   {% else %}<a class="paper-button" href="{{ url('paper_library') }}">{{ _("Về Kho đề") }}</a>{% endif %}
 {% endblock %}
 {% block workspace_content %}
-  {% if not bank_item and not (mode == 'paper' and show_upload) %}<ol class="quiz-import-steps" aria-label="Quy trình nhập đề"><li{{ ' aria-current=step' if show_upload }}>1. Chọn tệp / dán nội dung</li><li{{ ' aria-current=step' if rows or quiz }}>2. Rà câu và đáp án</li><li>3. Hoàn thiện và giao bài</li></ol>{% endif %}
-  {% if bank_item %}
-    <section class="paper-card paper-form"><p>Chỉnh nội dung và đáp án tại bảng bên dưới. Những đề đã sao chép mục này giữ nội dung riêng.</p>
-      <details><summary>Tên mục và phân loại</summary><form method="post" class="paper-form paper-expand">{% csrf_token %}<input type="hidden" name="revision" value="{{ revision }}"><input type="hidden" name="action" value="metadata"><label>Tên mục<input name="title" maxlength="255" value="{{ bank_item.title }}" required></label>{{ label_fields({'subject': bank_item.subject, 'topic': bank_item.topic, 'tags': bank_item.tags}) }}<div><button type="submit">{{ _("Lưu thông tin") }}</button></div></form></details>
-    </section>
-  {% endif %}
+  {% if not (mode == 'paper' and show_upload) %}<ol class="quiz-import-steps" aria-label="Quy trình nhập đề"><li{{ ' aria-current=step' if show_upload }}>1. Chọn tệp / dán nội dung</li><li{{ ' aria-current=step' if rows or quiz }}>2. Rà câu và đáp án</li><li>{{ '3. Lưu vào ngân hàng' if mode == 'bank' else '3. Hoàn thiện và giao bài' }}</li></ol>{% endif %}
   {% if show_upload or staged %}
     {% if staged %}<details class="paper-card quiz-import-source"><summary>{{ _('Đọc tệp khác') }}</summary>{% else %}<section class="paper-card quiz-import-source" aria-label="{{ title }}">{% endif %}
     <form method="post" enctype="multipart/form-data" class="paper-form quiz-import-start" data-quiz-source>
       {% csrf_token %}
       {% if mode == 'paper' %}<input type="hidden" name="flow" value="editor">{% endif %}
       {{ source_fields('quiz-source') }}
-      <div class="quiz-import-extras">{{ template_picker() }}{{ answer_file() }}</div>
+      <div class="quiz-import-extras">{{ template_picker('question-mc' if mode == 'bank' else 'independent') }}{{ answer_file() }}</div>
       <div class="paper-form quiz-import-metadata">
         {% if mode == 'paper' %}<label>{{ _("Tên đề") }}<input name="title" maxlength="255" value="{{ request.POST.get('title', '') }}" placeholder="{{ _('Tự đặt nếu để trống') }}"></label>{% endif %}
         {{ label_fields(request.POST) }}
@@ -32,32 +27,32 @@
     </form>
     {% if staged %}</details>{% else %}</section>{% endif %}
   {% endif %}
-  {% if rows or quiz or bank_item %}
+  {% if rows or quiz %}
     <section class="paper-card quiz-import-review" id="quiz-import-review">
       <div class="paper-heading quiz-import-review-heading">
-        <div><h2>{{ quiz.title if quiz else _('Rà trước khi lưu') }}</h2><div class="quiz-import-summary"><span>{{ totals.questions }} {{ _('câu') }}</span><span>{{ totals.parts }} {{ _('phần') }}</span><span>{{ totals.passages }} {{ _('ngữ liệu') }}</span><span>{{ totals.audio }} {{ _('file nghe') }}</span><span>{{ totals.points }} {{ _('điểm ở mục đủ cấu trúc') }}</span></div><p class="pe-meta">{{ totals.valid }} / {{ rows|length }} mục hợp lệ</p></div>
+        <div><h2>{{ quiz.title if quiz else _('Rà trước khi lưu') }}</h2><div class="quiz-import-summary"><span>{{ totals.questions }} {{ _('câu') }}</span><span>{{ totals.parts }} {{ _('phần') }}</span><span>{{ totals.passages }} {{ _('ngữ liệu') }}</span><span>{{ totals.audio }} {{ _('tệp nghe') }}</span><span>{{ (totals.points ~ '')|replace('.', ',') }} {{ _('điểm') }}</span></div><p class="pe-meta">{{ totals.valid }} / {{ rows|length }} mục đủ thông tin</p></div>
         <div class="paper-inline">
           {% if quiz %}<a class="paper-button" href="{{ url('paper_edit', quiz.code) }}">{{ _("Sửa và xem trước") }}</a><a class="paper-button paper-primary" href="{{ url('paper_edit', quiz.code) }}#paper-assignments">{{ _('Tiếp tục giao bài') }}</a>
           {% elif staged %}<form id="quiz-bank-apply" method="post">{% csrf_token %}<input type="hidden" name="action" value="apply"><input type="hidden" name="batch" value="{{ staged.id }}"><input type="hidden" name="revision" value="{{ revision }}"><button class="paper-primary" type="submit"{{ ' disabled' if not totals.valid }}>{{ _("Lưu mục đã chọn") }}</button></form>{% endif %}
         </div>
       </div>
       {% if quiz %}<p class="quiz-import-note">Nội dung đã lưu trong bản nháp. Sửa nội dung, đáp án, điểm và lời giải tại đây. Mở trình soạn để chỉnh bố cục và giao bài.</p>{% endif %}
-      <p class="pe-meta">“Đủ cấu trúc” chỉ xác nhận định dạng và dữ liệu bắt buộc; giáo viên cần kiểm tra tính đúng của đề, đáp án và lời giải.</p>
-      {% if autocheck is defined %}<section class="quiz-import-auto" aria-label="Rà soát tự động"><div><strong>Đã tự rà soát cấu trúc — không dùng API</strong><p>{{ autocheck.missing }} câu thiếu đáp án · {{ autocheck.source }} câu cần đối chiếu nguồn · {{ autocheck.structure }} câu lỗi cấu trúc / trùng phương án · {{ autocheck.multipart }} câu nhiều ý nhưng chỉ một ô trả lời</p></div><a class="paper-button" href="{{ url('paper_edit', quiz.code) }}">Xem và sửa đề</a></section>{% endif %}
+      <p class="pe-meta">“Đủ thông tin” nghĩa là câu không thiếu nội dung, phương án hay đáp án. Đáp án đúng hay sai do giáo viên kiểm tra.</p>
+      {% if autocheck is defined %}<section class="quiz-import-auto" aria-label="Rà soát tự động"><div>{% set found = [(autocheck.missing, 'câu thiếu đáp án'), (autocheck.source, 'câu cần đối chiếu với đề gốc'), (autocheck.structure, 'câu thiếu thông tin hoặc trùng phương án'), (autocheck.multipart, 'câu nhiều ý nhưng chỉ một ô trả lời')]|selectattr(0)|list %}<strong>{{ 'Máy đã rà, có câu cần xem lại' if found else 'Máy đã rà, chưa thấy câu nào cần sửa' }}</strong>{% if found %}<p>{% for count, label in found %}{{ count }} {{ label }}{{ ' · ' if not loop.last }}{% endfor %}</p>{% endif %}</div><a class="paper-button" href="{{ url('paper_edit', quiz.code) }}">Xem và sửa đề</a></section>{% endif %}
       {% set errors = rows|selectattr('error')|list %}{% if errors %}<section class="paper-card paper-form" role="alert" aria-label="{{ _('Cần sửa trước khi giao') }}"><strong>{{ errors|length }} {{ _('mục cần sửa') }}</strong><div class="paper-inline">{% for row in errors %}<button type="button" data-import-open="{{ row.index }}">{{ row.part }} · {{ row['items'][0].id if row['items'] else row.index + 1 }}</button>{% endfor %}</div></section>{% endif %}
       {% if structure %}<p class="paper-error" role="status">{{ structure }}</p>{% endif %}
       {% if staged %}{% for warning in staged.warnings %}<p class="paper-error">{{ warning }}</p>{% endfor %}{% endif %}
       {% if rows %}
-        {% if quiz %}<details class="quiz-import-key-update"><summary>{{ _('Đặt điểm nhiều câu') }}</summary><form method="post" class="paper-form paper-expand">{% csrf_token %}<input type="hidden" name="action" value="points"><input type="hidden" name="revision" value="{{ revision }}"><div class="paper-form-grid"><label>{{ _('Áp dụng cho') }}<select name="part"><option value="">{{ _('Toàn bộ đề') }}</option>{% for part in quiz.paper_draft.data.sections %}<option value="{{ part.id }}">{{ part.title }}</option>{% endfor %}</select></label><label>{{ _('Điểm mỗi câu') }}<input name="points" inputmode="decimal" required placeholder="1"></label></div><div><button type="submit">{{ _('Áp dụng điểm') }}</button></div><small>{{ _('Chỉ thay điểm trong bản nháp; các phiên bản đã giao giữ nguyên.') }}</small></form></details>{% endif %}
-        {% if not bank_item %}<details class="quiz-import-key-update">
+        {% if quiz %}<details class="quiz-import-key-update"><summary>{{ _('Đặt điểm nhiều câu') }}</summary><form method="post" class="paper-form paper-expand">{% csrf_token %}<input type="hidden" name="action" value="points"><input type="hidden" name="revision" value="{{ revision }}"><div class="paper-form-grid"><label>{{ _('Áp dụng cho') }}<select name="part"><option value="">{{ _('Toàn bộ đề') }}</option>{% for part in quiz.paper_draft.data.sections %}<option value="{{ part.id }}">{{ part.title }}</option>{% endfor %}</select></label><label>{{ _('Điểm mỗi câu') }}<input name="points" inputmode="decimal" required placeholder="1"></label></div><div><button type="submit">{{ _('Áp dụng điểm') }}</button></div><small>{{ _('Chỉ thay điểm trong bản nháp; các bản đã giao giữ nguyên.') }}</small></form></details>{% endif %}
+        <details class="quiz-import-key-update">
           <summary>Bổ sung đáp án bằng tệp</summary>
           <form method="post" enctype="multipart/form-data" class="paper-inline paper-expand" data-import-update>
             {% csrf_token %}<input type="hidden" name="action" value="keys"><input type="hidden" name="revision" value="{{ revision }}">
             {% if staged %}<input type="hidden" name="batch" value="{{ staged.id }}">{% endif %}
-            <label>Tệp đáp án (.docx, .md, .txt)<input type="file" name="key" accept=".docx,.md,.txt" required></label>
+            <label>Tệp đáp án (.docx, .md, .txt)<input type="file" name="key" accept=".docx,.md,.txt" required><small class="pe-meta">{{ sample_link('key-parts', _('Xem mẫu đáp án')) }}</small></label>
             <button type="submit">Cập nhật đáp án</button>
           </form>
-        </details>{% endif %}
+        </details>
         <div class="quiz-import-filter">
           <label>{{ _("Tìm trong danh sách") }}<input id="quiz-import-search" type="search" placeholder="Nội dung, mã hoặc phần"></label>
           <label>{{ _("Trạng thái") }}<select id="quiz-import-status"><option value="">{{ _("Tất cả") }}</option><option value="error">Cần sửa ({{ rows|length - totals.valid }})</option><option value="ready">Hợp lệ ({{ totals.valid }})</option></select></label>
@@ -75,9 +70,9 @@
               <tr data-import-row data-state="{{ 'error' if row.error else 'ready' }}" data-part="{{ row.part }}" data-search="{{ row.title }} {{ row.part }} {{ row.type }} {{ row['items']|map(attribute='id')|join(' ') }}">
                 {% if staged %}<td class="quiz-import-check"><input aria-label="Chọn mục {{ loop.index }}" form="quiz-bank-apply" type="checkbox" name="selected" value="{{ row.index }}"{{ ' disabled' if row.error else (' checked' if staged.selected is not defined or row.index|string in staged.selected else '') }}></td>{% endif %}
                 <td class="quiz-import-index">{{ loop.index }}</td>
-                <td><strong>{{ row.title }}</strong><div class="quiz-import-reference">{% for item in row['items'] %}{{ _('Câu') }} {{ item.ordinal }}{{ ', ' if not loop.last }}{% endfor %}{% if row.audio %} · {{ _('Có bài nghe') }}{% endif %}</div><small class="quiz-import-narrow">{{ row.part }} · {{ row.type }}{% if row.points is not none %} · {{ row.points }} điểm{% endif %}</small></td>
-                <td class="quiz-import-wide">{{ row.part }}</td><td class="quiz-import-wide">{{ row.type }}</td><td class="quiz-import-wide">{{ row.points if row.points is not none else '—' }}</td>
-                <td class="quiz-import-wide quiz-import-answer">{{ row['items'][0].key_text if row.kind and row.kind != 'ES' else ('Chấm tay' if row.kind == 'ES' else 'Theo từng câu') }}</td><td><div class="quiz-import-row-actions"><span class="paper-chip{{ ' quiz-pending' if row.error }}">{{ _('Cần sửa') if row.error else _('Đủ cấu trúc') }}</span><button type="button" data-import-open="{{ row.index }}" aria-label="Xem và sửa mục {{ loop.index }}">Xem &amp; sửa</button></div>{% if row.error %}<small class="paper-error quiz-import-row-error">{{ row.error }}</small>{% endif %}</td>
+                <td><strong>{{ row.title }}</strong><div class="quiz-import-reference">{% for item in row['items'] %}{{ _('Câu') }} {{ item.ordinal }}{{ ', ' if not loop.last }}{% endfor %}{% if row.audio %} · {{ _('Có bài nghe') }}{% endif %}</div><small class="quiz-import-narrow">{{ row.part }} · {{ row.type }}{% if row.points is not none %} · {{ (row.points ~ '')|replace('.', ',') }} điểm{% endif %}</small></td>
+                <td class="quiz-import-wide">{{ row.part }}</td><td class="quiz-import-wide">{{ row.type }}</td><td class="quiz-import-wide">{{ (row.points ~ '')|replace('.', ',') if row.points is not none else '—' }}</td>
+                <td class="quiz-import-wide quiz-import-answer">{{ row['items'][0].key_shown if row.kind and row.kind != 'ES' else ('Chấm tay' if row.kind == 'ES' else 'Theo từng câu') }}</td><td><div class="quiz-import-row-actions"><span class="paper-chip{{ ' quiz-pending' if row.error }}">{{ _('Cần sửa') if row.error else _('Đủ thông tin') }}</span><button type="button" data-import-open="{{ row.index }}" aria-label="Xem và sửa mục {{ loop.index }}">Xem &amp; sửa</button></div>{% if row.error %}<small class="paper-error quiz-import-row-error">{{ row.error }}</small>{% endif %}</td>
               </tr>
             {% endfor %}
           </tbody>
@@ -95,7 +90,7 @@
             {% for item in row['items'] %}
               <form method="post" class="paper-form quiz-import-question" data-import-update>
                 {% csrf_token %}
-                {% if staged or bank_item %}<input type="hidden" name="action" value="update">{% if staged %}<input type="hidden" name="batch" value="{{ staged.id }}">{% endif %}{% endif %}
+                {% if staged %}<input type="hidden" name="action" value="update"><input type="hidden" name="batch" value="{{ staged.id }}">{% endif %}
                 <input type="hidden" name="revision" value="{{ revision }}"><input type="hidden" name="reference" value="{{ item.ref }}">
                 <h3>{{ _("Câu") }} {{ item.ordinal }}</h3><small class="pe-meta">{{ _('Mã') }} {{ item.id }}{% if item.source %} · {{ item.source.file }}:{{ item.source.line }}{% endif %}</small><label>Nội dung (Markdown / công thức LaTeX)<textarea name="body" rows="4" maxlength="30000" required>{{ item.body }}</textarea></label>
                 {% if item.options %}<div class="paper-form-grid">{% for option in item.options %}<label>Lựa chọn {{ option.id }}<textarea name="option_text" rows="2" maxlength="4000">{{ option.text }}</textarea></label>{% endfor %}</div>{% endif %}
@@ -117,5 +112,4 @@
       {% else %}<p class="quiz-empty">Bản nháp chưa có câu hỏi để rà.</p>{% endif %}
     </section>
   {% endif %}
-  {% if bank_item %}<details class="paper-card"><summary>Xóa mục khỏi ngân hàng</summary><form method="post" class="paper-form paper-expand">{% csrf_token %}<input type="hidden" name="revision" value="{{ revision }}"><p>Các đề đã sao chép vẫn giữ nội dung riêng.</p><div><button type="submit" name="action" value="delete" class="paper-danger">Xác nhận xóa mục</button></div></form></details>{% endif %}
 {% endblock %}

@@ -5,13 +5,13 @@
   <header class="paper-heading"><div><a class="paper-back" href="{{ url('paper_edit', quiz.code) }}#paper-assignments">← {{ quiz.title }}</a><h1>{{ _("Sửa đáp án và chấm lại") }}</h1></div></header>
   {% if error %}<p class="paper-card paper-error" role="alert">{{ error }}</p>{% endif %}
   {% if job %}<section class="paper-card paper-form" id="quiz-regrade-job" data-job="{{ job }}" data-poll="{{ url('paper_save', quiz.code) }}">{% csrf_token %}<strong role="status">Đang chấm lại ở máy chủ. Có thể tải lại trang này để kiểm tra tiến độ.</strong><a class="paper-button" href="{{ url('paper_regrade', quiz.code) }}">Xem lịch sử chấm lại</a></section>{% endif %}
-  {% if foreign %}<p class="paper-card pe-meta">Bỏ qua phiên bản đang dùng ở nơi bạn không quản lý: {{ foreign|join(', ') }}.</p>{% endif %}
+  {% if foreign %}<p class="paper-card pe-meta">Bỏ qua bản đang dùng ở nơi bạn không quản lý: {{ foreign|join(', ') }}.</p>{% endif %}
   {% if not has_versions %}<p class="paper-card">Đề chưa được giao hoặc chưa có lượt làm trong phạm vi bạn quản lý.</p>
   {% else %}
     <form method="post" class="paper-form">
       {% csrf_token %}<input type="hidden" name="revision" value="{{ revision }}">
       <section class="paper-card paper-form">
-        <h2>{{ changed_count }} câu có đáp án trong trình soạn khác bản đã chấm</h2>
+        <h2>{{ '%d câu có đáp án mới so với lúc chấm'|format(changed_count) if changed_count else 'Chưa có đáp án nào thay đổi' }}</h2>
         <p class="pe-meta">Sửa đáp án ở <a href="{{ url('paper_edit', quiz.code) }}">trình soạn</a> trước, rồi chọn câu ở đây. Nội dung câu trong bài đã làm được giữ nguyên.</p>
         {% for row in rows if row.changed or row.picked or row.special %}
           <article class="qr-row">
@@ -58,7 +58,7 @@
   {% if history %}
     <section class="paper-card"><h2>Đã chấm lại</h2>
       <ul class="paper-list">{% for entry in history %}<li><div><strong>{{ entry.reason }}</strong><small>{{ entry.created|date('H:i d/m/Y') }} · {{ entry.user.user.username if entry.user else '—' }} · {{ entry.changed }}/{{ entry.attempts }} bài đổi điểm</small>
-        {% for change in entry.changes %}{% for q in change.questions %}<small>v{{ change.version }}, câu {{ q.qid }}: {{ q.before or '—' }} → {{ q.after or '—' }} ({{ modes[q.mode] }})</small>{% endfor %}{% endfor %}</div></li>{% endfor %}</ul>
+        {% for change in entry.changes %}{% for q in change.questions %}<small>{% if change.version > 1 %}bản {{ change.version }}, {% endif %}câu {{ numbers.get(q.qid, q.qid) }}: {{ q.before or '—' }} → {{ q.after or '—' }} ({{ modes[q.mode] }})</small>{% endfor %}{% endfor %}</div></li>{% endfor %}</ul>
     </section>
   {% endif %}
 {% endblock %}

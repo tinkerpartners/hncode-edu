@@ -160,7 +160,7 @@ class QuizIntakeViewTest(TestCase):
         response = self.client.get(reverse("paper_upload"))
         self.assertContains(response, 'name="source"', count=1)
         self.assertContains(response, 'name="markdown"', count=1)
-        self.assertContains(response, "data-template-profile", count=1)
+        self.assertContains(response, "?sample=independent", count=1)
         self.assertNotContains(response, 'name="review"')
 
     def test_authoring_flow_routes_automatically_from_one_form(self):

@@ -24,7 +24,7 @@ của bản đó vẫn được tận dụng.
 Hệ thống kiểm dữ liệu bắt buộc trước khi xác nhận/giao; câu cần chấm máy phải
 có đáp án hợp lệ, các ảnh/công thức còn thiếu vẫn phải được bổ sung.
 
-Mục **Soạn nâng cao → Rà soát và nhật ký** chỉ mở không gian xem kết quả;
+Mục **Công cụ → Rà soát và nhật ký** chỉ mở không gian xem kết quả;
 không tự gọi AI. Tại đó có nút **AI rà soát toàn đề** để chủ động chạy khi cần.
 
 Kiểm tra cập nhật luồng tùy chọn: 57 test liên quan đạt; trình duyệt Chrome

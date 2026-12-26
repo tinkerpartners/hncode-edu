@@ -1,6 +1,6 @@
 {% macro workspace_nav(active, css_class, can_grade=False) -%}
   <nav class="{{ css_class }}" aria-label="Quiz">
-    {% set nav_items = [('list', _('Luyện tập') if not request.in_contest else _('Quiz trong Contest'), 'fa-list', url('quiz_list'))] %}
+    {% set nav_items = [('list', _('Luyện tập') if not request.in_contest else _('Quiz trong kỳ thi'), 'fa-list', url('quiz_list'))] %}
     {% if request.user.is_authenticated %}
       {% set nav_items = nav_items + [('history', _('Bài đã làm'), 'fa-history', url('quiz_my_attempts'))] %}
       {% if not request.in_contest and (request.user.is_superuser or request.user.has_perm('judge.add_quiz') or request.user.has_perm('judge.change_quiz') or request.user.has_perm('judge.add_quizquestion') or active in ('papers', 'questions')) %}

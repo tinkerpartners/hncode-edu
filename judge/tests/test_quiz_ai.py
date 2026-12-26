@@ -6,6 +6,7 @@ from decimal import Decimal
 from unittest.mock import patch
 
 from django.core.cache import cache
+from django.core.management import CommandError, call_command
 from django.test import TestCase, override_settings
 from PIL import Image
 
@@ -45,12 +46,13 @@ def solved(*answers, confidence="high", issues=()):
     }
 
 
-def judged(verdict, answer=""):
+def judged(verdict, answer="", answers=(), issues=()):
     return {
         "reasoning": "j",
+        "answers": list(answers),
         "verdict": verdict,
         "correct_answer": answer,
-        "issues": [],
+        "issues": list(issues),
     }
 
 
@@ -341,6 +343,126 @@ class QuizAITest(TestCase):
         self.assertEqual((result["verdict"], result["answer"]), ("key_wrong", "C"))
         self.assertEqual(fake.requests[1].model, "openai/gpt-6-sol")
 
+    def test_wrong_key_is_named_and_the_new_key_needs_both_models(self):
+        said = {
+            "field": "answer",
+            "severity": "error",
+            "message": "Đáp án của đề sai",
+            "suggestion": "",
+        }
+        fake = Fake(solved("C"), judged("key_wrong", "C", ["C"], [said]))
+        result = self.review(fake, question())
+        self.assertEqual(result["verdict"], "key_wrong")
+        self.assertEqual(result["proposal_key"], ["c"])
+        self.assertEqual((result["answer"], result["issues"]), ("C", []))
+        # The second model solved it differently: nothing is proposed.
+        other = self.review(
+            Fake(solved("C"), judged("key_wrong", "D", ["D"])), question()
+        )
+        self.assertNotIn("proposal_key", other)
+        # A real flaw of the question still blocks the new key.
+        flaw = {**said, "field": "options", "message": "Hai phương án đúng"}
+        blocked = self.review(
+            Fake(solved("C"), judged("key_wrong", "C", ["C"], [flaw])), question()
+        )
+        self.assertEqual(blocked["verdict"], "unclear")
+        self.assertNotIn("proposal_key", blocked)
+
+    def test_blanks_that_were_right_keep_their_other_forms(self):
+        q = question(
+            "FB",
+            options=[],
+            body="[[1]] [[2]]",
+            key=[["is"], ["has lived", "has been living"]],
+        )
+        fake = Fake(
+            solved("was", "has lived"),
+            judged("key_wrong", answers=["was", "has lived / has been living"]),
+        )
+        self.assertEqual(
+            self.review(fake, q)["proposal_key"],
+            [["was"], ["has lived", "has been living"]],
+        )
+
+    def test_answers_listed_in_one_string_or_with_labels_are_read(self):
+        items = [{"id": x, "text": x} for x in "abcd"]
+        order = question("OR", options=items, key=list("abcd"))
+        ids = [o["id"] for o in quiz_ai._orders(order, "1")[0]]
+        for text in ("2, 1, 4, 3", "2 – 1 – 4 – 3", "2 1 4 3"):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    quiz_ai._student(order, [text]), [ids[i] for i in (1, 0, 3, 2)]
+                )
+        many = question("MA", key=["a", "b"])
+        self.assertEqual(quiz_ai._student(many, ["A, B"]), ["a", "b"])
+        self.assertIsNone(quiz_ai._student(many, ["A and B are right"]))
+        truth = question("TG", options=items, key=dict.fromkeys("abcd", True))
+        self.assertEqual(
+            quiz_ai._student(truth, ["a) Đúng", "b) Sai", "c) Đúng", "d) Sai"]),
+            {"a": True, "b": False, "c": True, "d": False},
+        )
+        self.assertIsNone(
+            quiz_ai._student(truth, ["b) Đúng", "a) Sai", "c) Đúng", "d) Sai"])
+        )
+
+    def test_a_blocked_model_is_not_reported_as_a_bad_key(self):
+        blocked = LLMProviderError(
+            "credentials", "This model is not available in your region."
+        )
+        with self.assertRaisesMessage(PaperError, "khu vực đặt máy chủ"):
+            self.review(Fake(blocked), question())
+        with self.assertRaisesMessage(PaperError, "không còn"):
+            self.review(Fake(LLMProviderError("provider", "http 404")), question())
+
+    def test_check_command_asks_both_models_from_this_server(self):
+        fake = Fake(solved("2"), solved("3"))
+        out = io.StringIO()
+        with patch.object(quiz_ai, "get_provider", return_value=fake):
+            with self.assertRaises(CommandError):
+                call_command("quiz_ai_check", stdout=out)
+        self.assertIn("gpt-6-luna · dùng được", out.getvalue())
+        self.assertIn("gpt-6-sol · gọi được nhưng đọc hình sai", out.getvalue())
+        self.assertTrue(fake.requests[0].user[1]["image_url"]["url"])
+        with override_settings(QUIZ_AI_ENABLED=False), self.assertRaises(CommandError):
+            call_command("quiz_ai_check", stdout=out)
+
+    def test_answer_list_at_the_end_is_checked_instead_of_warned_about(self):
+        source = (
+            "SỞ GD&ĐT    ĐỀ KIỂM TRA 15 PHÚT\nTrang 1/2\n"
+            "Câu 1. 2 + 3 = ? A. 4 B. 5\nCâu 2. 2 + 4 = ? A. 6 B. 7\n"
+            "Bảng đáp án: 1B 2A"
+        )
+        good = (
+            "Câu 1. 2 + 3 = ?\nLoại: Chọn một\nA. 4\nB. 5\nĐáp án: B\n"
+            "Câu 2. 2 + 4 = ?\nLoại: Chọn một\nA. 6\nB. 7\nĐáp án: A"
+        )
+        result, fake = self.mend(good, source)
+        self.assertEqual(result["warnings"], [])
+        self.assertTrue(result["safe"])
+        self.assertEqual(len(fake.requests), 1)
+        result, fake = self.mend(good.replace("Đáp án: A", "Đáp án: B"), source)
+        self.assertIn("Đáp án khác bảng đáp án cuối đề ở câu: 2", result["warnings"])
+        self.assertFalse(result["safe"])
+        self.assertEqual(len(fake.requests), 2)
+
+    def test_empty_first_answer_is_asked_again_from_the_other_model(self):
+        source = "Câu 1. Chọn\nA. 0\nB. 1\nĐáp án: B"
+        fake = Fake({"text": "", "notes": []}, {"text": source, "notes": []})
+        self.assertTrue(self.run_with(fake, quiz_ai.mend, source)["safe"])
+        self.assertEqual(
+            [r.model for r in fake.requests], ["openai/gpt-6-luna", "openai/gpt-6-sol"]
+        )
+        empty = {"text": "", "notes": []}
+        with self.assertRaisesMessage(PaperError, "kết quả trống"):
+            self.run_with(Fake(empty, empty), quiz_ai.mend, source)
+
+    def test_new_answers_ask_the_teacher_without_a_second_paid_try(self):
+        source = "Câu 1. Tính 2 + 3. ĐS: 5"
+        result, fake = self.mend("Câu 1. Tính 2 + 3.\nLoại: Đáp số\nĐáp án: 5", source)
+        self.assertFalse(result["safe"])
+        self.assertTrue(any("Đáp án mới thêm" in w for w in result["warnings"]))
+        self.assertEqual(len(fake.requests), 1)
+
     def test_same_value_in_another_form_is_not_an_error(self):
         q = question("NU", key="0.5", options=[])
         self.assertEqual(self.review(Fake(solved("0,50")), q)["verdict"], "agree")
@@ -441,8 +563,13 @@ class QuizAITest(TestCase):
         with override_settings(QUIZ_AI_ENABLED=False):
             self.assertEqual(self.post_json("save", body).status_code, 400)
             self.assertNotContains(self.client.get(self.route("edit")), "data-ai=")
+        # A LaTeX build never takes the place of an AI question.
         for i in range(2):
             cache.set(f"quiz-heavy:{i}", 1, 60)
+        with patch.object(quiz_ai, "get_provider", return_value=Fake(solved("B"))):
+            self.assertEqual(self.post_json("save", body).status_code, 200)
+        for i in range(6):
+            cache.set(f"quiz-ai-slot:{i}", 1, 60)
         busy = self.post_json("save", body)
         cache.clear()
         self.assertEqual(busy.status_code, 400)

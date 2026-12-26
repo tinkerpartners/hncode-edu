@@ -361,7 +361,7 @@ class QuizAdmin(CompareVersionAdmin):
         if not obj.is_sectioned:
             return "Quiz cơ bản cũ"
         return (
-            f"Phiên bản {obj.latest_paper_version}"
+            f"Bản {obj.latest_paper_version}"
             if obj.latest_paper_version
             else "Bản nháp có phiên bản"
         )
@@ -576,7 +576,7 @@ class QuizPaperDeliveryAdmin(QuizPaperRecordsAdmin):
     @admin.display(description="Đề và phiên bản", ordering="version__quiz__title")
     def version_label(self, obj):
         return format_html(
-            '<a href="{}">{} · v{}</a>',
+            '<a href="{}">{} · bản {}</a>',
             reverse("admin:judge_quizpaperversion_change", args=[obj.version_id]),
             obj.version.quiz.title,
             obj.version.number,
@@ -585,9 +585,9 @@ class QuizPaperDeliveryAdmin(QuizPaperRecordsAdmin):
     @admin.display(description="Bối cảnh giao bài")
     def delivery_context(self, obj):
         if obj.lesson_id:
-            return "Lesson · " + obj.lesson.lesson.title
+            return "Bài học · " + obj.lesson.lesson.title
         if obj.contest_id:
-            return "Contest · " + obj.contest.contest.name
+            return "Kỳ thi · " + obj.contest.contest.name
         return "Luyện tập"
 
     @admin.display(description="Thao tác nghiệp vụ")

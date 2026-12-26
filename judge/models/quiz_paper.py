@@ -195,6 +195,23 @@ class QuizPaperAsset(models.Model):
     content = models.BinaryField()
 
 
+class QuizPaperAnswerFile(models.Model):
+    """A photo or PDF of handwritten work, kept with the attempt it belongs to."""
+
+    session = models.ForeignKey(
+        QuizPaperSession, on_delete=models.CASCADE, related_name="answer_files"
+    )
+    question = models.CharField(max_length=140)
+    token = models.UUIDField(unique=True, default=uuid4, editable=False)
+    name = models.CharField(max_length=120)
+    mime = models.CharField(max_length=30)
+    content = models.BinaryField()
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["pk"]
+
+
 class QuizPaperBankItem(models.Model):
     owner = models.ForeignKey(
         "Profile", on_delete=models.CASCADE, related_name="paper_bank"

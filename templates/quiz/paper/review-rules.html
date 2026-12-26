@@ -8,11 +8,11 @@
   {% endif %}
   <div class="paper-form-grid" data-review-rules>
     <label>{{ _("Học sinh xem lại") }}<select name="review_what">
-      {% if follow %}<option value="">{{ _("Theo phiên bản đề") }}</option>{% endif %}
+      {% if follow %}<option value="">{{ _("Theo thiết lập của đề") }}</option>{% endif %}
       {% for key, label in whats.items() %}<option value="{{ key }}"{{ ' selected' if key == what }}>{{ label }}</option>{% endfor %}
     </select></label>
     <label>{{ _("Thời điểm") }}<select name="review_when">
-      {% for key, label in whens.items() %}{% if timed or key != 'last' %}<option value="{{ key }}"{{ ' selected' if key == when }}>{{ label if timed or key != 'submit' else 'Khi công bố sau ca thi' }}</option>{% endif %}{% endfor %}
+      {% for key, label in whens.items() %}{% if timed or key != 'last' %}<option value="{{ key }}"{{ ' selected' if key == when }}>{{ label if timed or key != 'submit' else 'Khi công bố sau kỳ thi' }}</option>{% endif %}{% endfor %}
     </select></label>
     <label data-review-at>{{ _("Cho xem từ") }}<input type="datetime-local" name="review_at" value="{{ review_at }}"></label>
   </div>

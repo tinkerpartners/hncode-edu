@@ -72,6 +72,13 @@ def can_grade_paper(user, attempt):
     return attempt.quiz.is_editable_by(user)
 
 
+def can_open_attempt(user, attempt):
+    """Whether a link to this result leads somewhere for the viewer."""
+    if not attempt.quiz.is_sectioned:
+        return attempt.is_accessible_by(user)
+    return attempt.user_id == user.profile.pk or can_grade_paper(user, attempt)
+
+
 def with_grading_state(queryset):
     ungraded_essays = QuizAnswer.objects.filter(
         attempt_id=OuterRef("pk"),

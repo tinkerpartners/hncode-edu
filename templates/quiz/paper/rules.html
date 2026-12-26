@@ -1,12 +1,12 @@
 {% extends "quiz/paper/base.html" %}
 {% from "quiz/paper/review-rules.html" import review_rules, review_script %}
-{% block js_media %}{{ review_script() }}<script defer src="{{ static('quiz_delivery_rules.js') }}?v=20261126v2"></script>{% endblock %}
+{% block js_media %}{{ review_script() }}<script defer src="{{ static('quiz_delivery_rules.js') }}?v=20261225d"></script>{% endblock %}
 {% block paper_content %}
-  <header class="paper-heading"><div><a class="paper-back" href="{{ back_url }}">← {{ quiz.title }}</a><h1>Lần giao: {{ place }}</h1></div><span class="paper-chip">v{{ delivery.version.number }}{{ ' · đã có lượt làm' if used }}</span></header>
+  <header class="paper-heading"><div><a class="paper-back" href="{{ back_url }}">← {{ quiz.title }}</a><h1>Lần giao: {{ place }}</h1></div>{% if delivery.version.number > 1 or used %}<span class="paper-chip">{% if delivery.version.number > 1 %}bản {{ delivery.version.number }}{{ ' · ' if used }}{% endif %}{{ 'đã có lượt làm' if used }}</span>{% endif %}</header>
   <form method="post" class="paper-card paper-form">
     {% csrf_token %}<input type="hidden" name="action" value="save">
     {% if delivery.contest_id %}
-      <p class="pe-meta">Giờ làm và số lượt theo Contest. Học sinh chỉ xem lại sau khi ca thi kết thúc và kết quả đã công bố.</p>
+      <p class="pe-meta">Giờ làm và số lượt theo kỳ thi. Học sinh chỉ xem lại sau khi kỳ thi kết thúc và kết quả đã công bố.</p>
     {% else %}
       <div class="paper-form-grid">
         <label>Thời lượng (phút)<input type="number" name="time_limit" min="0" max="1440" value="{{ delivery.time_limit }}" required><small>0 là không giới hạn. Rút ngắn chỉ áp dụng lượt mới.</small></label>
@@ -19,8 +19,8 @@
     {{ review_rules(whats, whens, delivery.review_what, delivery.review_when, local(delivery.open_at), local(delivery.close_at), local(delivery.review_at), not delivery.contest_id, True) }}
     {% if delivery.lesson_id %}<label class="paper-check"><input type="checkbox" name="hide_results" value="1"{{ ' checked' if delivery.lesson.is_result_hidden }}> Ẩn toàn bộ kết quả với học sinh</label>{% endif %}
     {% if latest and latest.pk != delivery.version_id %}
-      {% if used %}<p class="pe-meta">Đề đã có bản v{{ latest.number }}. Nơi này giữ v{{ delivery.version.number }} vì đã có lượt làm; sửa đáp án bằng <a href="{{ url('paper_regrade', quiz.code) }}">{{ _("Sửa đáp án và chấm lại") }}</a>.</p>
-      {% else %}<label class="paper-check"><input type="checkbox" name="latest" value="1"> Dùng bản mới nhất (v{{ latest.number }})</label>{% endif %}
+      {% if used %}<p class="pe-meta">Đề đã có bản {{ latest.number }}. Nơi này giữ bản {{ delivery.version.number }} vì đã có lượt làm; sửa đáp án bằng <a href="{{ url('paper_regrade', quiz.code) }}">{{ _("Sửa đáp án và chấm lại") }}</a>.</p>
+      {% else %}<label class="paper-check"><input type="checkbox" name="latest" value="1"> Dùng bản mới nhất (bản {{ latest.number }})</label>{% endif %}
     {% endif %}
     <div class="paper-inline"><button type="submit" class="paper-primary">{{ _("Lưu lần giao") }}</button></div>
   </form>
@@ -42,7 +42,7 @@
         {% csrf_token %}<input type="hidden" name="action" value="extend"><input type="hidden" name="snapshot" value="{{ extension_snapshot }}">
         <label>{{ _("Thao tác") }}<select name="mode"><option value="add">Cấp thêm vào mức hiện có</option><option value="set">Điều chỉnh tổng mức gia hạn</option></select></label>
         <div class="paper-form-grid">
-          <label>{{ _("Tài khoản") }}<input name="username" maxlength="150" required autocomplete="off"></label>
+          <label>{{ _("Học sinh") }}<select name="username" multiple required{% if delivery.practice_id %} data-free-text="1"{% endif %}{% if many_people %} data-search-url="{{ url('paper_delivery_people', quiz.code, delivery.pk) }}"{% endif %}>{% for username, label in people %}<option value="{{ username }}">{{ label }}</option>{% endfor %}</select><small>{% if delivery.practice_id %}Người đã làm đề; có thể gõ thêm tài khoản khác{% elif delivery.contest_id %}Người đã vào kỳ thi hoặc thuộc danh sách được dự thi{% else %}Gõ tên hoặc tài khoản, chọn được nhiều người trong khóa học{% endif %}</small></label>
           {% if not delivery.contest_id %}<label>{{ _("Thêm phút") }}<input type="number" name="minutes" min="0" max="1440" value="0"></label>{% endif %}
           {% if delivery.lesson_id %}<label>{{ _("Thêm lượt làm") }}<input type="number" name="attempts" min="0" max="100" value="0"></label>{% endif %}
           {% if listening %}<label>{{ _("Thêm lượt nghe") }}<input type="number" name="plays" min="0" max="20" value="0"></label>{% endif %}

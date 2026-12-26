@@ -4,7 +4,7 @@ globalThis.quizLatexMerge = (() => {
     const flat = paper => paper.sections.flatMap(s => s.groups.flatMap(g => g.questions.map(q => ({key: s.id + '/' + q.id, q, s, g}))));
     const noPictures = value => value.replace(/!\[Hình ([0-9a-f]{4}-\d{1,3})\]\(asset:[0-9a-f-]{36}\)/g, '[HÌNH TIKZ $1]');
     const equal = (a, b) => noPictures(JSON.stringify(a) ?? 'null') === noPictures(JSON.stringify(b) ?? 'null');
-    const fields = ['kind', 'points', 'body', 'options', 'key', 'explanation', 'targets', 'partial', 'ladder', 'case_sensitive', 'decimals', 'tolerance'];
+    const fields = ['kind', 'points', 'body', 'options', 'key', 'explanation', 'targets', 'partial', 'ladder', 'rule', 'files', 'case_sensitive', 'decimals', 'tolerance'];
     const face = q => fields.map(k => q[k] ?? null);
     // Options, kind and key must remain a coherent answer schema.
     const answer = ['kind', 'options', 'key', 'targets'];

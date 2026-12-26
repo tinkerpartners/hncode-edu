@@ -45,6 +45,7 @@ from judge.utils.quiz_submission import finish_regular_attempt
 from judge.utils.quiz_filters import QuizFilters
 from judge.utils.quiz_workspace import (
     can_grade_paper,
+    can_open_attempt,
     grading_scope,
     with_grading_state,
 )
@@ -2683,6 +2684,30 @@ class QuizDeleteFile(LoginRequiredMixin, View):
         return JsonResponse({"success": True})
 
 
+def _paper_result(request, code, attempt_id, **where):
+    """Send a sectioned Quiz result to its own page: the student's review, or
+    the marking page for whoever may grade it. None for an ordinary Quiz."""
+    from judge.models import QuizPaperSession
+
+    session = (
+        QuizPaperSession.objects.select_related(
+            "attempt__quiz",
+            "attempt__contest_participation__contest",
+            "attempt__lesson_quiz__lesson__course",
+        )
+        .defer("layout", "answers", "results")
+        .filter(attempt_id=attempt_id, attempt__quiz__code=code, **where)
+        .first()
+    )
+    if session is None:
+        return None
+    if session.attempt.user_id == request.profile.pk:
+        return redirect("paper_result", code, session.pk)
+    if session.finished_at and can_grade_paper(request.user, session.attempt):
+        return redirect("paper_manual", code, session.pk)
+    raise Http404
+
+
 class QuizResult(LoginRequiredMixin, TitleMixin, DetailView):
     """View results after submission (score, correct answers if enabled)."""
 
@@ -2695,19 +2720,9 @@ class QuizResult(LoginRequiredMixin, TitleMixin, DetailView):
         return _("Results: %s") % self.object.quiz.title
 
     def get(self, request, *args, **kwargs):
-        from judge.models import QuizPaperSession
-
-        sectioned = (
-            QuizPaperSession.objects.filter(
-                attempt_id=kwargs.get("attempt_id"),
-                attempt__quiz__code=kwargs.get("code"),
-                attempt__user=request.profile,
-            )
-            .values_list("pk", flat=True)
-            .first()
-        )
-        if sectioned:
-            return redirect("paper_result", kwargs["code"], sectioned)
+        paper = _paper_result(request, kwargs["code"], kwargs["attempt_id"])
+        if paper:
+            return paper
         self.object = self.get_object()
         if not self.object.is_submitted:
             if self.object.user_id != request.profile.id:
@@ -3041,12 +3056,50 @@ class GradingDashboard(
             else:
                 queryset = queryset.filter(user__user__username=user_param)
 
+        # Count statuses under the current filter set before narrowing to one tab.
+        total_matching = queryset.count()
+        pending_matching = queryset.filter(needs_review=True).count()
+        self.status_counts = {
+            "all": total_matching,
+            "needs_grading": pending_matching,
+            "graded": max(0, total_matching - pending_matching),
+        }
+
         # Filter by status if specified
         status = self.request.GET.get("status", "")
         if status in {"needs_grading", "graded"}:
             queryset = queryset.filter(needs_review=status == "needs_grading")
 
         return queryset
+
+    def _essays_url(self, context):
+        """Grading one question for the class needs one paper at one place."""
+        from judge.models import QuizPaperSession
+
+        code = context["selected_quiz"]
+        if not code:
+            return ""
+        places = QuizPaperSession.objects.filter(
+            attempt__in=grading_scope(QuizAttempt.objects.all(), self.request.user),
+            attempt__quiz__code=code,
+            delivery__isnull=False,
+            pending=True,
+            finished_at__isnull=False,
+        )
+        for scope, lookup in (
+            ("lesson", "attempt__lesson_quiz__lesson_id"),
+            ("contest", "attempt__contest_participation__contest_id"),
+        ):
+            if context["selected_scope"] == scope and context["selected_" + scope]:
+                places = places.filter(**{lookup: int(context["selected_" + scope])})
+        if self.in_contest:
+            places = places.filter(
+                attempt__contest_participation__contest=(
+                    self.request.participation.contest
+                )
+            )
+        found = list(places.order_by().values_list("delivery_id", flat=True).distinct())
+        return reverse("paper_essays", args=[code, found[0]]) if len(found) == 1 else ""
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -3071,7 +3124,11 @@ class GradingDashboard(
             id__in=allowed.order_by().values("quiz_id")
         ).order_by("title")
         context["selected_quiz"] = self.request.GET.get("quiz", "")
+        context["essays_url"] = self._essays_url(context)
         context["selected_status"] = self.request.GET.get("status", "")
+        context["status_counts"] = getattr(
+            self, "status_counts", {"all": 0, "needs_grading": 0, "graded": 0}
+        )
 
         # Get selected user info (handle both ID and username)
         user_param = self.request.GET.get("user", "")
@@ -3603,9 +3660,13 @@ class ContestQuizAttemptsAjax(View):
 
         # Calculate best score
         best_attempt = max(
-            attempts, key=lambda attempt: attempt.score or 0, default=None
+            (attempt for attempt in attempts if attempt.score is not None),
+            key=lambda attempt: attempt.score,
+            default=None,
         )
-        can_view_results = bool(attempts) and attempts[0].is_accessible_by(request.user)
+        can_view_results = bool(attempts) and can_open_attempt(
+            request.user, attempts[0]
+        )
 
         # Check if results should be hidden
         is_result_hidden = (
@@ -4212,12 +4273,17 @@ class LessonQuizResult(LessonQuizMixin, LoginRequiredMixin, TitleMixin, DetailVi
         return _("Results: %s") % self.object.quiz.title
 
     def get(self, request, *args, **kwargs):
+        paper = _paper_result(
+            request,
+            kwargs["code"],
+            kwargs["attempt_id"],
+            attempt__lesson_quiz=self.get_lesson_quiz(),
+        )
+        if paper:
+            return paper
         self.object = self.get_object()
         if self.object.quiz.is_sectioned:
-            session = getattr(self.object, "paper_session", None)
-            if session is None or self.object.user_id != request.profile.pk:
-                raise Http404
-            return redirect("paper_result", kwargs["code"], session.pk)
+            raise Http404
         if not self.object.is_submitted:
             if self.object.user_id != request.profile.id:
                 raise Http404

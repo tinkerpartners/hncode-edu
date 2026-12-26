@@ -30,6 +30,9 @@
         <i class="fa fa-check-square"></i> {{ _('Grades') }}
       </a>
       {% if is_editable %}
+        {% if request.user.has_perm('judge.add_quiz') %}<a href="{{ url('paper_library') }}?lesson={{ lesson.id }}" class="action-btn small">
+          <i class="fa fa-plus"></i> {{ _('Giao đề Quiz') }}
+        </a>{% endif %}
         <a href="{{ url('edit_course_lessons_new', course.slug, lesson.id) }}" class="action-btn small">
           <i class="fa fa-edit"></i> {{ _('Edit') }}
         </a>
@@ -56,6 +59,8 @@
               <i class="solved-problem-color fa fa-check-circle"></i>
             {% elif quiz_item.best_score is not none %}
               <i class="attempted-problem-color fa fa-minus-circle"></i>
+            {% elif quiz_item.pending %}
+              <i class="attempted-problem-color fa fa-clock" aria-hidden="true"></i>
             {% else %}
               <i class="unsolved-problem-color fa fa-minus-circle"></i>
             {% endif %}
@@ -63,6 +68,8 @@
             <span class="score">
               {% if quiz_item.result_hidden %}
                 Chưa công bố
+              {% elif quiz_item.pending %}
+                Chờ chấm
               {% elif quiz_item.best_score is not none %}
                 {{quiz_item.best_score|floatformat(1)}} / {{quiz_item.max_score|floatformat(0)}}
               {% else %}

@@ -4,10 +4,11 @@ import io
 import posixpath
 import re
 import unicodedata
+from copy import deepcopy
 from zipfile import BadZipFile, ZipFile
 from xml.etree import ElementTree as ET
 
-from judge.utils.quiz_paper import MAX_QUESTIONS, PaperError
+from judge.utils.quiz_paper import MAX_QUESTIONS, PaperError, number
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 M = "{http://schemas.openxmlformats.org/officeDocument/2006/math}"
@@ -179,8 +180,104 @@ def read_key(q, raw):
     return raw
 
 
+KEY_PART = re.compile(r"^phần\s+([ivx]{1,5}|\d{1,2}|[a-z])(?!\w)[^|]*$", re.I)
+ROMAN = {
+    name: at
+    for at, name in enumerate(
+        "i ii iii iv v vi vii viii ix x xi xii xiii xiv xv xvi xvii xviii xix xx".split(),
+        1,
+    )
+}
+
+
+def _is_exam_key(lines):
+    """An answer sheet as schools issue it, not a list of "code | answer"."""
+    for raw in lines:
+        line = raw.replace("**", "").strip().lstrip("#").strip()
+        if re.fullmatch(r"[^|/]+/[^|/]+\|[^|]+", line.strip("|")):
+            continue  # "part/question | answer", whatever the answer holds
+        if KEY_PART.match(line) or line.strip("|").count("|") >= 3:
+            return True
+        if len(re.findall(r"(?<![\w,./])\d{1,3}\s*[.:)\-–]?\s*[A-H](?!\w)", line)) > 1:
+            return True
+    return False
+
+
+def _apply_exam_key(data, lines):
+    """Read an answer sheet by part: letters, true/false groups, short answers."""
+    sections = deepcopy(data["sections"])
+    # A paper typed in the editor has its own codes: count its parts and
+    # questions the way they are printed.
+    names, numbers = {}, {}
+    for at, section in enumerate(sections, 1):
+        title = KEY_PART.match(TAGS.sub("", section.get("title", "")).strip())
+        for name in (section["id"], title and title[1]):
+            if name:
+                names.setdefault(name.casefold(), section["id"])
+        numbers[at] = section["id"]
+    tail = []
+    for raw in lines:
+        line = TAGS.sub("", raw).replace("**", "").strip().lstrip("#").strip()
+        part = KEY_PART.match(line)
+        if part:
+            name = part[1].casefold()
+            if name.isdigit():
+                order = int(name)
+            elif name in ROMAN:
+                order = ROMAN[name]
+            else:  # "Phần C"; a numeral written wrong has no place of its own
+                order = ord(name) - 96 if len(name) == 1 else None
+            target = names.get(name) or numbers.get(order)
+            if target is None:
+                raise PaperError(
+                    f"Tệp đáp án có “{line[:60]}” nhưng đề không có phần này."
+                )
+            tail.append(f"Phần {target}")
+        else:
+            tail.append(raw)
+    for section in sections:
+        items = [q for g in section["groups"] for q in g["questions"]]
+        if all(
+            not q["id"].isdigit() or int(q["id"]) == n for n, q in enumerate(items, 1)
+        ):
+            for at, q in enumerate(items, 1):
+                q["_id"], q["id"] = q["id"], str(at)
+    given = []
+    warnings, leftovers = _attach_tail(sections, tail, given)
+    missed = [
+        line
+        for line in leftovers
+        if re.match(r"\W*(?:câu\s*)?\d{1,3}\s*[.:)|]", line, re.I)
+    ]
+    if missed:
+        warnings.append("Chưa đọc được: " + "; ".join(x[:60] for x in missed[:5]) + ".")
+    if warnings:
+        raise PaperError("Tệp đáp án: " + " ".join(warnings))
+    if not given:
+        raise PaperError(
+            "Tệp đáp án chưa có câu nào khớp với đề. Kiểm tra số câu và tên phần."
+        )
+    for section in sections:
+        for group in section["groups"]:
+            for q in group["questions"]:
+                if "_id" in q:
+                    q["id"] = q.pop("_id")
+    data["sections"] = sections
+    answered = {id(question) for question, _ in given}
+    return {
+        (s["id"], q["id"])
+        for s in sections
+        for g in s["groups"]
+        for q in g["questions"]
+        if id(q) in answered
+    }
+
+
 def apply_key(data, value):
+    """Set the keys an answer file gives; returns the (part, question) it covers."""
     value = value.replace(MARKED, "")
+    if _is_exam_key(value.splitlines()):
+        return _apply_exam_key(data, value.splitlines())
     index = {
         (s["id"], q["id"]): q
         for s in data["sections"]
@@ -230,9 +327,10 @@ def apply_key(data, value):
                 f"Bảng đáp án dòng {n}: mã phần/câu không có trong đề hoặc bị trùng."
             )
         seen.add(pair)
-        set_answer_key(index[pair], answer.strip())
+        set_answer_key(index[pair], answer.strip(), normalize_letters=True)
     if not seen:
         raise PaperError("Bảng đáp án chưa có hàng nào. Dùng mã-phần/mã-câu | đáp án.")
+    return seen
 
 
 def _simple_key(question, value):
@@ -273,9 +371,28 @@ def set_answer_key(question, value, normalize_letters=False):
 
 
 def key_label(question, key=None):
-    """The key as a teacher reads it: choices by their letter on paper."""
+    """The key as a teacher reads it: letters on paper, or the texts themselves."""
     key = question.get("key") if key is None else key
-    if question.get("kind") in {"MC", "MA", "OR"} and isinstance(key, list):
+    kind = question.get("kind")
+    texts = {
+        item.get("id"): " ".join(str(item.get("text", "")).split())
+        for item in question.get("options") or []
+    }
+    if kind == "TG" and isinstance(key, dict):
+        return ", ".join(f"{i}) {'Đúng' if v else 'Sai'}" for i, v in key.items())
+    if kind == "MT" and isinstance(key, dict):
+        targets = {
+            item.get("id"): " ".join(str(item.get("text", "")).split())
+            for item in question.get("targets") or []
+        }
+        return "; ".join(
+            f"{texts.get(i) or i} → {targets.get(v) or v}" for i, v in key.items()
+        )
+    if kind == "NU" and key is not None:
+        return str(key).replace(".", ",")
+    if kind == "OR" and isinstance(key, list):
+        return " → ".join(texts.get(item) or str(item) for item in key)
+    if kind in {"MC", "MA"} and isinstance(key, list):
         ids = [option.get("id") for option in question.get("options") or []]
         return ", ".join(
             chr(65 + ids.index(item)) if item in ids else str(item) for item in key
@@ -345,6 +462,14 @@ def _group_answer(items, value):
     return ", ".join(f"{item['id']}={w.lower()}" for item, w in zip(items, words))
 
 
+def _no_answer(cell):
+    return not cell.strip(" -–—.…")
+
+
+def _is_points_row(cells):
+    return re.match(r"(?:thang\s+|số\s+)?điểm\b", cells[0], re.I)
+
+
 def _key_table(lines):
     """Read number/letter pairs from an answer section after the exam."""
     pairs, leftovers, numbers = [], [], None
@@ -364,11 +489,16 @@ def _key_table(lines):
                 numbers = digits
                 continue
             if numbers and len(numbers) == len(cells):
-                pairs += [
-                    (n, c.upper())
-                    for n, c in zip(numbers, cells)
-                    if n.isdigit() and re.fullmatch(r"[A-Ha-h]", c)
-                ]
+                if _is_points_row(cells):
+                    continue
+                for n, c in zip(numbers, cells):
+                    if not n.isdigit() or _no_answer(c):
+                        continue
+                    if re.fullmatch(r"[A-Ha-h]", c):
+                        pairs.append((n, c.upper()))
+                    else:
+                        # "A, C" or a slip: never dropped without a word.
+                        leftovers.append(f"Câu {n}: {c}")
                 numbers = None
                 continue
             line = " ".join(cells)
@@ -381,14 +511,129 @@ def _key_table(lines):
     return pairs, leftovers
 
 
-def _attach_tail(sections, tail):
-    """Join the answer table and the worked solutions that follow the exam."""
+def _tail_answer(question, value):
+    """The key of a grouped, short or numeric question as an answer table has it."""
+    value = value.replace("**", "").strip().rstrip(";")
+    if not value:
+        return None
+    if question["kind"] == "TG":
+        items = question["options"]
+        labels = re.findall(r"(?<!\w)([a-d])\s*[).:\-–=]", value, re.I)
+        # The sheet labels statements by their place on paper, not by their code.
+        if labels and "".join(labels).lower() != "abcd"[: len(items)]:
+            return None
+        if "=" in value:
+            value = re.sub(r"[a-d]\s*=", " ", value, flags=re.I)
+        value = _group_answer(items, value)
+        return read_key(question, value) if value else None
+    if question["kind"] == "TF":
+        key = read_key(question, value.rstrip("."))
+        return key if key in (["true"], ["false"]) else None
+    # "- 3" may be a dash or a sign, and "-3 2. 0,3" holds two answers.
+    if (
+        len(value) > 60
+        or re.match(r"[-–]\s", value)
+        or re.search(r"\s\d{1,3}[.:)]\s", value)
+    ):
+        return None
+    if question["kind"] == "NU":
+        try:
+            number(value)
+        except PaperError:
+            return None
+    return read_key(question, value)
+
+
+def _typed_keys(lines, find):
+    """Take true/false groups and short answers out of an answer section.
+
+    Returns (question, key) pairs and the lines left for the letter table."""
+    found, rest, numbers, grid = [], [], None, {}
+
+    def take(qid, value):
+        question = find(qid)
+        key = _tail_answer(question, value) if question else None
+        if key is not None:
+            found.append((question, key))
+        return key is not None
+
+    for raw in lines:
+        line = raw.replace("**", "").strip()
+        if "|" not in line:
+            numbers = None
+            pieces = re.split(
+                r"(?<=\S)[\s;,]+(?=câu\s*\d{1,3}\s*[.:)])", line, flags=re.I
+            )
+            for piece in pieces:
+                row = re.fullmatch(
+                    r"(?:câu\s*(\d{1,3})\s*[.:)]?|(\d{1,3})\s*[.:)])\s+(\S.*)",
+                    piece,
+                    re.I,
+                )
+                if not row or not take(row[1] or row[2], row[3]):
+                    rest.append(raw if len(pieces) == 1 else piece)
+            continue
+        if re.fullmatch(r"[-:| ]+", line):
+            rest.append(raw)
+            continue
+        cells = [cell.strip() for cell in line.strip("|").split("|")]
+        plain = [re.sub(r"^câu\s*", "", c, flags=re.I).rstrip(".:") for c in cells]
+        if (
+            len(cells) > 1
+            and not cells[0].isdigit()
+            and not re.fullmatch(r"câu\s*\d+\.?", cells[0], re.I)
+            and all(n.isdigit() for n in plain[1:])
+            and (numbers is None or re.match(r"câu|question", cells[0], re.I))
+        ):
+            # Letters belong to the other reader, which needs this row too.
+            numbers = plain[1:] if any(find(n) for n in plain[1:]) else None
+            if numbers is None:
+                rest.append(raw)
+            continue
+        if numbers and len(cells) == len(numbers) + 1:
+            if _is_points_row(cells):
+                continue
+            part = re.fullmatch(r"(?:ý\s*)?([a-d])[).]?", cells[0], re.I)
+            for qid, value in zip(numbers, cells[1:]):
+                if not part:
+                    if not _no_answer(value) and not take(qid, value):
+                        # Letters of a mixed table, or a slip to report.
+                        rest.append(f"Câu {qid}: {value}")
+                    continue
+                answers = grid.setdefault(qid, {})
+                answers[part[1].lower()] = value
+                if len(answers) == 4 and take(
+                    qid, " ".join(answers[x] for x in "abcd")
+                ):
+                    del grid[qid]
+            continue
+        if (
+            len(cells) > 1
+            and plain[0].isdigit()
+            and (len(cells) == 2 or find(plain[0]) and find(plain[0])["kind"] == "TG")
+            and take(plain[0], " ".join(cells[1:]))
+        ):
+            continue
+        rest.append(raw)
+    rest += [
+        f"Câu {qid}: " + ", ".join(f"{k}) {v}" for k, v in answers.items())
+        for qid, answers in grid.items()
+        if not all(_no_answer(v) for v in answers.values())
+    ]
+    return found, rest
+
+
+def _attach_tail(sections, tail, given=None):
+    """Join the answer table and the worked solutions that follow the exam.
+
+    With a list in "given" the tail is a separate answer sheet: it replaces the
+    keys of the exam and each question may be answered once."""
     chunks, solved, current, part = [(None, [])], [], None, None
     solving = False
     for raw in tail:
         line = TAGS.sub("", raw).strip()
         heading = PART_LINE.fullmatch(line) or re.fullmatch(
-            r"phần\s+([a-z0-9_-]+)", line, re.I
+            r"phần\s+([a-z0-9_-]+)(?:\s*\([^()]*\))?", line, re.I
         )
         if heading:
             part = heading[1].casefold()
@@ -429,19 +674,59 @@ def _attach_tail(sections, tail):
         return found[0] if len(found) == 1 else None
 
     def settle(question, value, origin):
+        # A letter names one choice; the key of a numeric question stays a text.
+        letter = isinstance(value, str) and question["kind"] in {"MC", "MA"}
+        key = [value] if letter else value
+        if given is not None:
+            for other, before in given:
+                if other is question and before != key:
+                    raise PaperError(
+                        f"Tệp đáp án ghi câu {question['id']} hai lần khác nhau."
+                    )
+            given.append((question, key))
+            question["key"] = key
+            return
         if not question.get("key"):
-            question["key"] = [value]
-        elif question["key"] != [value]:
-            issue = f"Đáp án trong câu khác {origin} ({value.upper()}). Chọn lại đáp án đúng."
+            question["key"] = key
+        elif question["key"] != key:
+            shown = key_label(question, key)
+            issue = f"Đáp án trong câu khác {origin} ({shown}). Chọn lại đáp án đúng."
             if issue not in question.setdefault("import_issues", []):
                 question["import_issues"].append(issue)
 
+    def several(where, line):
+        """ "5. A, C" on an answer sheet: a question with several right choices."""
+        row = re.fullmatch(
+            r"\W*(?:câu\s*)?(\d{1,3})\s*[.:)|]?\s*([A-H](?:[\s,;]+(?:và\s+)?[A-H])+)\W*",
+            line.replace("**", ""),
+            re.I,
+        )
+        question = row and find(where, row[1], {"MA"})
+        if not question:
+            return False
+        ids = [o["id"] for o in question["options"]]
+        chosen = [ord(x) - 65 for x in re.findall(r"\b[A-H]\b", row[2].upper())]
+        if max(chosen) >= len(ids):
+            return False
+        settle(question, [ids[at] for at in sorted(set(chosen))], "bảng đáp án cuối đề")
+        return True
+
     for where, rows in chunks:
+        typed, rows = _typed_keys(
+            rows, lambda qid: find(where, qid, {"TG", "SA", "NU", "TF"})
+        )
+        for question, key in typed:
+            settle(question, key, "bảng đáp án cuối đề")
         pairs, rest = _key_table(rows)
-        leftovers += rest
+        leftovers += [line for line in rest if not several(where, line)]
         for qid, letter in pairs:
-            question = find(where, qid, {"MC"})
+            question = find(where, qid, {"MC"} if given is None else {"MC", "MA"})
             value = letter.lower()
+            if question and given is not None:
+                # The sheet names a choice by its letter on paper.
+                ids = [o["id"] for o in question["options"]]
+                at = ord(value) - 97
+                value = ids[at] if at < len(ids) else None
             if not question or value not in {o["id"] for o in question["options"]}:
                 unmatched.append(qid + letter)
             else:
@@ -471,7 +756,46 @@ def _attach_tail(sections, tail):
     return warnings, leftovers
 
 
+KEY_PAIRS = r"(?:(?:câu\s*)?\d{1,3}\s*[.:)\-–]?\s*[A-H](?!\w)[ \t,;.|]*){2,}\**[ \t]*$"
+KEY_INLINE = re.compile(
+    r"^[ \t#*]*(?:bảng\s+đáp\s*án|answer\s+key|hướng\s+dẫn\s+chấm)[^:\n|\d]{0,30}:?"
+    rf"\**\s*(?={KEY_PAIRS})",
+    re.I | re.M,
+)
+# "Đáp án: 1B 2A" may also belong to the last question, so it counts as the list
+# of the whole exam only with capital letters and one pair for every question.
+KEY_BARE = re.compile(
+    r"^[ \t#*]*[Đđ](?:áp\s*án|ÁP\s*ÁN)[ \t]*:?\**[ \t]*"
+    r"(?P<pairs>(?:(?:[Cc]âu\s*)?\d{1,3}\s*[.:)\-–]?\s*[A-H](?!\w)[ \t,;.|]*){2,})"
+    r"\**\s*\Z",
+    re.M,
+)
+
+
+def open_key_list(source):
+    """Put an answer list that shares a line with its heading on its own line.
+
+    Left alone it would become part of the last choice, in front of students.
+    """
+    source = KEY_INLINE.sub("BẢNG ĐÁP ÁN\n", source)
+    bare = KEY_BARE.search(source)
+    if bare:
+        asked = [
+            str(int(found[1]))
+            for found in map(
+                lambda line: QUESTION_LINE.match(line.strip()), source.splitlines()
+            )
+            if found
+        ]
+        listed = [str(int(n)) for n in re.findall(r"\d{1,3}", bare["pairs"])]
+        if listed == asked:
+            source = source[: bare.start()] + "BẢNG ĐÁP ÁN\n" + bare["pairs"].strip()
+    return source
+
+
 def parse_plain(source, editing=False):
+    if not editing:
+        source = open_key_list(source)
     sections = []
     section = group = question = target = None
     fenced = False

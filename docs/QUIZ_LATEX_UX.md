@@ -62,7 +62,7 @@ Khi biên dịch project, dùng thư mục chứa tệp chính làm gốc tươn
 | QA · Cập nhật câu thay đổi | 100 câu; câu đầu 9 điểm và tag sửa tay, có câu thêm thủ công; thử sửa nguồn | [Mở đề](http://localhost:8003/quiz/paper/qa_latex_ux_source/edit/) |
 | QA · TikZ dùng lại hình | 20 câu từ đề Python, 10 hình TikZ | [Mở đề](http://localhost:8003/quiz/paper/qa_latex_ux_tikz/edit/) |
 
-Thử cập nhật: mở **Soạn nâng cao → Nguồn LaTeX**, sửa câu đầu rồi đợi đồng bộ/lưu. Nếu có xung đột hoặc bỏ câu, bấm **Xem thay đổi câu hỏi**. Đừng mở đồng thời nhiều cửa sổ sửa cùng đề; kiểm tra phiên bản nháp vẫn ngăn ghi đè thay đổi từ cửa sổ khác.
+Thử cập nhật: mở **Công cụ → Nguồn LaTeX**, sửa câu đầu rồi đợi đồng bộ/lưu. Nếu có xung đột hoặc bỏ câu, bấm **Xem thay đổi câu hỏi**. Đừng mở đồng thời nhiều cửa sổ sửa cùng đề; kiểm tra phiên bản nháp vẫn ngăn ghi đè thay đổi từ cửa sổ khác.
 
 ## Kiểm thử và bằng chứng
 

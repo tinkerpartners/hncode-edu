@@ -14,38 +14,48 @@
   </script>
 {% endblock %}
 {% block workspace_content %}
+  {% set filter_count = (1 if selected_quiz else 0) + (1 if selected_user_id else 0) + (1 if selected_scope else 0) + (1 if catalog.subject else 0) + (1 if catalog.topic else 0) + (1 if catalog.contest else 0) + (1 if catalog.division else 0) %}
+  <nav class="quiz-status-tabs" aria-label="Trạng thái chấm bài">
+    {% for key, label in [('', _('Tất cả')), ('needs_grading', _('Chờ chấm')), ('graded', _('Đã chấm'))] %}
+      <a href="?status={{ key }}&amp;search={{ search|urlencode }}&amp;quiz={{ selected_quiz|urlencode }}&amp;subject={{ catalog.subject|urlencode }}&amp;topic={{ catalog.topic|urlencode }}&amp;contest={{ catalog.contest }}&amp;division={{ catalog.division }}&amp;user={{ selected_user_id }}&amp;scope={{ selected_scope }}{% if selected_scope == 'lesson' and selected_lesson %}&amp;lesson={{ selected_lesson }}{% endif %}"{% if selected_status == key %} aria-current="page"{% endif %}>{{ label }} <span>{{ status_counts[key or 'all'] }}</span></a>
+    {% endfor %}
+  </nav>
   <section class="paper-card quiz-workspace-panel">
-    <form class="quiz-workspace-filters quiz-compact-filters" id="filter-form" method="get">
-      <label>{{ _('Tìm đề') }}<input name="search" type="search" value="{{ search }}" placeholder="Tên đề, kiến thức hoặc thẻ"></label>
-      {{ fields(catalog) }}
-      <label>{{ _("Đề Quiz") }}<select name="quiz" id="search-quiz">
-        <option value="">{{ _("Tất cả đề") }}</option>
-        {% for quiz in quizzes %}<option value="{{ quiz.code }}"{% if selected_quiz == quiz.code %} selected{% endif %}>{{ quiz.title }}</option>{% endfor %}
-      </select></label>
+    <form class="quiz-filter-shell" id="filter-form" method="get">
+      <input type="hidden" name="status" value="{{ selected_status }}">
       {% if selected_scope == 'lesson' and selected_lesson %}<input type="hidden" name="lesson" value="{{ selected_lesson }}">{% endif %}
-      <label>{{ _("Trạng thái") }}<select name="status" id="search-status">
-        <option value="">{{ _("Tất cả") }}</option>
-        <option value="needs_grading"{% if selected_status == 'needs_grading' %} selected{% endif %}>Chờ chấm</option>
-        <option value="graded"{% if selected_status == 'graded' %} selected{% endif %}>Đã chấm</option>
-      </select></label>
-      <details class="quiz-filter-more"{% if selected_user_id or selected_scope %} open{% endif %}><summary>{{ _("Lọc thêm") }}</summary><div class="paper-form-grid paper-expand">
-        <label>{{ _("Người làm") }}<select id="search-user" name="user">
-          <option value=""></option>
-          {% if selected_user_id %}<option value="{{ selected_user_id }}" selected>{{ selected_user }}</option>{% endif %}
-        </select></label>
-        <label>{{ _("Nguồn bài") }}<select name="scope">
-          {% for value, label in [('', 'Tất cả nguồn'), ('practice', _('Luyện tập')), ('lesson', _('Bài học')), ('contest', 'Contest')] %}<option value="{{ value }}"{{ ' selected' if selected_scope == value }}>{{ label }}</option>{% endfor %}
-        </select></label>
-      </div></details>
-      <div class="quiz-filter-actions"><button type="submit" class="paper-primary">{{ _("Lọc bài") }}</button>{% if catalog.active or selected_quiz or selected_user_id or selected_status or selected_scope %}<a class="paper-button" href="{{ url('grading_dashboard') }}">{{ _("Xóa lọc") }}</a>{% endif %}</div>
+      <div class="quiz-filter-bar">
+        <label class="quiz-filter-search"><span class="paper-sr">{{ _('Tìm đề') }}</span><input name="search" type="search" value="{{ search }}" placeholder="Tìm theo tên đề, kiến thức hoặc thẻ…"></label>
+        <button type="submit" class="paper-primary">{{ _("Tìm") }}</button>
+        {% if search or catalog.active or selected_quiz or selected_user_id or selected_status or selected_scope %}<a class="paper-button" href="{{ url('grading_dashboard') }}">{{ _("Xóa lọc") }}</a>{% endif %}
+      </div>
+      <details class="quiz-filter-drawer"{% if filter_count %} open{% endif %}>
+        <summary><i class="fa fa-filter" aria-hidden="true"></i> {{ _("Bộ lọc") }}{% if filter_count %} <span class="quiz-filter-count">{{ filter_count }}</span>{% endif %}</summary>
+        <div class="quiz-workspace-filters quiz-filter-panel">
+          <label>{{ _("Đề Quiz") }}<select name="quiz" id="search-quiz">
+            <option value="">{{ _("Tất cả đề") }}</option>
+            {% for quiz in quizzes %}<option value="{{ quiz.code }}"{% if selected_quiz == quiz.code %} selected{% endif %}>{{ quiz.title }}</option>{% endfor %}
+          </select></label>
+          {{ fields(catalog) }}
+          <label>{{ _("Người làm") }}<select id="search-user" name="user">
+            <option value=""></option>
+            {% if selected_user_id %}<option value="{{ selected_user_id }}" selected>{{ selected_user }}</option>{% endif %}
+          </select></label>
+          <label>{{ _("Nguồn bài") }}<select name="scope">
+            {% for value, label in [('', 'Tất cả nguồn'), ('practice', _('Luyện tập')), ('lesson', _('Bài học')), ('contest', _('Kỳ thi'))] %}<option value="{{ value }}"{{ ' selected' if selected_scope == value }}>{{ label }}</option>{% endfor %}
+          </select></label>
+          <div class="quiz-filter-actions"><button type="submit" class="paper-primary">{{ _("Áp dụng lọc") }}</button></div>
+        </div>
+      </details>
     </form>
+    {% if essays_url %}<div class="quiz-grading-cta"><a class="paper-button paper-primary" href="{{ essays_url }}"><i class="fa fa-check-square" aria-hidden="true"></i> Chấm từng câu cho cả lớp</a></div>{% endif %}
     <div class="quiz-table-wrap" role="region" aria-label="Danh sách bài cần chấm" tabindex="0">
       <table class="quiz-management-table" id="grading-list">
         <thead><tr><th scope="col">{{ _("STT") }}</th><th scope="col">{{ _("Người làm") }}</th><th scope="col">{{ _("Đề và nơi giao") }}</th><th scope="col">{{ _("Nộp lúc") }}</th><th scope="col" class="quiz-table-number">{{ _("Điểm") }}</th><th scope="col">{{ _("Trạng thái") }}</th><th scope="col">{{ _("Thao tác") }}</th></tr></thead>
         <tbody>{% for attempt in attempts %}<tr>
           <td class="quiz-table-index" data-label="{{ _("STT") }}">{{ loop.index + page_obj.start_index() - 1 }}</td>
           <td class="quiz-table-title" data-label="{{ _("Người làm") }}">{{ link_user(attempt.user) }}{% if attempt.user.user.get_full_name() %}<small class="quiz-table-meta">{{ attempt.user.user.get_full_name() }}</small>{% endif %}</td>
-          <td data-label="{{ _("Đề và nơi giao") }}"><strong>{{ attempt.quiz.title }}</strong><small class="quiz-table-meta">{% if attempt.contest_participation_id %}{{ attempt.contest_participation.contest.name }}{% elif attempt.lesson_quiz_id %}{{ attempt.lesson_quiz.lesson.title }}{% else %}{{ _("Luyện tập") }}{% endif %}{% if attempt.quiz.is_sectioned and attempt.paper_session %} · v{{ attempt.paper_session.version.number }}{% endif %}</small></td>
+          <td data-label="{{ _("Đề và nơi giao") }}"><strong>{{ attempt.quiz.title }}</strong><small class="quiz-table-meta">{% if attempt.contest_participation_id %}{{ attempt.contest_participation.contest.name }}{% elif attempt.lesson_quiz_id %}{{ attempt.lesson_quiz.lesson.title }}{% else %}{{ _("Luyện tập") }}{% endif %}{% if attempt.quiz.is_sectioned and attempt.paper_session and attempt.paper_session.version.number > 1 %} · bản {{ attempt.paper_session.version.number }}{% endif %}</small></td>
           <td class="quiz-table-date" data-label="{{ _("Nộp lúc") }}">{{ attempt.end_time|date('d/m/Y H:i') if attempt.end_time else '—' }}</td>
           <td class="quiz-table-number" data-label="{{ _("Điểm") }}">{{ (attempt.score ~ ' / ' ~ attempt.max_score)|replace('.', ',') if not attempt.needs_review and attempt.score is not none else '—' }}</td>
           <td data-label="{{ _("Trạng thái") }}"><span class="paper-chip{{ ' quiz-pending' if attempt.needs_review }}">{{ _('Chờ chấm') if attempt.needs_review else _('Đã chấm') }}</span></td>

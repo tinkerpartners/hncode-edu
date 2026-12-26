@@ -16,7 +16,7 @@
 .quiz-import-selection button { min-height:34px; font-size:.9rem; }
 .quiz-import-review .quiz-import-table { table-layout:auto; }
 .quiz-import-table :is(th,td) { overflow-wrap:anywhere; }
-.quiz-import-review .quiz-import-table th { background:var(--paper-surface) !important; color:var(--paper-ink); }
+.quiz-import-review .quiz-import-table th { background:var(--paper-surface) !important; color:var(--paper-ink) !important; }
 .quiz-import-table .quiz-import-check,.quiz-import-table .quiz-import-index { text-align:center; width:3rem; }
 .quiz-import-table .quiz-import-row-actions { display:flex; flex-wrap:wrap; align-items:center; gap:.35rem; }
 .quiz-import-row-actions button { min-height:34px; font-size:.9rem; }

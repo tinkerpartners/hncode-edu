@@ -78,6 +78,12 @@ from judge.utils.exam_library import (
     mock_paper_for_contest,
 )
 from judge.utils.contest_quizzes import quiz_listing
+from judge.utils.quiz_delivery import (
+    copied_dates_notice,
+    copy_delivery,
+    STRICT_FILES_NOTICE,
+    strict_without_files,
+)
 from judge.models import (
     Contest,
     ContestMoss,
@@ -1160,7 +1166,9 @@ class ContestClone(ContestMixin, TitleMixin, SingleObjectFormView):
 
         Copied: settings, tags, scoreboard viewers, and every ContestProblem
         row (problem or quiz, with order, points and limits). Quizzes are
-        referenced, not duplicated, as Clone Lesson does.
+        referenced, not duplicated, as Clone Lesson does. A sectioned Quiz keeps
+        its version and review rules, without the dates of the source; results
+        published after the source ended start hidden again.
         Not copied: participations, submissions, rankings, private
         contestants, authors/curators/testers (the cloner becomes the only
         author), and the source's group or course links.
@@ -1168,7 +1176,11 @@ class ContestClone(ContestMixin, TitleMixin, SingleObjectFormView):
         """
         tags = list(self.object.tags.all())
         view_contest_scoreboard = list(self.object.view_contest_scoreboard.all())
-        contest_problems = list(self.object.contest_problems.all())
+        contest_problems = list(
+            self.object.contest_problems.select_related("quiz", "paper_delivery")
+        )
+        deliveries = [getattr(row, "paper_delivery", None) for row in contest_problems]
+        source_ended = self.object.ended
 
         contest = deepcopy(self.object)
 
@@ -1212,7 +1224,16 @@ class ContestClone(ContestMixin, TitleMixin, SingleObjectFormView):
         for problem in contest_problems:
             problem.contest = contest
             problem.pk = None
-        ContestProblem.objects.bulk_create(contest_problems)
+            if source_ended and problem.quiz_id and problem.quiz.is_sectioned:
+                problem.is_result_hidden = True
+        copies = ContestProblem.objects.bulk_create(contest_problems)
+        undated = [
+            made
+            for row, source in zip(copies, deliveries)
+            if source and (made := copy_delivery(source, "contest", row))
+        ]
+        if undated:
+            messages.info(self.request, copied_dates_notice(undated))
 
         contest.save()
 
@@ -3106,6 +3127,8 @@ class ContestEdit(LoginRequiredMixin, ContestMixin, TitleMixin, SingleObjectForm
         self.object = form.save()
         maybe_trigger_contest_rescore(form, self.object, True)
         messages.success(self.request, _("Contest saved."))
+        if strict_without_files(self.object):
+            messages.warning(self.request, STRICT_FILES_NOTICE)
         return HttpResponseRedirect(self.get_success_url())
 
     def get_success_url(self):

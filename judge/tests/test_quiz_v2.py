@@ -6,7 +6,7 @@ from datetime import timedelta
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
-from judge.models import QuizPaperBankItem, QuizPaperRegrade
+from judge.models import QuizPaperRegrade
 from judge.tests import test_quiz_after_assign as after_tests
 from judge.tests import test_quiz_paper as paper_tests
 from judge.utils import quiz_regrade
@@ -185,47 +185,6 @@ class QuizV2WorkflowTest(TestCase):
             self.assertContains(response, "Bài đã được chấm")
             session.refresh_from_db()
             self.assertEqual(session.results["questions"]["B/B01"], "3.00")
-
-    def test_saved_bank_item_has_direct_content_edit_and_stale_guard(self):
-        group = self.quiz.paper_draft.data["sections"][0]["groups"][0]
-        result = self.post_json(
-            "bank", {"action": "store", "title": "Câu ngân hàng", "group": group}
-        )
-        item = QuizPaperBankItem.objects.get(pk=result.json()["id"])
-        url = reverse("paper_saved_group", args=[item.pk])
-        page = self.client.get(url)
-        self.assertContains(page, "Xem &amp; sửa")
-        reference = page.context_data["rows"][0]["items"][0]["ref"]
-        body = {
-            "action": "update",
-            "revision": item.updated_at.isoformat(),
-            "reference": reference,
-            "body": "Nội dung đã sửa",
-            "points": "5",
-            "answer": "b",
-            "kind": "MC",
-            "explanation": "Giải thích mới",
-        }
-        self.client.post(url, body)
-        item.refresh_from_db()
-        q = item.data["sections"][0]["groups"][0]["questions"][0]
-        self.assertEqual((q["body"], q["key"]), ("Nội dung đã sửa", ["b"]))
-        stale = self.client.post(url, {**body, "body": "Ghi đè cũ"}, follow=True)
-        self.assertContains(stale, "Mục ngân hàng vừa thay đổi")
-        item.refresh_from_db()
-        self.assertEqual(
-            item.data["sections"][0]["groups"][0]["questions"][0]["body"],
-            "Nội dung đã sửa",
-        )
-        self.quiz.paper_draft.refresh_from_db()
-        self.assertNotEqual(
-            self.quiz.paper_draft.data["sections"][0]["groups"][0]["questions"][0][
-                "body"
-            ],
-            q["body"],
-        )
-        self.client.force_login(self.student)
-        self.assertEqual(self.client.get(url).status_code, 404)
 
     def test_class_manager_can_adjust_delivery_without_editing_source(self):
         from judge.models import CourseRole

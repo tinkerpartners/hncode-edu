@@ -16,6 +16,8 @@ from judge.models import (
     QuizPaperSession,
     QuizPaperVersion,
 )
+from judge.utils.contest_strict import is_strict_live
+from judge.utils.quiz_grading import notify_graders_for_essay
 from judge.utils.quiz_paper import PaperError, questions, score, make_layout
 from judge.utils.quiz_rules import (
     attempt_limit,
@@ -53,7 +55,7 @@ def start_session(quiz, participation=None, *, delivery=None, profile=None):
             or participation.is_disqualified
             or not start <= current < participation.end_time
         ):
-            raise PaperError("Ca thi không mở cho lượt làm này.")
+            raise PaperError("Kỳ thi không mở cho lượt làm này.")
         profile = participation.user
         deadline = participation.end_time
         maximum = delivery.contest.max_submissions if delivery else 1
@@ -86,7 +88,7 @@ def start_session(quiz, participation=None, *, delivery=None, profile=None):
         else QuizPaperVersion.objects.filter(quiz=quiz).first()
     )
     if version is None:
-        raise PaperError("Đề chưa được phát hành.")
+        raise PaperError("Đề chưa sẵn sàng.")
     if delivery and participation:
         if delivery.time_limit:
             limit = current + timedelta(minutes=delivery.time_limit)
@@ -139,10 +141,62 @@ def grade_answers(data, answers, previous, manual=None):
     return results, {sid: str(mark) for sid, mark in subtotal.items()}, pending
 
 
+def takes_files(session):
+    """The file dialog counts as leaving a strict contest, which may lock it."""
+    return not is_strict_live(session.attempt.contest_participation)
+
+
+def essay_files(session):
+    """Handed-in photos by question, without reading their content."""
+    found = {}
+    for item in session.answer_files.defer("content"):
+        found.setdefault(item.question, []).append(item)
+    return found
+
+
+def answered(session, data=None):
+    """The answers to grade: an essay handed in as photos alone is not blank."""
+    data = data or session.version.data
+    if not any(q["kind"] == "ES" and q.get("files") for _, _, q in questions(data)):
+        return session.answers
+    photos = session.answer_files.order_by().values_list("question", flat=True)
+    return {**{qid: "[ảnh bài làm]" for qid in photos}, **session.answers}
+
+
+def mark_essays(pk, revision, grades, comments, grader):
+    """Save marks given by a teacher, unless somebody graded in the meantime.
+
+    Call it inside a transaction, after checking that the grader may do so."""
+    current = QuizPaperSession.objects.select_for_update().get(pk=pk)
+    if revision != str(current.revision):
+        raise PaperError(
+            "Bài đã được chấm hoặc chấm lại ở một cửa sổ khác. "
+            "Điểm mới nhất được hiển thị bên dưới; kiểm tra trước khi lưu lại."
+        )
+    previous = dict(current.results.get("questions", {}))
+    grade_session(current, grades)
+    current.results.setdefault("comments", {}).update(comments)
+    log = current.results.setdefault("grading_log", [])
+    log.append(
+        {
+            "user": grader.pk,
+            "at": timezone.now().isoformat(),
+            "before": previous,
+            "after": current.results["questions"],
+        }
+    )
+    current.results["grading_log"] = log[-100:]
+    current.revision += 1
+    current.attempt.save(update_fields=["score"])
+    current.save(update_fields=["pending", "results", "revision", "updated_at"])
+    sync_attempt_score(current.attempt)
+    return current
+
+
 def grade_session(session, manual=None):
     results, sections, pending = grade_answers(
         session.version.data,
-        session.answers,
+        answered(session),
         session.results.get("questions", {}),
         manual,
     )
@@ -184,6 +238,8 @@ def finalize_locked(session, now):
         ]
     )
     sync_attempt_score(attempt)
+    if session.pending:
+        transaction.on_commit(lambda: notify_graders_for_essay(attempt), robust=True)
 
 
 def sync_attempt_score(attempt):

@@ -17,7 +17,7 @@
     });
   });
 </script>{% endblock %}
-{% block workspace_actions %}{% if can_create %}<div class="paper-inline"><button type="button" id="paper-new-open"><i class="fa fa-pencil" aria-hidden="true"></i> {{ _("Soạn đề trực tiếp") }}</button><a class="paper-button paper-primary" href="{{ url('paper_upload') }}"><i class="fa fa-upload" aria-hidden="true"></i> {{ _("Nhập đề") }}</a></div>{% endif %}{% endblock %}
+{% block workspace_actions %}{% if can_create %}<div class="paper-inline"><button type="button" id="paper-new-open"><i class="fa fa-pencil" aria-hidden="true"></i> {{ _("Soạn đề trực tiếp") }}</button><a class="paper-button paper-primary" href="{{ url('paper_upload') }}{{ '?lesson=%d'|format(for_lesson.pk) if for_lesson }}"><i class="fa fa-upload" aria-hidden="true"></i> {{ _("Nhập đề") }}</a></div>{% endif %}{% endblock %}
 {% block workspace_content %}
   {% if can_create %}
     <dialog class="paper-dialog" id="paper-new-dialog" aria-labelledby="paper-new-title"{% if request.method == 'POST' or copy_from %} data-open="1"{% endif %}>
@@ -36,18 +36,51 @@
       </form>
     </dialog>
   {% endif %}
+  {% if for_lesson %}<p class="paper-card" role="status">Chọn đề có sẵn, soạn hoặc nhập đề mới để giao vào bài học <a href="{{ for_lesson.get_absolute_url() }}"><strong>{{ for_lesson.title }}</strong></a>. {{ 'Bài học này được chọn sẵn ở bước Giao bài.' if for_lesson.is_visible else 'Bài học đang ẩn, cần bật hiển thị trước khi giao.' }}</p>{% endif %}
+  {% set filter_count = (1 if catalog.subject else 0) + (1 if catalog.topic else 0) + (1 if catalog.contest else 0) + (1 if catalog.division else 0) + (1 if sort and sort != 'newest' else 0) %}
+  {% set empty_library = totals.all == 0 and totals.archived == 0 and not search and not kind and not catalog.active %}
+  {% if empty_library and can_create %}
+    <section class="paper-card quiz-onboarding" aria-label="Bắt đầu tạo đề Quiz">
+      <h2>Bắt đầu với Kho đề Quiz</h2>
+      <p class="pe-meta">Chỉ 3 bước để đưa đề vào bài học hoặc kỳ thi:</p>
+      <ol class="quiz-onboarding-steps">
+        <li>
+          <strong>1. Nhập hoặc soạn đề</strong>
+          <p>Tải tệp Word, PDF, Markdown, LaTeX có sẵn hoặc soạn trực tiếp từng câu.</p>
+          <div class="paper-inline"><a class="paper-button paper-primary" href="{{ url('paper_upload') }}{{ '?lesson=%d'|format(for_lesson.pk) if for_lesson }}"><i class="fa fa-upload" aria-hidden="true"></i> {{ _("Nhập đề") }}</a><button type="button" onclick="document.getElementById('paper-new-open')?.click()"><i class="fa fa-pencil" aria-hidden="true"></i> {{ _("Soạn đề trực tiếp") }}</button></div>
+        </li>
+        <li>
+          <strong>2. Rà câu hỏi và đáp án</strong>
+          <p>Kiểm tra nhanh nội dung, công thức, thang điểm và cách chấm từng câu.</p>
+        </li>
+        <li>
+          <strong>3. Giao bài</strong>
+          <p>Giao cho một hay nhiều bài học, hoặc cho kỳ thi. Điểm bài học vào sổ điểm của khóa.</p>
+        </li>
+      </ol>
+    </section>
+  {% else %}
   <nav class="quiz-status-tabs" aria-label="Trạng thái đề">
     {% for key, label in [('', _('Tất cả')), ('draft', _('Bản nháp')), ('ready', _('Sẵn sàng')), ('assigned', _('Đã giao')), ('archived', _('Lưu trữ'))] %}
-      <a href="?status={{ key }}&amp;q={{ search|urlencode }}&amp;subject={{ subject|urlencode }}&amp;topic={{ catalog.topic|urlencode }}&amp;contest={{ catalog.contest }}&amp;division={{ catalog.division }}&amp;kind={{ kind|urlencode }}&amp;sort={{ sort }}"{% if status == key %} aria-current="page"{% endif %}>{{ label }} <span>{{ totals[key or 'all'] }}</span></a>
+      <a href="?status={{ key }}&amp;q={{ search|urlencode }}&amp;subject={{ subject|urlencode }}&amp;topic={{ catalog.topic|urlencode }}&amp;contest={{ catalog.contest }}&amp;division={{ catalog.division }}&amp;kind={{ kind|urlencode }}&amp;sort={{ sort }}{{ '&amp;lesson=%d'|safe|format(for_lesson.pk) if for_lesson }}"{% if status == key %} aria-current="page"{% endif %}>{{ label }} <span>{{ totals[key or 'all'] }}</span></a>
     {% endfor %}
   </nav>
   <section class="paper-card quiz-workspace-panel quiz-library-panel">
-    <form class="quiz-workspace-filters" method="get">
-      <label>{{ _("Tìm trong Kho đề") }}<input id="paper-search" name="q" type="search" value="{{ search }}" placeholder="Tên, kiến thức hoặc thẻ"></label>
-      {{ fields(catalog) }}
-      <input type="hidden" name="status" value="{{ status }}"><input type="hidden" name="kind" value="{{ kind }}">
-      <label>{{ _("Sắp xếp") }}<select name="sort">{% for key, label in [('newest', _('Mới nhất')), ('oldest', _('Cũ nhất')), ('title', 'Tên đề A–Z')] %}<option value="{{ key }}"{{ ' selected' if sort == key }}>{{ label }}</option>{% endfor %}</select></label>
-      <div class="quiz-filter-actions"><button type="submit" class="paper-primary">{{ _("Lọc") }}</button>{% if search or kind or catalog.active %}<a class="paper-button" href="{{ url('paper_library') }}?status={{ status }}">{{ _("Xóa lọc") }}</a>{% endif %}</div>
+    <form class="quiz-filter-shell" method="get">
+      <input type="hidden" name="status" value="{{ status }}"><input type="hidden" name="kind" value="{{ kind }}">{% if for_lesson %}<input type="hidden" name="lesson" value="{{ for_lesson.pk }}">{% endif %}
+      <div class="quiz-filter-bar">
+        <label class="quiz-filter-search"><span class="paper-sr">{{ _("Tìm trong Kho đề") }}</span><input id="paper-search" name="q" type="search" value="{{ search }}" placeholder="Tìm đề theo tên, kiến thức hoặc thẻ…"></label>
+        <button type="submit" class="paper-primary">{{ _("Tìm") }}</button>
+        {% if search or kind or catalog.active or (sort and sort != 'newest') %}<a class="paper-button" href="{{ url('paper_library') }}?status={{ status }}{{ '&amp;lesson=%d'|safe|format(for_lesson.pk) if for_lesson }}">{{ _("Xóa lọc") }}</a>{% endif %}
+      </div>
+      <details class="quiz-filter-drawer"{% if filter_count %} open{% endif %}>
+        <summary><i class="fa fa-filter" aria-hidden="true"></i> {{ _("Bộ lọc") }}{% if filter_count %} <span class="quiz-filter-count">{{ filter_count }}</span>{% endif %}</summary>
+        <div class="quiz-workspace-filters quiz-filter-panel">
+          {{ fields(catalog) }}
+          <label>{{ _("Sắp xếp") }}<select name="sort">{% for key, label in [('newest', _('Mới nhất')), ('oldest', _('Cũ nhất')), ('title', 'Tên đề A–Z')] %}<option value="{{ key }}"{{ ' selected' if sort == key }}>{{ label }}</option>{% endfor %}</select></label>
+          <div class="quiz-filter-actions"><button type="submit" class="paper-primary">{{ _("Áp dụng lọc") }}</button></div>
+        </div>
+      </details>
     </form>
     <p class="quiz-table-summary">{{ page_obj.paginator.count }} đề{% if page_obj.paginator.count %} · Hiển thị {{ page_obj.start_index() }}–{{ page_obj.end_index() }}{% endif %}<span>Số câu và điểm theo bản đang soạn</span></p>
     <div class="quiz-table-wrap" role="region" aria-label="Danh sách đề Quiz" tabindex="0">
@@ -60,14 +93,14 @@
               <td class="quiz-table-index" data-label="{{ _("STT") }}">{{ loop.index + page_obj.start_index() - 1 }}</td>
               <td class="quiz-table-title" data-label="{{ _("Đề") }}"><a class="quiz-workspace-name" title="{{ q.title }}" href="{{ url('quiz_edit', q.code) }}">{{ q.title }}</a>{% if q.subject or q.topic %}<small class="quiz-table-meta">{{ [q.subject, q.topic]|select|join(' · ') }}</small>{% endif %}</td>
               <td class="quiz-table-number" data-label="{{ _("Câu / Điểm") }}"><strong>{{ q.question_count }}</strong> câu<small class="quiz-table-meta">{{ (q.max_points ~ '')|replace('.', ',') }} điểm</small></td>
-              <td data-label="{{ _("Trạng thái") }}"><span class="paper-chip">{{ _('Lưu trữ') if q.is_archived else (_('Đã giao') if q.delivery_count else (_('Sẵn sàng') if q.published_number else _('Bản nháp'))) if q.is_sectioned else (_('Công khai') if q.is_public else _('Riêng tư')) }}</span>{% if q.published_number %}<small class="quiz-table-meta">v{{ q.published_number }}{% if q.delivery_count %} · {{ q.delivery_count }} nơi giao{% endif %}</small>{% endif %}</td>
+              <td data-label="{{ _("Trạng thái") }}"><span class="paper-chip">{{ _('Lưu trữ') if q.is_archived else (_('Đã giao') if q.delivery_count else (_('Sẵn sàng') if q.published_number else _('Bản nháp'))) if q.is_sectioned else (_('Công khai') if q.is_public else _('Riêng tư')) }}</span>{% if q.delivery_count or (q.published_number and q.published_number > 1) %}<small class="quiz-table-meta">{% if q.published_number and q.published_number > 1 %}bản {{ q.published_number }}{% if q.delivery_count %} · {% endif %}{% endif %}{% if q.delivery_count %}{{ q.delivery_count }} nơi giao{% endif %}</small>{% endif %}</td>
               <td class="quiz-table-date" data-label="{{ _("Ngày tạo") }}">{{ q.created_at|date('d/m/Y') }}</td>
               <td class="quiz-table-actions" data-label="{{ _("Thao tác") }}"><div class="quiz-row-actions">
-                {% set ready = q.is_sectioned and q.published_number and not q.is_archived %}<a class="paper-button" href="{{ url('quiz_edit', q.code) }}{{ '#paper-assignments' if ready }}">{{ _('Giao bài') if ready else _('Sửa') }}</a>
+                {% set ready = q.is_sectioned and q.published_number and not q.is_archived %}{% set edit_url = url('paper_edit', q.code) ~ '?lesson=' ~ for_lesson.pk if for_lesson and q.is_sectioned else url('quiz_edit', q.code) %}<a class="paper-button" href="{{ edit_url }}{{ '#paper-assignments' if ready }}">{{ _('Giao bài') if ready else _('Sửa') }}</a>
                 {% if q.is_sectioned or q.has_attempts %}<details class="pe-menu pe-menu-end"><summary aria-label="Thao tác khác với {{ q.title }}">⋯</summary><div class="pe-menu-list">
-                  {% if q.is_sectioned %}<a class="paper-button" href="{{ url('quiz_edit', q.code) }}{{ '#paper-assignments' if not ready }}">{{ _('Sửa') if ready else _('Giao bài') }}</a>{% endif %}
+                  {% if q.is_sectioned %}<a class="paper-button" href="{{ edit_url }}{{ '#paper-assignments' if not ready }}">{{ _('Sửa') if ready else _('Giao bài') }}</a>{% endif %}
                   {% if q.has_submissions %}<a class="paper-button" href="{{ url('grading_dashboard') }}?quiz={{ q.code|urlencode }}">Chấm / Xem bài</a>{% endif %}
-                  {% if q.is_sectioned %}<a class="paper-button" href="{{ url('paper_library') }}?copy={{ q.code|urlencode }}">{{ _("Sao chép") }}</a>
+                  {% if q.is_sectioned %}<a class="paper-button" href="{{ url('paper_library') }}?copy={{ q.code|urlencode }}{{ '&amp;lesson=%d'|safe|format(for_lesson.pk) if for_lesson }}">{{ _("Sao chép") }}</a>
                     <form method="post" class="pe-menu-form">{% csrf_token %}<input type="hidden" name="code" value="{{ q.code }}">
                       <button type="submit" name="action" value="{{ 'restore' if q.is_archived else 'archive' }}"{% if not q.is_archived %} data-confirm="Lưu trữ chỉ ẩn đề khỏi kho quản lý. Các lần giao vẫn hoạt động; dùng Ngừng giao nếu muốn đóng bài."{% endif %}>{{ _('Khôi phục') if q.is_archived else _('Lưu trữ') }}</button>
                       {% if not q.has_attempts and not q.delivery_count %}<button type="submit" name="action" value="delete" class="paper-danger" data-confirm="Xóa vĩnh viễn đề “{{ q.title }}”?">{{ _("Xóa") }}</button>{% endif %}
@@ -75,11 +108,12 @@
                 </div></details>{% endif %}
               </div></td>
             </tr>
-          {% else %}<tr><td colspan="6" class="quiz-empty">Không có đề phù hợp. Có thể nhập đề hoặc tạo đề mới.</td></tr>{% endfor %}
+          {% else %}<tr><td colspan="6" class="quiz-empty">Không có đề phù hợp.{% if can_create %} Có thể nhập đề hoặc tạo đề mới.{% endif %}</td></tr>{% endfor %}
         </tbody>
       </table>
     </div>
     {% set page_prefix = catalog_page_prefix %}
     {% include "quiz/workspace-pagination.html" %}
   </section>
+  {% endif %}
 {% endblock %}

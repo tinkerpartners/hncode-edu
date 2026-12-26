@@ -8,7 +8,7 @@ from judge.utils.quiz_paper import (
     normalize_question,
     quiz_labels,
 )
-from judge.utils.quiz_paper_import import format_key, set_answer_key
+from judge.utils.quiz_paper_import import format_key, key_label, set_answer_key
 
 
 def review_rows(paper, defaults):
@@ -65,6 +65,7 @@ def review_rows(paper, defaults):
                     "import_issues": question.get("import_issues", []),
                     "points": question.get("points", "1"),
                     "key_text": format_key(question),
+                    "key_shown": key_label(question),
                     "options": question.get("options", []),
                     "targets": question.get("targets", []),
                     "error": "",

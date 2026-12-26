@@ -1,6 +1,7 @@
 from bs4 import BeautifulSoup
 from django.test import SimpleTestCase
 
+from judge.utils.quiz_paper import make_layout
 from judge.views.quiz_paper import _inline_blanks
 
 
@@ -35,3 +36,17 @@ class AnswerLayoutTest(SimpleTestCase):
             result, inline = _inline_blanks(html, 2, [])
             self.assertFalse(inline)
             self.assertEqual(result, html)
+
+
+class OrderLayoutTest(SimpleTestCase):
+    def test_an_order_question_never_starts_solved(self):
+        items = [{"id": x, "text": x} for x in "abc"]
+        question = {"id": "1", "kind": "OR", "fixed": False, "options": items}
+        question["key"] = list("abc")
+        group = {"id": "g", "fixed": False, "questions": [question]}
+        section = {"id": "I", "shuffle": False, "shuffle_choices": False}
+        data = {"sections": [{**section, "groups": [group]}]}
+        for seed in range(60):
+            shown = make_layout(data, seed)["I"]["variants"]["1"]["options"]
+            self.assertEqual(sorted(shown), list("abc"))
+            self.assertNotEqual(shown, list("abc"))

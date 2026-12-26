@@ -8,7 +8,9 @@
     const types = JSON.parse(byId('paper-kinds').textContent);
     const csrf = byId('paper-csrf').querySelector('[name=csrfmiddlewaretoken]').value;
     const status = byId('paper-status');
-    let revision = Number(root.dataset.revision);
+    // The same editor writes one item of the question bank: a question or a cluster.
+    const desk = root.dataset.desk !== undefined;
+    let revision = desk ? root.dataset.revision : Number(root.dataset.revision);
     let dirty = false;
     let generation = 0;
     let busy = false;
@@ -85,6 +87,8 @@
     function message(text, error = false) {
         status.textContent = text;
         status.classList.toggle('paper-error', error);
+        // Saving is automatic; the button appears only when it needs the teacher.
+        byId('paper-save-retry').hidden = desk || !(error && dirty);
     }
 
     function updateTotals() {
@@ -103,8 +107,13 @@
         }
         const tabCount = byId('paper-tab-count');
         if (tabCount) tabCount.textContent = count;
-        byId('paper-totals').textContent = data.sections.length + ' phần · ' + count + ' câu · ' + (total / 100).toLocaleString('vi-VN', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' điểm';
-        byId('paper-builder-check').hidden = !issues.length && !onlyIssues;
+        byId('paper-totals').textContent = (desk ? '' : data.sections.length + ' phần · ') + count + ' câu · ' + (total / 100).toLocaleString('vi-VN', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' điểm';
+        byId('paper-builder-check').hidden = desk || (!issues.length && !onlyIssues);
+        if (desk) {
+            const cluster = data.sections[0]?.groups[0];
+            byId('paper-desk-more').hidden = !cluster || (!cluster.prompt && !cluster.audio && count < 2);
+            byId('paper-outline').hidden = count < 2;
+        }
         byId('paper-open-issue').textContent = onlyIssues ? 'Hiện tất cả câu' : 'Cần rà: ' + issues.length + ' câu';
         byId('paper-open-issue').setAttribute('aria-pressed', onlyIssues);
         refreshOutline();
@@ -112,9 +121,16 @@
         if (note && editing && !editing.questions) note.textContent = scoringNote(editing);
     }
 
+    const blankNumbers = text => [...String(text || '').matchAll(/\[\[([0-9]{1,2})\]\]/g)].map(match => Number(match[1]));
+
     function questionIssue(q) {
         if (q.import_issues?.length) return 'cần rà nội dung chuyển đổi';
         if (!String(q.body || '').trim()) return 'chưa có nội dung';
+        const marks = q.kind === 'FB' ? blankNumbers(q.body) : [];
+        if (marks.length && Array.isArray(q.key) && q.key.length &&
+            (new Set(marks).size !== marks.length || marks.length !== q.key.length || Math.max(...marks) !== marks.length)) {
+            return 'có số ô trống chưa khớp với đáp án: mỗi ô [[1]], [[2]]… chỉ dùng một lần, đánh số liền nhau';
+        }
         if (q.kind !== 'ES' && (q.key == null || q.key === '' ||
             (Array.isArray(q.key) && (!q.key.length || q.key.some(k => Array.isArray(k) && !k.length))))) return 'chưa đủ đáp án';
         if (['MC', 'MA', 'TG', 'MT', 'OR'].includes(q.kind) &&
@@ -206,6 +222,8 @@
         previewTimer = setTimeout(refreshPreview, 220);
         clearTimeout(autosave);
         if (saveBlocked) return;
+        // A bank item is saved when its writer says so, never half written.
+        if (desk) { message('Có thay đổi chưa lưu'); return; }
         message('Đang soạn…');
         autosave = setTimeout(() => save('save', true), 1800);
     }
@@ -220,12 +238,12 @@
         const index = section.groups.flatMap(g => g.questions);
         let number = index.length + 1;
         while (index.some(q => q.id === String(number))) number++;
-        return {id: String(number), kind, points: index.at(-1)?.points || '1', body: '', key: undefined, options: initialOptions(kind)};
+        return {id: String(number), kind, points: index.at(-1)?.points || '1', body: '', key: kind === 'OR' ? initialOptions(kind).map(option => option.id) : undefined, options: initialOptions(kind), ...(kind === 'MT' && {targets: initialOptions(kind)})};
     }
 
     function initialOptions(kind) {
-        const ids = ['MC', 'MA', 'TG'].includes(kind) ? ['a', 'b', 'c', 'd'] : [];
-        return ids.map(id => ({id, text: ''}));
+        const ids = {MC: 'abcd', MA: 'abcd', TG: 'abcd', OR: 'abc', MT: 'ab'}[kind] || '';
+        return [...ids].map(id => ({id, text: ''}));
     }
 
     function newGroup(section, questions) {
@@ -543,9 +561,14 @@
         tool('B', 'Đậm (Ctrl+B)', () => wrapText('**', '**', 'đậm'), 'pe-b');
         tool('I', 'Nghiêng (Ctrl+I)', () => wrapText('*', '*', 'nghiêng'), 'pe-i');
         tool('U', 'Gạch chân (Ctrl+U)', () => wrapText('<u>', '</u>', 'gạch chân'), 'pe-u');
-        tool('Danh sách', 'Danh sách', () => wrapText('\n- ', '', 'mục'));
-        tool('Bảng', 'Chèn bảng', () => wrapText('\n\n| Cột 1 | Cột 2 |\n|---|---|\n| ', ' | 2 |\n\n', '1'));
-        tool('Ảnh', 'Chèn ảnh', () => take.click());
+        const insert = menu('Chèn ảnh, bảng hoặc danh sách', [
+            ['Ảnh', () => take.click()],
+            ['Bảng', () => wrapText('\n\n| Cột 1 | Cột 2 |\n|---|---|\n| ', ' | 2 |\n\n', '1')],
+            ['Danh sách', () => wrapText('\n- ', '', 'mục')],
+        ]);
+        insert.firstChild.textContent = 'Chèn';
+        insert.addEventListener('mousedown', event => event.preventDefault());
+        bar.append(insert);
         // Everything for maths stays folded until it is asked for.
         const tools = element('div', null, 'qm-tools');
         tools.id = 'paper-math-tools';
@@ -719,6 +742,8 @@
         return wrapper;
     }
 
+    const matchName = (option, index) => String.fromCharCode(65 + index) + (option.text.trim() ? ' · ' + firstLine(option.text).slice(0, 40) : '');
+
     function editOptions(q, field) {
         const target = field === 'targets';
         const entries = q[field] ||= [];
@@ -736,6 +761,7 @@
             const id = [...'abcdefghijklmnopqrstuvwxyz'].find(letter => !entries.some(opt => opt.id === letter));
             const item = {id, text};
             entries.splice(at, 0, item);
+            if (sorted) storeOrder();
             return item;
         };
         const focusOn = item => requestAnimationFrame(() => [...byId('paper-pane').querySelectorAll('textarea')].find(t => t.pePart === item)?.focus());
@@ -772,7 +798,11 @@
             text.maxLength = 4000;
             text.value = item.text;
             text.setAttribute('aria-label', (target ? 'Đích ' : 'Mục ') + label);
-            text.addEventListener('input', () => { item.text = text.value; mark(); });
+            text.addEventListener('input', () => {
+                item.text = text.value;
+                if (target) for (const option of byId('paper-pane').querySelectorAll('.pe-match option')) if (option.value === item.id) option.textContent = matchName(item, index);
+                mark();
+            });
             watchField(text, item);
             acceptImages(text, value => { item.text = value; mark(); });
             text.addEventListener('keydown', event => {
@@ -818,10 +848,12 @@
                 row.append(truth);
             }
             if (!target && q.kind === 'MT') {
-                row.append(answerSelect('Ghép với', q.key?.[item.id], (q.targets || []).map((opt, i) => [opt.id, 'Đích ' + String.fromCharCode(65 + i)]), value => {
+                const match = answerSelect('Ghép với', q.key?.[item.id], (q.targets || []).map((opt, i) => [opt.id, matchName(opt, i)]), value => {
                     q.key ||= {};
                     if (value) q.key[item.id] = value; else delete q.key[item.id];
-                }));
+                });
+                match.classList.add('pe-match');
+                row.append(match);
             }
             if (q.kind === 'OR') row.append(orderActions(entries, item, label, storeOrder));
             const drop = action('×', () => remove(item), 'paper-quiet paper-danger');
@@ -830,7 +862,7 @@
             row.append(drop);
             holder.append(row);
         });
-        if (entries.length < limit) holder.append(action(target ? '+ Mục ghép' : '+ Phương án', () => {
+        if (entries.length < limit) holder.append(action(target ? '+ Mục bên phải' : {MT: '+ Mục bên trái', OR: '+ Mục', TG: '+ Mệnh đề'}[q.kind] || '+ Phương án', () => {
             const item = add();
             renderAgain();
             focusOn(item);
@@ -844,19 +876,33 @@
 
     function editBlanks(q, body) {
         const holder = element('fieldset', null, 'paper-choice-editor');
-        holder.append(element('legend', 'Đáp án theo từng ô trống'));
-        const ids = [...(q.body || '').matchAll(/\[\[([0-9]{1,2})\]\]/g)].map(match => Number(match[1]));
-        const count = Math.min(20, Math.max(1, q.key?.length || 0, ...ids));
-        for (let i = 0; i < count; i++) {
-            holder.append(input('Ô ' + (i + 1), q.key?.[i]?.join(' / '), value => {
-                q.key ||= [];
-                for (let j = q.key.length; j < count; j++) q.key.push([]);
-                q.key[i] = value.split(/\s+\/\s+/).map(v => v.trim()).filter(Boolean);
-            }, {placeholder:'Cách viết tương đương, ví dụ Hà Nội / Hanoi'}));
-        }
-        if (count < 20 || !ids.length) holder.append(action('Chèn ô vào nội dung', () => {
-            const field = body.querySelector('textarea');
-            const existing = [...field.value.matchAll(/\[\[([0-9]{1,2})\]\]/g)].map(match => Number(match[1]));
+        const field = body.querySelector('textarea');
+        const last = () => Math.max(0, ...blankNumbers(field.value).filter(id => id <= 20));
+        let shown = 0;
+        // The answers follow the blanks of the text; one already filled in is never dropped silently.
+        const draw = () => {
+            const wanted = last();
+            if (wanted && Array.isArray(q.key)) while (q.key.length > wanted && !q.key.at(-1).length) q.key.pop();
+            const count = Math.min(20, Math.max(1, Array.isArray(q.key) ? q.key.length : 0, wanted));
+            shown = wanted;
+            holder.replaceChildren(element('legend', 'Đáp án theo từng ô trống'));
+            for (let i = 0; i < count; i++) {
+                const row = input('Ô ' + (i + 1), q.key?.[i]?.join(' / '), value => {
+                    q.key ||= [];
+                    for (let j = q.key.length; j < count; j++) q.key.push([]);
+                    q.key[i] = value.split(/\s+\/\s+/).map(v => v.trim()).filter(Boolean);
+                }, {placeholder:'Cách viết tương đương, ví dụ Hà Nội / Hanoi'});
+                holder.append(row);
+                if (wanted && i >= wanted) holder.append(action('Bỏ đáp án ô ' + (i + 1) + ', nội dung không còn ô này', () => {
+                    q.key.splice(i, 1);
+                    mark();
+                    draw();
+                }, 'paper-quiet paper-danger'));
+            }
+            if (count < 20) holder.append(insert);
+        };
+        const insert = action('Chèn ô vào nội dung', () => {
+            const existing = blankNumbers(field.value);
             const id = Math.max(0, ...existing) + 1;
             if (id > 20) return;
             field.setRangeText('[[' + id + ']]', field.selectionStart, field.selectionEnd, 'end');
@@ -866,7 +912,9 @@
                 while (q.key.length < id) q.key.push([]);
             }
             renderAgain();
-        }));
+        });
+        field.addEventListener('input', () => { if (last() !== shown) draw(); });
+        draw();
         return holder;
     }
 
@@ -876,11 +924,13 @@
         summary.setAttribute('aria-label', label);
         const list = element('div', null, 'pe-menu-list');
         for (const [caption, handler, options = {}] of entries) {
+            if (options.hidden) continue;
             const item = action(caption, () => { box.open = false; handler(); }, 'paper-quiet' + (options.danger ? ' paper-danger' : ''));
             item.disabled = Boolean(options.disabled);
             list.append(item);
         }
         box.append(summary, list);
+        box.hidden = !list.childElementCount;
         return box;
     }
 
@@ -1009,19 +1059,20 @@
         const head = element('header');
         const [items, item] = lane(section, group, q);
         const at = items.indexOf(item);
+        const single = desk && group.questions.length === 1;
         const meta = element('span', types[q.kind] + ' · ' + String(q.points).replace('.', ',') + ' điểm', 'pe-meta');
         head.append(element('strong', 'Câu ' + number, 'pe-badge'), meta);
         if (issue) head.append(element('span', issue, 'pe-issue'));
-        const tools = element('div', null, 'pe-tools');
+        const tools = element('div', null, 'pe-tools pe-quiet-tools');
         const edit = action(gettext('Sửa'), () => openQuestion(q));
         edit.setAttribute('aria-label', 'Sửa câu ' + number);
         tools.append(edit, menu('Thao tác khác với câu ' + number, [
-            ['Đưa lên', () => move(items, item, -1), {disabled: at <= 0}],
-            ['Đưa xuống', () => move(items, item, 1), {disabled: at >= items.length - 1}],
-            ['Nhân bản', () => duplicate(q)],
-            ['Thêm câu sau', () => addAfter(q)],
-            ['Lưu vào ngân hàng', () => storeGroup(group)],
-            ['Xóa câu', () => removeQuestion(section, group, q), {danger: true}],
+            ['Đưa lên', () => move(items, item, -1), {disabled: at <= 0, hidden: single}],
+            ['Đưa xuống', () => move(items, item, 1), {disabled: at >= items.length - 1, hidden: single}],
+            ['Nhân bản', () => duplicate(q), {hidden: soleItem(group)}],
+            ['Thêm câu sau', () => addAfter(q), {hidden: soleItem(group)}],
+            ['Lưu vào ngân hàng', () => storeGroup(group), {hidden: desk}],
+            ['Xóa câu', () => removeQuestion(section, group, q), {danger: true, hidden: single}],
         ]));
         head.append(tools);
         const summary = paint(element('div', null, 'pe-compact-summary'), String(q.body || '').split(/\n\s*\n/)[0] || 'Chưa có nội dung');
@@ -1047,6 +1098,16 @@
                 list.append(row);
             });
             card.append(list);
+            if (q.kind === 'MT' && q.targets?.length) {
+                card.append(element('p', 'Mục bên phải', 'pe-meta'));
+                const right = element('ol', null, 'pe-options');
+                q.targets.forEach((option, index) => {
+                    const row = element('li');
+                    row.append(element('b', String.fromCharCode(65 + index)), paint(element('div'), option.text || '…', option, 'text'));
+                    right.append(spot(row, q, option));
+                });
+                card.append(right);
+            }
         } else if (q.kind !== 'ES' && !hideKeys) {
             card.append(element('p', 'Đáp án: ' + (answerLine(q) || 'chưa có'), 'pe-answer'));
         }
@@ -1074,6 +1135,9 @@
             : 'Không phân biệt hoa/thường; số 2,5 và 2.50 được coi là tương đương.';
         if (q.kind === 'NU') return 'Đáp số được kiểm tra theo sai số và số chữ số thập phân đã thiết lập.';
         if (q.kind === 'ES') return 'Giáo viên chấm và nhận xét sau khi học sinh nộp.';
+        if (q.kind === 'MA' && q.rule === 'partial_credit') return 'Điểm theo tỉ lệ phương án đúng đã chọn, trừ theo tỉ lệ phương án sai đã chọn, thấp nhất là 0.';
+        if (q.kind === 'MA' && q.rule === 'right_minus_wrong') return 'Mỗi phương án sai trừ đi một phương án đúng, thấp nhất là 0.';
+        if (q.kind === 'MA' && q.rule === 'correct_only') return 'Điểm theo số phương án đúng đã chọn. Chọn hết mọi phương án cũng được đủ điểm.';
         if (q.kind === 'MA') return 'Chọn đủ đáp án đúng và không chọn đáp án sai mới nhận điểm.';
         if (q.kind === 'OR') return 'Sắp xếp đúng toàn bộ thứ tự mới nhận điểm.';
         return 'Chọn đúng đáp án để nhận toàn bộ điểm câu.';
@@ -1113,7 +1177,9 @@
             q.kind = select.value;
             if (!single) q.key = undefined;
             if (!keep) q.options = initialOptions(q.kind);
-            q.targets = [];
+            q.targets = q.kind === 'MT' ? initialOptions('MT') : [];
+            // The rows of a new ordering question are written in the right order.
+            if (q.kind === 'OR' && !keep) q.key = q.options.map(option => option.id);
             renderAgain();
         });
         kind.append(select);
@@ -1161,6 +1227,18 @@
         }
         if (q.kind === 'TG') extra.append(input('Chấm theo thang đúng/sai THPT (10% · 25% · 50% · 100%)', q.ladder !== false, v => { q.ladder = v; }, {type: 'checkbox'}));
         if (q.kind === 'FB') extra.append(input('Tính điểm từng ô đúng', q.partial !== false, v => { q.partial = v; }, {type: 'checkbox'}));
+        if (q.kind === 'MA') {
+            const rule = input('Cách chấm', q.rule || '', () => {}, {});
+            const select = element('select');
+            for (const [value, label] of [['', 'Đúng hết mới có điểm'], ['partial_credit', 'Từng phần, trừ theo tỉ lệ phương án sai'], ['right_minus_wrong', 'Mỗi phương án sai trừ một phương án đúng'], ['correct_only', 'Chỉ tính phương án đúng, không trừ sai']]) select.add(new Option(label, value, false, (q.rule || '') === value));
+            select.addEventListener('change', () => { if (select.value) q.rule = select.value; else delete q.rule; mark(); card.querySelector('#paper-scoring-note').textContent = scoringNote(q); });
+            rule.querySelector('input').replaceWith(select);
+            extra.append(rule);
+        }
+        if (q.kind === 'ES') {
+            extra.append(input('Cho nộp kèm ảnh hoặc PDF bài làm viết tay', q.files === true, v => { if (v) q.files = true; else delete q.files; }, {type: 'checkbox'}),
+                element('p', 'Kỳ thi nghiêm ngặt không nhận tệp, vì mở máy ảnh hoặc hộp chọn tệp là rời màn hình thi.', 'pe-meta'));
+        }
         if (q.kind === 'FB' || q.kind === 'SA') extra.append(input('Phân biệt chữ hoa và chữ thường', q.case_sensitive, v => { q.case_sensitive = v; }, {type: 'checkbox'}));
         if (q.kind === 'SA' || q.kind === 'NU') {
             const trial = element('div', null, 'paper-form');
@@ -1265,7 +1343,7 @@
         try {
             const result = await api(root.dataset.save, {action: 'from_text', sections: [], text: 'Phần X. X\nCâu ' + (/^\d+$/.test(q.id) ? q.id : '1') + '. ' + text.trim().replace(/^(câu|question)\s+\d+\s*[.:)]\s*/i, '')});
             const found = result.sections[0].groups.flatMap(g => g.questions);
-            if (found.length !== 1 || !here) throw new Error('Chuyển sang Phần hoặc Cả đề để dán nhiều câu.');
+            if (found.length !== 1 || !here) throw new Error(desk ? 'Mỗi lần viết một câu. Có nhiều câu thì dùng Nhập câu hỏi ở Ngân hàng.' : 'Mở Công cụ → Sửa cả đề để dán nhiều câu.');
             const {id, points, ...rest} = found[0];
             for (const field of ['options', 'targets', 'key']) delete q[field];
             Object.assign(q, rest);
@@ -1282,18 +1360,23 @@
         const all = data.sections.flatMap(s => s.groups.flatMap(g => g.questions));
         const at = all.indexOf(q);
         const bar = element('div', null, 'paper-inline');
-        for (const [caption, label, dir] of [['←', 'Câu trước', -1], ['→', 'Câu sau', 1]]) {
+        for (const [caption, label, dir] of desk && all.length < 2 ? [] : [['←', 'Câu trước', -1], ['→', 'Câu sau', 1]]) {
             const button = action(caption, () => openQuestion(all[at + dir]));
             button.setAttribute('aria-label', label);
             button.disabled = !all[at + dir];
             bar.append(button);
         }
         const here = place(q);
+        const [items, item] = here ? lane(here.section, here.group, q) : [[], q];
+        const single = desk && here?.group.questions.length === 1;
+        const lone = here && soleItem(here.group);
         if (here) bar.append(menu('Thao tác với câu đang sửa', [
-            ['Thêm câu sau câu này', () => addAfter(q)],
-            ['Nhân bản', () => duplicate(q)],
-            ['Lưu vào ngân hàng', () => storeGroup(here.group)],
-            ['Xóa câu', () => removeQuestion(here.section, here.group, q), {danger: true}],
+            ['Thêm câu sau câu này', () => addAfter(q), {hidden: lone}],
+            ['Đưa lên', () => move(items, item, -1), {disabled: items.indexOf(item) <= 0, hidden: single}],
+            ['Đưa xuống', () => move(items, item, 1), {disabled: items.indexOf(item) >= items.length - 1, hidden: single}],
+            ['Nhân bản', () => duplicate(q), {hidden: lone}],
+            ['Lưu vào ngân hàng', () => storeGroup(here.group), {hidden: desk}],
+            ['Xóa câu', () => removeQuestion(here.section, here.group, q), {danger: true, hidden: single}],
         ]));
         return bar;
     }
@@ -1310,8 +1393,12 @@
         select(copy);
     }
 
+    // A bank item holds one question, or several that share a passage.
+    const soleItem = group => desk && group.questions.length === 1 && !group.prompt && !group.audio;
+
     function addAfter(q) {
         const {section, group} = place(q);
+        if (soleItem(group)) { message('Mỗi mục là một câu. Thêm ngữ liệu trước nếu muốn soạn một cụm câu.'); return; }
         const fresh = newQuestion(section, q.kind);
         if (group.questions.length === 1 && !group.prompt && !group.audio) {
             section.groups.splice(section.groups.indexOf(group) + 1, 0, {id: nextId(section.groups, 'g'), title: '', prompt: '', questions: [fresh]});
@@ -1330,10 +1417,10 @@
         tools.append(action(gettext('Sửa'), () => openGroup(group)));
         tools.append(menu('Thao tác khác với ngữ liệu', [
             ['Thêm câu vào ngữ liệu', () => { const q = newQuestion(section); group.questions.push(q); mark(); openQuestion(q); }],
-            ['Đưa lên', () => move(section.groups, group, -1), {disabled: at <= 0}],
-            ['Đưa xuống', () => move(section.groups, group, 1), {disabled: at >= section.groups.length - 1}],
-            ['Lưu cả cụm vào ngân hàng', () => storeGroup(group)],
-            ['Xóa cả cụm', () => removeFrom(section, 'groups', group, 'Đã xóa cụm câu.'), {danger: true}],
+            ['Đưa lên', () => move(section.groups, group, -1), {disabled: at <= 0, hidden: desk}],
+            ['Đưa xuống', () => move(section.groups, group, 1), {disabled: at >= section.groups.length - 1, hidden: desk}],
+            ['Lưu cả cụm vào ngân hàng', () => storeGroup(group), {hidden: desk}],
+            ['Xóa cả cụm', () => removeFrom(section, 'groups', group, 'Đã xóa cụm câu.'), {danger: true, hidden: desk}],
         ]));
         head.append(tools);
         box.append(head);
@@ -1445,6 +1532,7 @@
         root.classList.toggle('is-text', name === 'p' || name === 'a');
         root.classList.toggle('is-review', name === 'r');
         for (const button of root.querySelectorAll('[data-scope]')) button.setAttribute('aria-pressed', button.dataset.scope === name);
+        for (const back of root.querySelectorAll('.pe-scope-back')) back.hidden = name === 'q';
         if (name === 'l') {
             textBase = null;
             editing = editingSection = null;
@@ -1626,8 +1714,12 @@
             tab.setAttribute('aria-selected', tab.dataset.paperTab === name);
             tab.tabIndex = tab.dataset.paperTab === name ? 0 : -1;
         }
+        // A paper that has not been given out has no tab for this panel.
+        if (byId('pe-tab-' + name).hidden) byId('pe-tab-questions').tabIndex = 0;
         for (const panel of document.querySelectorAll('[data-paper-panel]')) panel.hidden = panel.dataset.paperPanel !== name;
-        byId('paper-publish').setAttribute('aria-expanded', name === 'assignments');
+        const publish = byId('paper-publish');
+        publish.setAttribute('aria-expanded', name === 'assignments');
+        publish.hidden = desk || name === 'assignments';
     }
 
     function storeGroup(group) {
@@ -1701,6 +1793,7 @@
             pane.append(empty);
         }
         pane.peShown = editingSection || editing;
+        if (desk) byId('paper-desk-passage').setAttribute('aria-pressed', Boolean(editing?.questions));
         pane.scrollTop = same ? top : 0;
     }
 
@@ -1730,11 +1823,18 @@
             head.append(element('h2', section.title || 'Phần ' + (index + 1)), count);
             head.append(menu('Thao tác với ' + (section.title || 'phần'), [
                 ['Tên, điểm và cách tráo', () => { if (scope !== 'q') setScope('q'); editingSection = section; showPane('edit'); renderPane(); }],
+                ['Thêm ngữ liệu, bài nghe', () => {
+                    const group = newGroup(section, [newQuestion(section)]);
+                    if (scope !== 'q') setScope('q');
+                    mark();
+                    renderPreview();
+                    openGroup(group);
+                }],
                 ['Đưa phần lên', () => move(data.sections, section, -1), {disabled: index === 0}],
                 ['Đưa phần xuống', () => move(data.sections, section, 1), {disabled: index === data.sections.length - 1}],
                 ['Xóa phần', () => removeFrom(data, 'sections', section, 'Đã xóa phần.'), {danger: true}],
             ]));
-            if (!only) {
+            if (!only && !desk) {
                 box.append(head);
                 if (section.instructions) box.append(paint(element('div', null, 'pe-answer'), section.instructions));
             }
@@ -1752,7 +1852,7 @@
                 if (cluster) { holder.append(passageBlock(section, group)); box.append(holder); }
                 holder.append(...shown);
             }
-            if (!onlyIssues && !only) {
+            if (!onlyIssues && !only && !desk) {
                 const add = element('div', null, 'pe-add');
                 add.append(action('+ Thêm câu', () => {
                     const q = newQuestion(section, list.at(-1)?.kind || 'MC');
@@ -1761,12 +1861,7 @@
                     mark();
                     renderPreview();
                     openQuestion(q);
-                }), action('+ Ngữ liệu, bài nghe', () => {
-                    const group = newGroup(section, [newQuestion(section)]);
-                    mark();
-                    renderPreview();
-                    openGroup(group);
-                }, 'paper-quiet'));
+                }));
                 box.append(add);
             }
             if (box.childElementCount) area.append(box);
@@ -1806,7 +1901,88 @@
         return result;
     }
 
+    function firstLine(text) {
+        return String(text || '').replace(/!\[[^\]]*\]\([^)]*\)|\[HÌNH[^\]]*\]|<[^>]+>|\*\*|\$+/g, ' ').replace(/[ \t]+/g, ' ').split('\n').map(line => line.trim()).find(Boolean)?.slice(0, 120) || '';
+    }
+
+    function deskName() {
+        const group = data.sections[0].groups[0];
+        return group.title || firstLine(group.prompt) || firstLine(group.questions[0].body) || types[group.questions[0].kind];
+    }
+
+    // A name nobody chose follows the question; a chosen one stays.
+    let givenName = '';
+
+    function useDesk(id, stamp) {
+        root.dataset.desk = id;
+        for (const name of ['save', 'import']) root.dataset[name] = root.dataset[name].replace(/\/\d+\/(\w+)\/$/, '/' + id + '/$1/');
+        revision = stamp;
+        history.replaceState(null, '', id ? root.dataset.item.replace(/\/0\/$/, '/' + id + '/') : root.dataset.write);
+        byId('paper-heading').textContent = id ? 'Sửa câu hỏi' : 'Viết câu hỏi';
+        const remove = byId('paper-desk-remove');
+        if (remove) { remove.hidden = !id; remove.elements.revision.value = stamp; }
+    }
+
+    function blankDesk(kind = 'MC', points = '1') {
+        const section = data.sections[0] || {id: 'bank', title: 'Ngân hàng'};
+        section.groups = [];
+        data.sections = [section];
+        const q = newQuestion(section, kind);
+        q.points = points;
+        newGroup(section, [q]);
+        undo = null;
+        byId('paper-undo').hidden = true;
+        selected = editing = q;
+        return q;
+    }
+
+    async function storeDesk(next = false) {
+        if (busy) return false;
+        if (issues.length) { openIssue(issues[0]); return false; }
+        const group = data.sections[0].groups[0];
+        const title = byId('paper-title');
+        const last = group.questions.at(-1);
+        if (!title.value.trim() || title.value === givenName) title.value = givenName = deskName();
+        busy = true;
+        const sent = generation;
+        const buttons = [byId('paper-desk-save'), byId('paper-desk-next')].filter(Boolean);
+        for (const button of buttons) button.disabled = true;
+        // Nothing typed now would survive the switch to a new question.
+        byId('paper-pane').inert = next;
+        message('Đang lưu…');
+        try {
+            const result = await api(root.dataset.save, {
+                action: 'store', revision, title: title.value,
+                labels: Object.fromEntries(['subject', 'topic', 'tags'].map(name => [name, byId('paper-label-' + name).value])),
+                paper: {sections: data.sections},
+            });
+            dirty = !next && generation !== sent;
+            byId('paper-pane').inert = false;
+            if (next) {
+                useDesk(0, '');
+                title.value = givenName = '';
+                const q = blankDesk(last.kind, last.points);
+                render();
+                openQuestion(q);
+                window.scrollTo(0, 0);
+                message('Đã lưu vào ngân hàng. Viết câu tiếp theo.');
+            } else {
+                useDesk(result.id, result.revision);
+                message(dirty ? 'Có thay đổi chưa lưu' : 'Đã lưu vào ngân hàng');
+            }
+            return true;
+        } catch (err) {
+            message(err.message, true);
+            return false;
+        } finally {
+            busy = false;
+            byId('paper-pane').inert = false;
+            for (const button of buttons) button.disabled = false;
+        }
+    }
+
     async function save(mode, quiet = false) {
+        if (desk && mode !== 'preview') return storeDesk();
         if (autoBusy) return false;
         clearTimeout(autosave);
         if (textPending && mode !== 'save') {
@@ -1839,9 +2015,11 @@
             } else {
                 revision = response.revision;
                 dirty = generation !== sent;
-                const label = response.version ? 'Đã chốt v' + response.version : 'Đã lưu';
-                if (response.version) byId('paper-version').textContent = label;
-                message(label);
+                if (response.version) {
+                    const base = byId('paper-delivery-list') ? 'Đã giao' : 'Sẵn sàng';
+                    byId('paper-version').textContent = base + (response.version > 1 ? ' · bản ' + response.version : '');
+                }
+                message('Đã lưu');
                 if (dirty) autosave = setTimeout(() => save('save', true), 1000);
                 if (response.version && !dirty && mode === 'publish') window.location.reload();
                 if (response.version_id) {
@@ -1968,8 +2146,27 @@
         message('Đã thêm ' + count + ' mục.');
     }
 
+    // Items join the paper in the order they were ticked.
+    let tick = 0;
+    const chosenBoxes = () => [...byId('paper-bank-items').querySelectorAll('input:checked')].sort((a, b) => a.peTick - b.peTick);
+
+    function takeRow(list, take, parts, item = null) {
+        const row = element('li');
+        const label = element('label', null, 'pe-take-row');
+        const box = element('input');
+        box.type = 'checkbox';
+        box.peTake = take;
+        box.peItem = item;
+        box.addEventListener('change', () => { box.peTick = ++tick; countTaken(); });
+        const left = element('div');
+        left.append(...parts);
+        label.append(box, left);
+        row.append(label);
+        list.append(row);
+    }
+
     function countTaken() {
-        const count = byId('paper-bank-items').querySelectorAll('input:checked').length;
+        const count = chosenBoxes().length;
         byId('paper-take-run').textContent = count ? 'Thêm ' + count + ' mục vào đề' : 'Chọn câu để thêm';
         byId('paper-take-run').disabled = !count;
     }
@@ -1992,7 +2189,8 @@
             if (response.papers) showPapers(list, response.papers);
             else if (response.groups) showGroups(list, response.groups);
             else showBank(list, response.items);
-            status.textContent = list.children.length ? '' : 'Không tìm thấy mục phù hợp.';
+            status.textContent = !list.children.length ? 'Không tìm thấy mục phù hợp.'
+                : response.more ? 'Đang hiện ' + list.children.length + ' mục mới nhất. Tìm theo tên, môn hoặc chủ đề để thấy các mục khác.' : '';
         } catch (err) { status.textContent = err.message; }
     }
 
@@ -2008,17 +2206,8 @@
 
     function showGroups(list, groups) {
         for (const group of groups) {
-            const row = element('li');
-            const label = element('label', null, 'pe-take-row');
-            const box = element('input');
-            box.type = 'checkbox';
-            box.peAt = group.at;
-            box.addEventListener('change', countTaken);
-            const left = element('div');
-            left.append(element('strong', group.label), element('small', [group.part, group.kind].filter(Boolean).join(' · ')), paint(element('div'), group.hint));
-            label.append(box, left);
-            row.append(label);
-            list.append(row);
+            takeRow(list, {source: 'draft', paper: takePaper, at: group.at},
+                [element('strong', group.label), element('small', [group.part, group.kind].filter(Boolean).join(' · ')), paint(element('div'), group.hint)]);
         }
         byId('paper-take-bar').hidden = !groups.length;
         countTaken();
@@ -2027,29 +2216,15 @@
 
     function showBank(list, items) {
         for (const item of items) {
-            const row = element('li');
-            const left = element('div');
-            left.append(element('strong', item.title), element('small', [item.subject, item.topic, item.tags].filter(Boolean).join(' · ')));
-            const right = element('div', null, 'paper-inline');
-            right.append(action('Thêm', async () => {
-                try {
-                    const {group} = await api(root.dataset.bank, {action: 'load', id: item.id, source: item.source});
-                    addGroup(takeSection(), group, item);
-                    finishTake(1);
-                } catch (err) { byId('paper-bank-status').textContent = err.message; }
-            }));
-            if (item.source === 'paper') right.append(action(gettext('Xóa'), async () => {
-                if (!window.confirm('Xóa mục này khỏi ngân hàng?')) return;
-                try { await api(root.dataset.bank, {action: 'remove', id: item.id}); await fetchBank(); }
-                catch (err) { byId('paper-bank-status').textContent = err.message; }
-            }, 'paper-quiet paper-danger'));
-            row.append(left, right);
-            list.append(row);
+            takeRow(list, {source: item.source, id: item.id},
+                [element('strong', item.title), element('small', [item.kind, item.subject, item.topic, item.tags].filter(Boolean).join(' · '))], item);
         }
+        byId('paper-take-bar').hidden = !items.length;
+        countTaken();
     }
 
     byId('paper-take-run').addEventListener('click', async () => {
-        const chosen = [...byId('paper-bank-items').querySelectorAll('input:checked')];
+        const chosen = chosenBoxes();
         const button = byId('paper-take-run');
         const section = takeSection();
         button.disabled = true;
@@ -2057,8 +2232,8 @@
         try {
             for (const box of chosen) {
                 byId('paper-bank-status').textContent = 'Đang thêm ' + (done + 1) + ' / ' + chosen.length + '…';
-                const {group} = await api(root.dataset.bank, {action: 'load', source: 'draft', paper: takePaper, at: box.peAt});
-                addGroup(section, group);
+                const {group} = await api(root.dataset.bank, {action: 'load', ...box.peTake});
+                addGroup(section, group, box.peItem);
                 box.checked = false;
                 done++;
             }
@@ -2071,7 +2246,10 @@
     byId('paper-take-all').addEventListener('click', () => {
         const boxes = [...byId('paper-bank-items').querySelectorAll('input')];
         const all = boxes.every(box => box.checked);
-        for (const box of boxes) box.checked = !all;
+        for (const box of boxes) {
+            if (box.checked === all) box.peTick = ++tick;
+            box.checked = !all;
+        }
         countTaken();
     });
     byId('paper-take-back').addEventListener('click', () => { takePaper = null; fetchBank(); });
@@ -2104,7 +2282,7 @@
         const ask = event.target.closest('[data-confirm]')?.dataset.confirm;
         if (ask && !window.confirm(ask)) event.preventDefault();
     });
-    const tabs = [...document.querySelectorAll('[data-paper-tab]')];
+    const tabs = [...document.querySelectorAll('[data-paper-tab]:not([hidden])')];
     for (const tab of tabs) {
         tab.addEventListener('click', () => {
             showTab(tab.dataset.paperTab);
@@ -2119,11 +2297,10 @@
         });
     }
     document.addEventListener('click', event => {
-        for (const box of root.querySelectorAll('.pe-menu[open]')) if (!box.contains(event.target)) box.open = false;
+        for (const box of root.querySelectorAll('.pe-menu[open]')) if (!box.contains(event.target) || event.target.closest('.pe-toolbar .pe-menu-list button')) box.open = false;
     });
     for (const button of root.querySelectorAll('[data-scope]')) button.addEventListener('click', () => {
         setScope(button.dataset.scope);
-        button.closest('details')?.removeAttribute('open');
     });
     for (const button of root.querySelectorAll('[data-pane]')) button.addEventListener('click', () => showPane(button.dataset.pane, true));
     byId('paper-hide-keys').addEventListener('change', event => {
@@ -2131,12 +2308,12 @@
         renderPreview();
     });
     byId('paper-full').addEventListener('click', () => setFull(!root.classList.contains('is-full')));
+    byId('paper-full-exit').addEventListener('click', () => setFull(false));
     function setFull(on) {
         root.classList.toggle('is-full', on);
         document.documentElement.classList.toggle('pe-lock', on);
         byId('paper-full').setAttribute('aria-pressed', on);
-        byId('paper-full').title = on ? 'Thu nhỏ (Esc)' : 'Toàn màn hình';
-        byId('paper-full').setAttribute('aria-label', on ? 'Thu nhỏ' : 'Toàn màn hình');
+        byId('paper-full-exit').hidden = !on;
         window.dispatchEvent(new Event('resize'));
     }
     byId('paper-math-insert').addEventListener('click', insertMath);
@@ -2236,12 +2413,14 @@
     byId('paper-scale').addEventListener('change', () => { data.scale10 = byId('paper-scale').checked; mark(); });
     for (const id of ['paper-title', 'paper-description', 'paper-label-subject', 'paper-label-topic', 'paper-label-tags']) byId(id).addEventListener('input', mark);
     byId('paper-bank-save-form').addEventListener('submit', saveBankItem);
-    for (const [id, mode] of [['paper-save-draft', 'save'], ['paper-preview', 'preview']]) byId(id).addEventListener('click', () => save(mode));
+    for (const [id, mode] of [['paper-save-draft', 'save'], ['paper-save-retry', 'save'], ['paper-preview', 'preview']]) byId(id).addEventListener('click', () => save(mode));
     byId('paper-publish').addEventListener('click', () => {
         if (issues.length) { openIssue(issues[0]); return; }
         showTab('assignments');
         history.replaceState(null, '', '#paper-assignments');
-        window.scrollTo({top: 0, behavior: 'smooth'});
+        const more = byId('paper-assign-form');
+        if (more.tagName === 'DETAILS') { more.open = true; more.scrollIntoView({block: 'center'}); }
+        else window.scrollTo({top: 0, behavior: 'smooth'});
     });
     for (const btn of root.querySelectorAll('[data-close]')) btn.addEventListener('click', () => btn.closest('dialog').close());
     byId('paper-open-import').addEventListener('click', () => byId('paper-import-dialog').showModal());
@@ -2309,7 +2488,7 @@
         for(const [index,source] of (data._import_sources || []).entries()) for(const name of Object.keys(source.files)) {
             const opt=element('option','Nguồn '+(index+1)+' · '+name);opt.value=JSON.stringify([index,name]);sourceFiles.append(opt);
         }
-        if(!sourceFiles.options.length){ message('Chưa có nguồn LaTeX nhập kèm. Nguồn chính mở trong Soạn nâng cao → Nguồn LaTeX.');return; }
+        if(!sourceFiles.options.length){ message('Chưa có nguồn LaTeX nhập kèm. Nguồn chính mở trong Công cụ → Nguồn LaTeX.');return; }
         viewImportedSource();byId('paper-import-sources').showModal();
     });
     sourceFiles.addEventListener('change',viewImportedSource);
@@ -2356,12 +2535,43 @@
         note.setAttribute('role', 'status');
         form.append(note);
         const source = form.querySelector('[name=lesson],[name=contest]');
+        const sourceError = source ? element('p', '', 'paper-field-error') : null;
+        if (sourceError) {
+            sourceError.setAttribute('role', 'alert');
+            source.closest('label')?.append(sourceError);
+        }
+        const setSourceError = msg => {
+            if (!sourceError) return;
+            sourceError.textContent = msg || '';
+            source.parentElement?.querySelector('.select2-container')?.classList.toggle('is-invalid', Boolean(msg));
+        };
+        let filled = false;
+        // Once the teacher edits a field, the form is theirs and is not reset.
+        for (const type of ['input', 'change']) form.addEventListener(type, event => { if (fields.includes(event.target.name)) filled = false; });
+        const severalNote = (used, locked) => [
+            used > locked ? (used - locked) + ' bài học đã được giao đề này và sẽ nhận cấu hình ở đây.' : '',
+            locked ? locked + ' bài học đã có người làm nên giữ cấu hình cũ.' : '',
+        ].filter(Boolean).join(' ');
         const refresh = () => {
-            const config = deliveryConfigs.find(row =>
+            const chosen = source ? [...source.selectedOptions].map(option => option.value).filter(Boolean) : [];
+            source?.setCustomValidity(chosen.length ? '' : source.name === 'lesson' ? 'Chọn ít nhất một bài học.' : 'Chọn kỳ thi.');
+            if (chosen.length) setSourceError('');
+            const used = deliveryConfigs.filter(row =>
                 row.target === form.dataset.assignmentTarget &&
-                (!source || String(row.source) === source.value)
+                (!source || chosen.includes(String(row.source)))
             );
-            const values = config || assignmentDefaults.get(form);
+            const several = chosen.length > 1;
+            // Several places share one form, so only a single one fills it in.
+            const config = several ? null : used[0];
+            const locked = used.filter(row => row.locked).length;
+            if (several) {
+                form.querySelector('[type=submit]').disabled = locked === chosen.length;
+                note.textContent = severalNote(used.length, locked);
+                return;
+            }
+            // Keep what the teacher has typed; undo only a configuration filled in here.
+            const values = config || (filled ? assignmentDefaults.get(form) : {});
+            filled = Boolean(config);
             for (const name of fields) {
                 const field = form.elements.namedItem(name);
                 // An empty review level follows the version and has no choice here.
@@ -2370,12 +2580,20 @@
                 else field.value = values[name];
             }
             form.querySelector('[data-review-rules]')?.refresh?.();
+            // Folded settings stay folded only while they hold the usual values.
+            const usual = assignmentDefaults.get(form);
+            const extra = form.querySelector('.pe-rules');
+            if (config && extra.querySelector('[name]') && fields.some(name => {
+                const field = form.elements.namedItem(name);
+                return field && extra.contains(field) && (field.type === 'checkbox' ? field.checked : field.value) !== usual[name];
+            })) extra.open = true;
             form.querySelector('[type=submit]').disabled = Boolean(config?.locked);
             note.textContent = config?.locked
-                ? 'Nơi này đã có người làm hoặc Contest đã bắt đầu. Bấm Sửa ở bảng trên để đổi giờ, lượt và mức xem lại.'
+                ? 'Nơi này đã có người làm hoặc kỳ thi đã bắt đầu. Bấm Sửa trong bảng Đã giao để đổi giờ, lượt và mức xem lại.'
                 : config ? 'Đang sửa cấu hình lần giao đã chọn. Bản mới được chốt khi lưu và giao.' : '';
         };
         if (source?.dataset.sourceSearch && window.jQuery?.fn.select2) {
+            form.noValidate = true;
             window.jQuery(source).select2({
                 width:'100%', placeholder:'Tìm nơi giao',
                 ajax:{
@@ -2387,6 +2605,16 @@
         } else {
             source?.addEventListener('change', refresh);
         }
+        form.checkSource = () => {
+            if (!source) return true;
+            const chosen = [...source.selectedOptions].map(option => option.value).filter(Boolean);
+            if (chosen.length) { setSourceError(''); return true; }
+            setSourceError(source.name === 'lesson' ? 'Chọn ít nhất một bài học.' : 'Chọn kỳ thi.');
+            const box = source.parentElement?.querySelector('.select2-container');
+            box?.scrollIntoView({block:'center', behavior:'smooth'});
+            (box?.querySelector('.select2-search__field, .select2-selection') || source).focus({preventScroll:true});
+            return false;
+        };
         form.refreshDelivery = refresh;
         refresh();
     }
@@ -2398,6 +2626,9 @@
     for (const form of document.querySelectorAll('#paper-assignments form[data-assignment-target]')) {
         form.addEventListener('submit', async event => {
             event.preventDefault();
+            if (form.checkSource && !form.checkSource()) return;
+            // A browser cannot point at a field inside a folded block.
+            if (form.querySelector('.pe-rules :invalid')) form.querySelector('.pe-rules').open = true;
             if (!form.reportValidity()) return;
             byId('paper-assignment-status').textContent = 'Đang lưu và kiểm tra đề…';
             const ready = await save('prepare');
@@ -2465,12 +2696,11 @@
             const result = await api(root.dataset.save, {action: 'ai', task: 'auto', ref: spot.section.id + '/' + q.id, revision, run, force});
             for (const field of Object.keys(q)) delete q[field];
             Object.assign(q, result.question);
-            revision = result.revision;
+            revision = Math.max(revision, result.revision);
             if (!result.skipped) delete data._ai_review;
             generation++;
             updateTotals(); refreshOutline(); renderPreview();
-            message('AI đã lưu bản nháp, bản sửa ' + revision + '.');
-            if (result.result?.error) throw new Error(result.result.reasoning);
+            if (result.result?.error) throw Object.assign(new Error(result.result.reasoning), {question: true});
             return result;
         },
         autoFinish: () => { autoBusy = false; root.classList.remove('is-ai-running'); },
@@ -2562,7 +2792,29 @@
         setScope('l');
     });
     showLatexChoice();
+    if (desk) {
+        byId('paper-desk-save').addEventListener('click', () => storeDesk());
+        byId('paper-desk-next')?.addEventListener('click', () => storeDesk(true));
+        byId('paper-desk-passage').addEventListener('click', () => {
+            const group = data.sections[0].groups[0];
+            if (editing?.questions) openQuestion(group.questions[0]);
+            else { openGroup(group); byId('paper-pane').querySelector('textarea')?.focus({preventScroll: true}); }
+        });
+        byId('paper-desk-more').addEventListener('click', () => {
+            const group = data.sections[0].groups[0];
+            const q = newQuestion(data.sections[0], group.questions.at(-1)?.kind);
+            group.questions.push(q);
+            mark();
+            renderPreview();
+            openQuestion(q);
+        });
+        byId('paper-desk-remove')?.addEventListener('submit', () => { dirty = false; });
+        byId('paper-desk-info').open = !window.matchMedia('(max-width:900px)').matches;
+        if (!data.sections[0]?.groups.length) blankDesk();
+        else if (byId('paper-title').value === deskName()) givenName = deskName();
+    }
     const openFromHash = () => {
+        if (desk) { showTab('questions'); return; }
         const opened = window.location.hash.replace('#paper-', '');
         showTab(['settings', 'assignments'].includes(opened) ? opened : 'questions');
         // The hash names an element too; keep the paper's own bar in view.

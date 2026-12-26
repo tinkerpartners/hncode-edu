@@ -10,7 +10,7 @@ Thử nghiệm nhập Word/PDF và AI: [Báo cáo, mẫu thử và giới hạn]
 
 ## Soạn và giao đề
 
-1. Vào **Quiz → Kho đề → Nhập đề**. Tải một tệp hoặc dán nội dung, rồi bấm **Đọc đề**. Mở **Tệp mẫu** để xem cách viết và tải mẫu. Nếu có đáp án riêng, mở **Đáp án rời**.
+1. Vào **Quiz → Kho đề → Nhập đề**. Tải một tệp hoặc dán nội dung, rồi bấm **Đọc đề**. Mở **Tệp mẫu** để xem từng mẫu ngay trên trang, dán thẳng vào ô nhập hoặc tải về. Nếu có đáp án riêng, mở **Đáp án rời**.
 2. Đề đọc được mở trong trình soạn, có **AI hỗ trợ** và **Rà nhanh bằng bảng**. Với PDF hoặc nội dung chưa đọc được cấu trúc, Quiz mở màn rà nguồn. Có thể sửa nguồn hoặc dùng **AI chuẩn hóa nguồn** để xem và nhận đề xuất cho cả đề. Sau đó chọn **Đưa vào trình soạn** hoặc **Đưa vào và AI kiểm đáp án** nếu đề mới còn thiếu đáp án.
 3. Chọn **Soạn đề trực tiếp** để tạo câu đầu tiên trên giao diện, hoặc chọn câu có sẵn. Dùng cụm ngữ liệu cho đoạn đọc, bảng, hình hay lời dẫn chung. Mục **AI hỗ trợ câu này** có công cụ chỉnh câu chữ, chuẩn hóa hoặc tạo và kiểm đáp án. Nút **AI hỗ trợ** trên đầu trang mở màn xử lý toàn đề. Các thao tác có gọi AI bắt đầu khi giáo viên chọn nút tương ứng.
 4. Chọn cách tráo ở từng phần. Tráo câu trong phần sẽ di chuyển các cụm nguyên vẹn. Có thể khóa vị trí cụm hoặc giữ thứ tự phương án trong một câu.
@@ -26,7 +26,7 @@ Trong **Kho đề**, dùng **Sửa**, **Giao bài** hoặc **Chấm / Xem bài**
 
 ### Mẫu dễ đọc
 
-Tải mẫu Word hoặc Markdown ngay tại **Kho đề → Nhập đề từ Word hoặc Markdown** hoặc **Ngân hàng → Nhập câu hỏi**. Đặt câu hỏi, phương án và đáp án ở các dòng riêng.
+Mở **Tệp mẫu** tại **Kho đề → Nhập đề**, **Ngân hàng → Nhập câu hỏi** hoặc hộp **Nhập tệp** trong trình soạn. Có 5 mẫu đề, 10 mẫu câu (mỗi dạng một mẫu), 2 mẫu đáp án rời và phần hướng dẫn. Mỗi mẫu xem được cách viết và dạng học sinh thấy; tải về bằng Word, Markdown, một số mẫu có LaTeX. Nội dung mẫu nằm trong `judge/utils/quiz_samples.py`. Đặt câu hỏi, phương án và đáp án ở các dòng riêng.
 
 ```text
 Phần I. Trắc nghiệm
@@ -201,7 +201,7 @@ Biên dịch LaTeX, in PDF, dựng hình và AI chạy bằng Celery (`judge.tas
 
 - Cần worker Celery đang chạy. Muốn tách khỏi worker chấm bài, đặt `QUIZ_JOB_QUEUE` (hoặc biến môi trường cùng tên) và chạy thêm `celery -A dmoj_celery worker -Q <tên> -c 2`.
 - Không có worker thì đặt `QUIZ_JOBS_ASYNC = False`: các việc chạy trong yêu cầu web, mỗi tiến trình tối đa `QUIZ_HEAVY_SLOTS` việc. Khi đó không nên bật trên VPS (uWSGI `harakiri = 60`).
-- AI mặc định tắt (`QUIZ_AI_ENABLED = False`); bật bằng cài đặt hoặc biến môi trường `QUIZ_AI_ENABLED=1`, cần `OPENROUTER_API_KEY`, trần chi phí `QUIZ_AI_USD_PER_DAY`. Biên dịch TeX bật khi đặt `QUIZ_TIKZ_URL`.
+- AI chỉ bật khi đặt `QUIZ_AI_ENABLED=1` cùng `OPENROUTER_API_KEY`. Trần chi phí `QUIZ_AI_USD_PER_DAY`. Biên dịch TeX bật khi đặt `QUIZ_TIKZ_URL`.
 
 ## Thi thử và Contest ảo
 
@@ -233,7 +233,7 @@ Ctrl+S lưu, Ctrl+B/I/U định dạng, Ctrl+M công thức, Ctrl+Enter thêm c�
 ## Nhập đề và bộ mẫu ngày 26/11/2026
 
 [Hướng dẫn giáo viên: Word, Markdown, LaTeX/Overleaf](QUIZ_NHAP_DE_HUONG_DAN.md).
-Có 12 tệp mẫu theo ba cấu trúc, bảng rà theo phần và xác nhận trước khi bổ sung
+Có 17 mẫu xem trên trang và tải về, bảng rà theo phần và xác nhận trước khi bổ sung
 hoặc thay toàn bộ bản nháp. [Bàn giao và hồ sơ kiểm thử](QUIZ_NHAP_DE_BAN_GIAO_20261126.md).
 
 Rà font chữ, bảng, điều khiển và màn hình làm bài:

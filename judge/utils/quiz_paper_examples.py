@@ -29,13 +29,50 @@ Tính $(-2)^2/8$. Ghi một chữ số thập phân.
 SAMPLE_KEY = "# Bảng đáp án mẫu\nA/A01 | a\nB/B01 | 0,5\n"
 
 
+BORDER = 'w:val="single" w:sz="4" w:space="0" w:color="808080"'
+
+
+def _word_table(rows):
+    """Markdown table rows as a Word table, the way answer sheets come."""
+    cells = [
+        [cell.strip() for cell in row.strip().strip("|").split("|")]
+        for row in rows
+        if not re.fullmatch(r"[-:| ]+", row.strip())
+    ]
+    sides = "".join(
+        f"<w:{side} {BORDER}/>"
+        for side in ("top", "left", "bottom", "right", "insideH", "insideV")
+    )
+    grid = '<w:gridCol w:w="1600"/>' * max(map(len, cells))
+    body = "".join(
+        "<w:tr>"
+        + "".join(
+            f'<w:tc><w:p><w:r><w:t xml:space="preserve">{escape(cell)}</w:t></w:r></w:p></w:tc>'
+            for cell in row
+        )
+        + "</w:tr>"
+        for row in cells
+    )
+    return (
+        f'<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblBorders>{sides}'
+        f"</w:tblBorders></w:tblPr><w:tblGrid>{grid}</w:tblGrid>{body}</w:tbl>"
+    )
+
+
 def word_document(source):
     paragraphs = []
-    for line in source.splitlines():
+    table = []
+    for line in [*source.splitlines(), ""]:
+        if line.startswith("|"):
+            table.append(line)
+            continue
+        if table:
+            paragraphs.append(_word_table(table))
+            table = []
         style = (
             "Title"
             if line.startswith(("Tên đề:", "# "))
-            else "Heading1" if re.match(r"Phần\s", line) else "Normal"
+            else "Heading1" if re.match(r"Phần\s", line, re.I) else "Normal"
         )
         bold = "<w:rPr><w:b/></w:rPr>" if re.match(r"Câu\s+\d+", line) else ""
         paragraphs.append(

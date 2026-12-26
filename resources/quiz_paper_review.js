@@ -7,6 +7,7 @@ window.quizReview = ({root, data, element, action, api, message, paint, paintAll
     function face(q) {
         const p = place(q);
         const values = ['kind','body','options','targets','key','explanation','tolerance','import_issues','points','decimals','case_sensitive','partial'].map(k => q[k] ?? null);
+        if (q.rule) values.push(q.rule);
         values.push([p?.section.instructions, p?.group.prompt, p?.group.audio].map(v => v ?? null));
         const stable = value => Array.isArray(value) ? value.map(stable) : value && typeof value === 'object' ? Object.keys(value).sort().map(key=>[key,stable(value[key])]) : value;
         const text = JSON.stringify(stable(values));
@@ -14,7 +15,8 @@ window.quizReview = ({root, data, element, action, api, message, paint, paintAll
         for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619) >>> 0;
         return hash.toString(16) + ':' + text.length;
     }
-    const finding = q => q.ai_auto?.face === face(q) ? q.ai_auto : null;
+    // A question the AI could not be asked about counts as not done.
+    const finding = q => q.ai_auto && !q.ai_auto.result.error && q.ai_auto.face === face(q) ? q.ai_auto : null;
     const uncertain = q => Boolean(finding(q) && !['agree','key_ok','none'].includes(finding(q).result.verdict));
     function sourceMissing(q) {
         const spot = place(q);
@@ -34,7 +36,7 @@ window.quizReview = ({root, data, element, action, api, message, paint, paintAll
     const labels = {changed:'AI đã chỉnh', checked:'AI đã kiểm', source:'Thiếu dữ liệu nguồn', suspect:'Cần rà kết quả AI', issue:'Cần hoàn thiện', manual:'Giáo viên chấm', pending:'Chưa chạy AI'};
     const visibleIssue = q => ['source', 'suspect', 'issue'].includes(state(q));
     const filters = [
-        ['all','Tất cả',()=>true], ['suspect','Cần xử lý',visibleIssue],
+        ['all','Tất cả',()=>true], ['suspect','Cần xử lý',visibleIssue], ['changed','AI đã chỉnh',q=>state(q)==='changed'],
         ['pending','Chưa chạy AI',q=>state(q)==='pending'], ['manual','Giáo viên chấm',q=>state(q)==='manual'],
     ];
     const visible = q => filters.find(f=>f[0]===filter)[2](q);
@@ -54,25 +56,42 @@ window.quizReview = ({root, data, element, action, api, message, paint, paintAll
         batch = {total:queue.length, done:0, changed:0, stop:false};
         show();
         try {
-            const run = await autoStart();
-            for (const q of queue) {
-                if (batch.stop) break;
-                try {
-                    const result = await autoQuestion(q,run,retry || Boolean(question));
-                    if (result.changed?.length) batch.changed++;
-                } catch (error) {
-                    batch.stop = true;
-                    message(error.message + ' Các câu đã lưu vẫn được giữ. Tải lại để tiếp tục.',true);
+            const run = await autoStart(), waiting = [...queue], failed = [];
+            // A busy server is asked again; one odd question does not stop the paper.
+            const one = async q => {
+                for (let tries = 0; ; tries++) {
+                    try { return await autoQuestion(q,run,retry || Boolean(question)); }
+                    catch (error) {
+                        if (tries >= 5 || batch.stop || !/đang bận|đang xử lý|nhiều việc/i.test(error.message)) throw error;
+                        await new Promise(done => setTimeout(done, 2000 * (tries + 1)));
+                    }
                 }
-                batch.done++;
-                show();
-            }
-            if (!batch.stop) message('Đã xử lý ' + batch.done + ' câu, tự chỉnh ' + batch.changed + ' câu. Xem lại toàn đề rồi xác nhận một lần.');
+            };
+            const worker = async () => {
+                while (waiting.length && !batch.stop) {
+                    const q = waiting.shift();
+                    try {
+                        const result = await one(q);
+                        if (result.changed?.length) batch.changed++;
+                    } catch (error) {
+                        failed.push(ordinal(q));
+                        const wide = !error.question || /khóa AI|hạn mức|cổng OpenRouter|mô hình AI/i.test(error.message);
+                        if ((wide || failed.length >= 3) && !batch.stop) {
+                            batch.stop = true;
+                            message(error.message + ' Các câu đã xong vẫn được lưu.',true);
+                        }
+                    }
+                    batch.done++;
+                    show();
+                }
+            };
+            await Promise.all([worker(), worker(), worker()]);
+            if (!batch.stop) message('Đã xử lý ' + (batch.done - failed.length) + ' câu, tự chỉnh ' + batch.changed + ' câu.' + (failed.length ? ' Chưa xong câu ' + failed.sort((a,b)=>a-b).join(', ') + '; chạy lại để thử tiếp.' : ' Xem lại toàn đề rồi xác nhận một lần.'), Boolean(failed.length));
         } catch (error) { message(error.message,true); }
-        finally { batch = null; autoFinish(); await logs(); show(); }
+        finally { batch = null; autoFinish(); if (logOpen) await logs(); show(); }
     }
     function choose(q) { if (!batch) open(q); }
-    function summary() {
+    function summary(current) {
         const all=list(), checked=all.filter(finding).length, changed=all.filter(q=>finding(q)?.changed.length).length;
         const box=element('section',null,'pr-summary pr-whole');
         box.append(element('strong','AI hỗ trợ soạn đề'));
@@ -81,7 +100,7 @@ window.quizReview = ({root, data, element, action, api, message, paint, paintAll
         box.append(element('p',checked+'/'+all.length+' câu đã xử lý · '+changed+' câu đã chỉnh · '+all.filter(q=>visibleIssue(q)).length+' câu cần xử lý.','pr-auto-summary'));
         const tools=element('div',null,'paper-inline');
         if (batch) {
-            tools.append(element('strong','Đang xử lý '+batch.done+'/'+batch.total),action(batch.stop?'Đang dừng…':'Dừng sau câu này',()=>{batch.stop=true;show();},'pr-batch-stop'));
+            tools.append(element('strong','Đang xử lý '+batch.done+'/'+batch.total),action(batch.stop?'Đang dừng…':'Dừng lại',()=>{batch.stop=true;show();},'pr-batch-stop'));
         } else {
             if (ai) {
                 const reviewAll=action('AI tạo và kiểm đáp án toàn đề',()=>runAll(),'paper-primary');
@@ -108,7 +127,9 @@ window.quizReview = ({root, data, element, action, api, message, paint, paintAll
         }
         const pick=element('div',null,'pe-scope');
         for(const [id,label,test] of filters) {
-            const button=action(label+' '+all.filter(test).length,()=>{filter=id;const first=all.find(visible);if(first)choose(first);else show();});
+            const count=all.filter(test).length;
+            if(!count&&id!=='all'&&id!==filter)continue;
+            const button=action(label+' '+count,()=>{filter=id;const first=all.find(visible);if(first)choose(first);else show();});
             button.disabled=Boolean(batch);button.setAttribute('aria-pressed',filter===id);pick.append(button);
         }
         box.append(pick);
@@ -117,10 +138,17 @@ window.quizReview = ({root, data, element, action, api, message, paint, paintAll
             const row=action(null,()=>choose(q),'pr-overview-row');row.disabled=Boolean(batch);
             row.append(element('b',String(ordinal(q))),element('span',String(q.body||'Câu chưa có nội dung').replace(/!\[[^\]]*\]\([^)]*\)/g,'[Hình]').slice(0,100)),element('small',labels[state(q)]||'Chưa chạy AI'));
             overview.append(row);
+            // The reason stands under the question it belongs to.
+            if(q===current){row.setAttribute('aria-current','true');overview.append(detail(q));}
         }
         box.append(overview);
         if(logOpen) box.append(historyPanel());
         return box;
+    }
+    function logPlace(ref) {
+        if(!ref)return 'Toàn đề';
+        const at=ref.indexOf('/');
+        return at<0?ref:(data.sections.length>1?'Phần '+ref.slice(0,at)+' · ':'')+'Câu '+ref.slice(at+1);
     }
     function historyPanel() {
         const box=element('section',null,'pr-history');
@@ -130,7 +158,7 @@ window.quizReview = ({root, data, element, action, api, message, paint, paintAll
         const fieldNames={source_text:'Nguồn đề và đề xuất định dạng',body:'Đề và ô trả lời',kind:'Dạng câu',key:'Đáp án',partial:'Điểm từng phần',explanation:'Lời giải'};
         for(const log of logRows) {
             const item=element('details');
-            item.append(element('summary',new Date(log.at).toLocaleString('vi-VN')+' · '+log.user+' · '+(log.ref||'Toàn đề')+' · '+(log.action==='format_proposal'?'Đề xuất định dạng':log.action==='whole_review'?'Xác nhận toàn đề':Object.keys(log.changed||{}).length?'Đã tự chỉnh':'Đã kiểm / còn lưu ý')));
+            item.append(element('summary',new Date(log.at).toLocaleString('vi-VN')+' · '+log.user+' · '+logPlace(log.ref)+' · '+(log.action==='format_proposal'?'Đề xuất định dạng':log.action==='whole_review'?'Xác nhận toàn đề':Object.keys(log.changed||{}).length?'Đã tự chỉnh':['agree','key_ok','none'].includes(log.result?.verdict)?'Đáp án khớp':'Còn lưu ý')));
             const inside=element('div',null,'paper-expand');
             if(log.result) inside.append(element('p',[log.result.preparation,log.result.reasoning].filter(Boolean).join('\n')),element('small','Mô hình: '+(log.result.model||'Kiểm tra cấu trúc / API lỗi')+' · Chi phí: '+(log.result.cost == null ? 'Xem sổ usage (API chưa hoàn tất)' : log.result.cost+' USD')));
             for(const [field,delta] of Object.entries(log.changed||{})) {
@@ -146,9 +174,8 @@ window.quizReview = ({root, data, element, action, api, message, paint, paintAll
         if(logRows.length && logRows.length%20===0)box.append(action('Xem nhật ký cũ hơn',()=>logs(true)));
         return box;
     }
-    function panel(q) {
-        const pane=element('div',null,'pr-panel');pane.append(summary());
-        if(!q)return pane;
+    function detail(q) {
+        const pane=element('div',null,'pr-detail');
         const head=element('header',null,'pr-head');head.append(element('strong','Câu '+ordinal(q)),element('span',labels[state(q)]||'Chưa chạy AI','pr-chip'));
         const editButton=action('Sửa câu này',()=>edit(q),'paper-quiet');editButton.disabled=Boolean(batch);head.append(editButton);
         if(ai) {
@@ -160,7 +187,8 @@ window.quizReview = ({root, data, element, action, api, message, paint, paintAll
         if(issueOf(q))pane.append(element('p',issueOf(q),'paper-error'));
         const found=finding(q)?.result;
         if(found){
-            pane.append(element('p',found.preparation||found.reasoning,'pr-verdict'));
+            if(uncertain(q)&&found.answer)pane.append(element('p','AI giải ra: '+found.answer+'. Đối chiếu với đáp án đang có.','pr-verdict'));
+            else pane.append(element('p',found.preparation||{agree:'AI giải ra cùng đáp án.',key_ok:'Đáp án đúng.',none:'Nội dung đề ổn. Giáo viên chấm câu này.'}[found.verdict]||'AI chưa đủ căn cứ. Xem ghi chú dưới đây.','pr-verdict'));
             for(const issue of found.issues||[]) {
                 const row=element('div',null,'pr-local');row.append(element('strong',issue.message));if(issue.suggestion)row.append(element('p',issue.suggestion));pane.append(row);
             }
@@ -168,5 +196,10 @@ window.quizReview = ({root, data, element, action, api, message, paint, paintAll
         }
         return pane;
     }
-    return {state,visible,labels,start:(question=null)=>runAll(false,question),render(pane,q){window.quizReview.current=q;const top=pane.scrollTop;pane.replaceChildren(panel(q));pane.scrollTop=top;paintAll(pane);}};
+    function panel(q) {
+        const pane=element('div',null,'pr-panel');pane.append(summary(q));
+        if(q&&!visible(q))pane.append(detail(q));
+        return pane;
+    }
+    return {state,visible,labels,start:(question=null)=>runAll(false,question),render(pane,q){const moved=window.quizReview.current!==q;window.quizReview.current=q;const top=pane.scrollTop;pane.replaceChildren(panel(q));pane.scrollTop=top;paintAll(pane);if(moved&&!batch)pane.querySelector('[aria-current]')?.scrollIntoView({block:'nearest'});}};
 };

@@ -32,7 +32,7 @@ def review_summary(version, delivery=None, participation=None):
         )
     level = REVIEW_WHAT[what]
     if participation:
-        timing = "Sau khi ca thi của bạn kết thúc và kết quả được công bố"
+        timing = "Sau khi kỳ thi của bạn kết thúc và kết quả được công bố"
     elif delivery and delivery.lesson_id and delivery.lesson.is_result_hidden:
         timing = "Kết quả đang ẩn; chờ giáo viên công bố"
     elif what == "score":
@@ -139,8 +139,11 @@ def check_open(delivery, extension, now):
         raise PaperError("Đề đã đóng.")
 
 
-def refresh_open_sessions(delivery, old_minutes, preserve_deadlines=False):
-    """Move the end of attempts in progress. A shorter limit never cuts them."""
+def refresh_open_sessions(delivery, old_minutes, preserve_deadlines=False, users=None):
+    """Move the end of attempts in progress. A shorter limit never cuts them.
+
+    With `users`, only the attempts of these profiles are looked at.
+    """
     if delivery.contest_id:
         return 0
     now = timezone.now()
@@ -149,12 +152,19 @@ def refresh_open_sessions(delivery, old_minutes, preserve_deadlines=False):
         if old_minutes and delivery.time_limit
         else 0
     )
-    extensions = {e.user_id: e for e in delivery.extensions.all()}
+    extensions = delivery.extensions.all()
+    sessions = QuizPaperSession.objects.filter(
+        delivery=delivery, finished_at__isnull=True
+    )
+    if users is not None:
+        extensions = extensions.filter(user_id__in=users)
+        sessions = sessions.filter(attempt__user_id__in=users)
+    extensions = {e.user_id: e for e in extensions}
     moved = 0
     for session in (
-        QuizPaperSession.objects.select_for_update()
+        sessions.select_for_update()
         .select_related("attempt")
-        .filter(delivery=delivery, finished_at__isnull=True)
+        .defer("answers", "layout", "results")
         .order_by("pk")
     ):
         if session.deadline and session.deadline <= now:
@@ -225,4 +235,6 @@ def review_notice(session, now=None):
     if delivery.review_when == "date" and delivery.review_at:
         local = timezone.localtime(delivery.review_at)
         return f"Xem lại bài từ {local:%H:%M %d/%m/%Y}."
+    if delivery.review_when == "date":
+        return "Giáo viên chưa đặt ngày cho xem lại bài."
     return "Xem lại bài khi đã hết lượt hoặc đề đã đóng."

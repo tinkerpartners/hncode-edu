@@ -1,25 +1,8 @@
-{% macro template_picker(prefix='quiz-template') %}
-  <details class="quiz-template-picker">
-    <summary>{{ _('Tệp mẫu') }}</summary>
-    <div class="quiz-template-body paper-form">
-      <div class="quiz-template-options">
-        <label for="{{ prefix }}-profile">{{ _('Cấu trúc đề') }}
-          <select id="{{ prefix }}-profile" data-template-profile>
-            <option value="independent">{{ _('Câu độc lập') }}</option>
-            <option value="sections">{{ _('Đề chia phần') }}</option>
-            <option value="passage">{{ _('Đề có ngữ liệu hoặc bài nghe') }}</option>
-          </select>
-        </label>
-        <div class="quiz-template-links">
-          {% for kind, name in [('docx','Word'), ('md','Markdown'), ('tex','LaTeX'), ('zip','ZIP Overleaf')] %}
-            {% set base = url('paper_sample', kind) %}
-            <a class="paper-button" href="{{ base }}?profile=independent" data-template-link data-base="{{ base }}">{{ name }}</a>
-          {% endfor %}
-        </div>
-      </div>
-      <p class="pe-meta">{{ _('Word và Markdown: bắt đầu bằng “Câu 1.”, viết các lựa chọn A., B., C., D. rồi ghi “Đáp án: B”. Overleaf: tải ZIP mã nguồn của đề.') }} <a href="{{ url('paper_sample', 'guide') }}?profile=independent" data-template-link data-base="{{ url('paper_sample', 'guide') }}">{{ _('Hướng dẫn chi tiết') }}</a></p>
-    </div>
-  </details>
+{# Opens the samples over the page; without script it is an ordinary page. #}
+{% macro sample_link(slug, label) %}<a href="{{ url('paper_samples') }}?sample={{ slug }}" data-quiz-samples>{{ label }}</a>{% endmacro %}
+
+{% macro template_picker(slug='independent') %}
+  <a class="paper-button" href="{{ url('paper_samples') }}?sample={{ slug }}" data-quiz-samples><i class="fa fa-file-text" aria-hidden="true"></i> {{ _('Tệp mẫu') }}</a>
 {% endmacro %}
 
 {% macro source_fields(prefix='quiz-source') %}
@@ -43,14 +26,14 @@
     <label class="quiz-project-main" hidden>{{ _('Tệp chính LaTeX') }}<select name="main_file"></select></label>
     <p class="quiz-project-status" role="status"></p>
   </div>
-  <label data-source-panel="paste" class="paper-form">{{ _('Nội dung đề') }}<textarea name="markdown" rows="8" placeholder="{{ _('Dán đề từ Word, Markdown hoặc văn bản…') }}">{{ request.POST.get('markdown', '') }}</textarea></label>
+  <label data-source-panel="paste" class="paper-form">{{ _('Nội dung đề') }}<textarea name="markdown" rows="8" placeholder="{{ _('Dán đề từ Word, Markdown hoặc văn bản…') }}">{{ request.POST.get('markdown', '') or sample_text|default('') }}</textarea></label>
 {% endmacro %}
 
 {% macro answer_file() %}
   <details class="quiz-import-options">
     <summary>{{ _('Đáp án rời') }}</summary>
     <div class="paper-form paper-expand">
-      <label>{{ _('Tệp đáp án') }}<input type="file" name="key" accept=".docx,.md,.txt"><small class="pe-meta">{{ _('Word (.docx), Markdown hoặc văn bản.') }} <a href="{{ url('paper_sample', 'simple_key') }}">{{ _('Tải mẫu đáp án') }}</a></small></label>
+      <label>{{ _('Tệp đáp án') }}<input type="file" name="key" accept=".docx,.md,.txt"><small class="pe-meta">{{ _('Word (.docx), Markdown hoặc văn bản.') }} Nhận cả bảng đáp án chia theo PHẦN I, II, III. {{ sample_link('key-parts', _('Xem mẫu đáp án')) }}</small></label>
       {% if caller is defined %}{{ caller() }}{% endif %}
     </div>
   </details>

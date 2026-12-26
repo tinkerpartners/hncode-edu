@@ -70,6 +70,7 @@
     let expired = false;
     let conflict = null;
     let submitting = false;
+    let uploading = 0;
     let current = 0;
     let flags = new Set();
     const progressState = new Map();
@@ -134,6 +135,7 @@
             const required = question.querySelectorAll('[data-part]').length;
             return !entries ? 'empty' : (entries === required ? 'complete' : 'partial');
         }
+        if (question.querySelector('.paper-files-list li')) return 'complete';
         return (Array.isArray(value) ? value.length : value.trim()) ? 'complete' : 'empty';
     }
 
@@ -239,6 +241,104 @@
         confirm.disabled = submitting;
     }
 
+    // A phone photo is several megabytes; the writing stays readable at this size.
+    // Drawing it again also leaves out where and with which phone it was taken.
+    async function smaller(file) {
+        const picturePng = file.type === 'image/png';
+        if (!file.type.startsWith('image/') || (picturePng && file.size < 900000)) return file;
+        try {
+            const picture = await createImageBitmap(file, {imageOrientation: 'from-image'});
+            const scale = Math.min(1, 2200 / Math.max(picture.width, picture.height));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.round(picture.width * scale);
+            canvas.height = Math.round(picture.height * scale);
+            const pen = canvas.getContext('2d');
+            pen.fillStyle = '#fff';
+            pen.fillRect(0, 0, canvas.width, canvas.height);
+            pen.drawImage(picture, 0, 0, canvas.width, canvas.height);
+            picture.close?.();
+            const blob = await new Promise(done => canvas.toBlob(done, 'image/jpeg', 0.85));
+            return blob && (!picturePng || blob.size < file.size) ? new File([blob], file.name.replace(/\.\w+$/, '') + '.jpg', {type: 'image/jpeg'}) : file;
+        } catch { return file; }
+    }
+
+    async function sendFile(q, fields) {
+        const body = new FormData();
+        for (const [name, value] of Object.entries(fields)) body.append(name, value);
+        const response = await fetch(q.querySelector('.paper-files').dataset.upload, {
+            method: 'POST', credentials: 'same-origin', headers: {'X-CSRFToken': token()}, body,
+        });
+        const result = await response.json().catch(() => ({error: response.status === 413 ? 'Tệp quá lớn.' : ''}));
+        if (result.result) { closed = true; window.location.assign(result.result); throw new Error('Đã hết giờ làm bài.'); }
+        if (!response.ok) throw new Error(result.error || 'Máy chủ chưa nhận được tệp.');
+        return result;
+    }
+
+    // Say it before a slow upload, not after.
+    function checked(file) {
+        if (/\.hei[cf]$/i.test(file.name) || /hei[cf]/i.test(file.type)) throw new Error('Trình duyệt này chưa đọc được ảnh HEIC. Chụp bằng nút Chụp / chọn ảnh, hoặc chọn ảnh JPG, PNG.');
+        if (file.size > 7 * 1024 * 1024) throw new Error('Tệp “' + file.name + '” lớn hơn 7 MB. Chọn tệp nhỏ hơn hoặc chụp từng trang.');
+        return file;
+    }
+
+    async function addFiles(q, input) {
+        const files = [...input.files];
+        input.value = '';
+        const box = q.querySelector('.paper-files');
+        const note = box.querySelector('[data-file-note]');
+        if (preview || !box.dataset.upload || !files.length) return;
+        let sent = 0;
+        uploading += 1;
+        note.classList.remove('paper-error');
+        try {
+            for (const file of files) {
+                note.textContent = 'Đang tải ' + (sent + 1) + '/' + files.length + '…';
+                const item = await sendFile(q, {question: q.dataset.key, file: checked(await smaller(file))});
+                sent += 1;
+                const row = document.createElement('li');
+                const link = document.createElement('a');
+                const remove = document.createElement('button');
+                row.dataset.token = item.token;
+                link.href = item.url; link.target = '_blank'; link.rel = 'noopener';
+                if (item.image) {
+                    const image = document.createElement('img');
+                    image.src = item.url; image.alt = item.name;
+                    link.append(image);
+                } else link.textContent = item.name;
+                remove.type = 'button'; remove.className = 'paper-quiet'; remove.textContent = '×';
+                remove.setAttribute('data-file-remove', '');
+                remove.setAttribute('aria-label', 'Bỏ tệp ' + item.name);
+                row.append(link, remove);
+                box.querySelector('.paper-files-list').append(row);
+            }
+            note.textContent = 'Đã lưu ' + sent + ' tệp.';
+        } catch (error) {
+            note.classList.add('paper-error');
+            note.textContent = (sent ? 'Đã lưu ' + sent + '/' + files.length + ' tệp. ' : '')
+                + (error instanceof TypeError ? 'Mất mạng, tệp chưa được lưu. Chọn lại tệp để thử lại.' : error.message);
+        } finally {
+            uploading -= 1;
+            updateQuestion(q);
+            progress();
+        }
+    }
+
+    async function removeFile(q, row) {
+        const note = q.querySelector('[data-file-note]');
+        if (preview || !window.confirm('Bỏ tệp này khỏi bài làm?')) return;
+        try {
+            await sendFile(q, {remove: row.dataset.token});
+            row.remove();
+            note.classList.remove('paper-error');
+            note.textContent = 'Đã bỏ tệp.';
+        } catch (error) {
+            note.classList.add('paper-error');
+            note.textContent = error instanceof TypeError ? 'Mất mạng, chưa bỏ được tệp.' : error.message;
+        }
+        updateQuestion(q);
+        progress();
+    }
+
     function scheduleSave() {
         clearTimeout(saveTimer);
         saveTimer = setTimeout(send, 500);
@@ -289,9 +389,9 @@
         byId('paper-conflict').hidden = false;
         const numbers = result.conflicts.map(key => questionsByKey.get(key)?.dataset.number).filter(Boolean);
         byId('paper-conflict-text').textContent = numbers.length
-            ? 'Có thay đổi khác nhau ở câu ' + numbers.join(', ') + '. Chọn phiên bản bạn muốn giữ.'
-            : 'Đáp án trên máy chủ vừa thay đổi. Kiểm tra lại trước khi nộp.';
-        setStatus('Cần kiểm tra phiên bản đáp án', true);
+            ? 'Câu ' + numbers.join(', ') + ' ở trang này khác đáp án đã lưu từ cửa sổ hoặc máy khác. Chọn đáp án muốn giữ.'
+            : 'Đáp án vừa được sửa từ cửa sổ hoặc máy khác. Kiểm tra lại trước khi nộp.';
+        setStatus('Chọn đáp án muốn giữ', true);
     }
 
     // A new sign-in changes the token kept in the cookie.
@@ -440,6 +540,7 @@
     }
     for (const q of questions) {
         q.addEventListener('change', event => {
+            if (event.target.type === 'file') { addFiles(q, event.target); return; }
             if (event.target.matches('input, textarea, select')) changed(q);
         });
         q.addEventListener('input', event => {
@@ -456,6 +557,7 @@
                 progress();
                 store();
             }
+            if (button.hasAttribute('data-file-remove')) removeFile(q, button.closest('li'));
             if (button.classList.contains('paper-clear')) {
                 const row = button.closest('fieldset') || q;
                 for (const input of row.querySelectorAll('input[type=radio]')) input.checked = false;
@@ -469,7 +571,8 @@
                 if (button.dataset.move === '-1') list.insertBefore(row, next);
                 else list.insertBefore(next, row);
                 row.querySelector('[data-move="' + button.dataset.move + '"]').focus();
-                if (list.dataset.accepted === '1') changed(q);
+                list.dataset.accepted = '1';
+                changed(q);
             }
             if (button.hasAttribute('data-order-save') || button.hasAttribute('data-order-clear')) {
                 q.querySelector('.paper-order').dataset.accepted = button.hasAttribute('data-order-save') ? '1' : '0';
@@ -625,7 +728,7 @@
         for (const [key, entry] of Object.entries(pending)) entry.base = saved.answers[key] ?? null;
         reconcile(saved.answers);
         byId('paper-conflict').hidden = true;
-        setStatus(keep ? 'Đang đồng bộ đáp án bạn chọn…' : 'Đã mở đáp án trên máy chủ');
+        setStatus(keep ? 'Đang lưu đáp án ở trang này…' : 'Đã lấy đáp án đã lưu');
         lockInputs();
         store();
         send();
@@ -634,6 +737,7 @@
     byId('paper-keep-mine').addEventListener('click', () => resolveConflict(true));
     byId('paper-return').addEventListener('click', () => dialog.close());
     submit?.addEventListener('click', () => {
+        if (uploading) { setStatus('Đợi tải xong ảnh bài làm rồi nộp.', true); return; }
         const {complete, partial} = progress();
         const remaining = questions.length - complete - partial;
         byId('paper-submit-summary').textContent = 'Đã nhập đáp án ' + (complete + partial) + '/' + questions.length
@@ -649,7 +753,7 @@
     });
     window.addEventListener('online', send);
     window.addEventListener('beforeunload', event => {
-        if (!closed && !expired && (batch || Object.keys(pending).length)) {
+        if (!closed && !expired && (uploading || batch || Object.keys(pending).length)) {
             event.preventDefault();
             event.returnValue = '';
         }

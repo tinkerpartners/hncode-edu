@@ -82,6 +82,15 @@ def quiz_labels(values):
     return labels
 
 
+# How a question with several right choices is marked. Without a rule only the
+# exact set earns points. The formulas are those of the basic Quiz.
+MULTIPLE_RULES = {
+    "partial_credit": "Từng phần, trừ theo tỉ lệ phương án sai",
+    "right_minus_wrong": "Mỗi phương án sai trừ một phương án đúng",
+    "correct_only": "Chỉ tính phương án đúng, không trừ sai",
+}
+
+
 def identifier(value):
     if not isinstance(value, str) or not IDENT.fullmatch(value):
         raise PaperError(
@@ -134,7 +143,7 @@ def normalize_question(q):
         **{key: value for key, value in quiz_labels(q).items() if value},
     }
     if kind != "ES" and q.get("key") in (None, "", [], {}):
-        raise PaperError("Chưa có đáp án. Thêm đáp án trước khi lưu hoặc phát hành.")
+        raise PaperError("Chưa có đáp án. Thêm đáp án trước khi lưu hoặc giao bài.")
     if kind in {"MC", "MA", "TF", "TG", "MT", "OR"}:
         out["options"] = (
             [{"id": "true", "text": "Đúng"}, {"id": "false", "text": "Sai"}]
@@ -154,6 +163,10 @@ def normalize_question(q):
         ):
             raise PaperError("Số đáp án không phù hợp với dạng câu.")
         out["key"] = key
+        if kind == "MA" and q.get("rule"):
+            if q["rule"] not in MULTIPLE_RULES:
+                raise PaperError("Chọn lại cách chấm câu nhiều đáp án.")
+            out["rule"] = q["rule"]
     elif kind == "TG":
         key = q.get("key")
         ids = {opt["id"] for opt in out["options"]}
@@ -205,6 +218,8 @@ def normalize_question(q):
         if places is not None and -Decimal(out["key"]).as_tuple().exponent != places:
             raise PaperError("Đáp số mẫu phải ghi đủ số chữ số thập phân đã chọn.")
         out["decimals"] = places
+    elif kind == "ES" and q.get("files") is True:
+        out["files"] = True
     return out
 
 
@@ -286,7 +301,7 @@ def normalize_paper(raw, *, allow_zero_total=False):
             "[Cần bổ sung ảnh ",
         )
     ):
-        raise PaperError("Còn ảnh hoặc công thức cần sửa trước khi phát hành.")
+        raise PaperError("Còn ảnh hoặc công thức cần sửa trước khi giao bài.")
     return normalized, len(all_ids), total
 
 
@@ -332,6 +347,9 @@ def make_layout(data, seed):
                     and kind in {"MC", "MA"}
                 ):
                     rng.shuffle(ids)
+                    # A list that starts in order looks answered when it is not.
+                    while kind == "OR" and ids == q.get("key"):
+                        rng.shuffle(ids)
                 targets = [opt["id"] for opt in q.get("targets", [])]
                 if section["shuffle_choices"] and not q["fixed"] and kind == "MT":
                     rng.shuffle(targets)
@@ -400,6 +418,16 @@ def score(q, answer, manual=None):
     return _score(q, answer, manual)
 
 
+def _multiple(rule, chosen, key, options):
+    right, wrong = len(chosen & key), len(chosen - key)
+    credit = Decimal(right) / len(key)
+    if rule == "partial_credit" and wrong:
+        credit -= Decimal(wrong) / (len(options) - len(key))
+    elif rule == "right_minus_wrong":
+        credit = Decimal(right - wrong) / len(key)
+    return max(ZERO, credit)
+
+
 def _score(q, answer, manual=None):
     kind = q["kind"]
     maximum = Decimal(q["points"])
@@ -407,7 +435,9 @@ def _score(q, answer, manual=None):
     fraction = ZERO
     if kind == "ES":
         return manual if manual is not None else (None if answer else ZERO)
-    if kind in {"MC", "MA", "TF"}:
+    if kind == "MA" and q.get("rule"):
+        fraction = _multiple(q["rule"], set(answer or []), set(key), q["options"])
+    elif kind in {"MC", "MA", "TF"}:
         fraction = Decimal(set(answer or []) == set(key))
     elif kind == "OR":
         fraction = Decimal(answer == key)

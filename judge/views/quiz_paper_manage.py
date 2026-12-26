@@ -11,15 +11,19 @@ from django.core import signing
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
-from django.db.models import Avg, Count, Max, Min
-from django.http import Http404
+from django.db.models import Avg, Count, Exists, Max, Min, OuterRef, Q
+from django.core.paginator import Paginator
+from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import path, reverse
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_http_methods
 
 from judge.models import (
+    ContestParticipation,
     Course,
+    CourseContest,
+    CourseRole,
     Profile,
     Quiz,
     QuizPaperDelivery,
@@ -28,6 +32,7 @@ from judge.models import (
     QuizPaperSession,
     QuizPaperVersion,
 )
+from judge.models.course import RoleInCourse
 from judge.utils import quiz_regrade
 from judge.utils.quiz_paper import PaperError, text
 from judge.utils.quiz_rules import (
@@ -39,7 +44,10 @@ from judge.utils.quiz_rules import (
     whole,
 )
 from judge.utils.quiz_stats import question_stats
-from judge.views.quiz_paper import _html, editor, get_paper, page
+from judge.views.quiz_paper import _html, editor, get_paper, page, show_blanks
+
+# A larger class is searched on the server instead of listed on the page.
+PEOPLE = 300
 
 
 def manages(request, delivery):
@@ -113,6 +121,8 @@ def rules(request, code, delivery_id):
             )
         return redirect("paper_delivery_rules", code, delivery.pk)
     latest = quiz.paper_versions.defer("data").first() if can_edit else None
+    listed = [_person(profile) for profile in _people(delivery)[: PEOPLE + 1]]
+    extensions = list(delivery.extensions.select_related("user__user"))
     return page(
         request,
         "rules",
@@ -143,14 +153,13 @@ def rules(request, code, delivery_id):
         latest=latest,
         whats=REVIEW_WHAT,
         whens=REVIEW_WHEN,
-        extensions=delivery.extensions.select_related("user__user"),
+        people=listed if len(listed) <= PEOPLE else [],
+        many_people=len(listed) > PEOPLE,
+        extensions=extensions,
         extension_snapshot=signing.dumps(
             {
                 "delivery": delivery.pk,
-                "users": {
-                    str(e.user_id): _extension_values(e)
-                    for e in delivery.extensions.all()
-                },
+                "users": {str(e.user_id): _extension_values(e) for e in extensions},
             },
             salt="quiz-extension",
             compress=True,
@@ -174,7 +183,7 @@ def _save_rules(request, quiz, delivery):
         if latest and latest.pk != delivery.version_id:
             if _used(delivery):
                 raise PaperError(
-                    "Đã có lượt làm nên giữ phiên bản. Dùng Sửa đáp án và chấm lại."
+                    "Đã có lượt làm nên giữ bản đề cũ. Dùng Sửa đáp án và chấm lại."
                 )
             values["version"] = latest
     for field, value in values.items():
@@ -204,11 +213,114 @@ def _extension_values(extension):
     ]
 
 
+def _people(delivery):
+    """Who can take the paper at this place, for the teacher to pick from."""
+    people = Q(pk__in=delivery.extensions.values("user_id"))
+    if delivery.lesson_id:
+        people |= Q(
+            pk__in=CourseRole.objects.filter(
+                course_id=delivery.lesson.lesson.course_id
+            ).values("user_id")
+        )
+    elif delivery.contest_id:
+        contest = delivery.contest.contest
+        people |= Q(
+            pk__in=ContestParticipation.objects.filter(contest=contest).values(
+                "user_id"
+            )
+        )
+        # Those invited may be granted more listening before they come in.
+        if contest.is_in_course:
+            people |= Q(
+                pk__in=CourseRole.objects.filter(
+                    course__in=CourseContest.objects.filter(contest=contest).values(
+                        "course_id"
+                    )
+                ).values("user_id")
+            )
+        elif contest.is_private:
+            people |= Q(pk__in=contest.private_contestants.values("pk"))
+        elif contest.is_organization_private:
+            people |= Q(
+                pk__in=Profile.objects.filter(
+                    organizations__in=contest.organizations.values("pk")
+                ).values("pk")
+            )
+    else:
+        people |= Q(
+            pk__in=QuizPaperSession.objects.filter(delivery=delivery).values(
+                "attempt__user_id"
+            )
+        )
+    # Teachers and assistants can take it too, but students are who gets picked.
+    found = Profile.objects.filter(people).select_related("user")
+    if not delivery.lesson_id:
+        return found.order_by("user__username")
+    staff = CourseRole.objects.filter(
+        course_id=delivery.lesson.lesson.course_id, user_id=OuterRef("pk")
+    ).exclude(role=RoleInCourse.STUDENT)
+    return found.annotate(staff=Exists(staff)).order_by("staff", "user__username")
+
+
+def _person(profile):
+    name, username = profile.user.get_full_name(), profile.user.username
+    return username, f"{name} · {username}" if name else username
+
+
+@login_required
+@require_GET
+def people(request, code, delivery_id):
+    """Find students of a place too large to list on the page."""
+    delivery = _delivery(request, get_paper(code), delivery_id)
+    found = _people(delivery)
+    for word in request.GET.get("term", "")[:100].split():
+        found = found.filter(
+            Q(user__username__icontains=word)
+            | Q(user__first_name__icontains=word)
+            | Q(user__last_name__icontains=word)
+        )
+    listing = Paginator(found, 30).get_page(request.GET.get("page"))
+    return JsonResponse(
+        {
+            "results": [
+                dict(zip(("id", "text"), _person(profile))) for profile in listing
+            ],
+            "pagination": {"more": listing.has_next()},
+        }
+    )
+
+
 def _extend(request, delivery):
-    name = request.POST.get("username", "").strip()
-    profile = Profile.objects.filter(user__username=name).first()
-    if profile is None:
-        raise PaperError(f"Không có tài khoản “{name[:40]}”.")
+    names = list(
+        dict.fromkeys(
+            name.strip() for name in request.POST.getlist("username") if name.strip()
+        )
+    )
+    if not names:
+        raise PaperError("Chọn học sinh cần gia hạn.")
+    if len(names) > 200:
+        raise PaperError("Mỗi lần gia hạn tối đa 200 học sinh.")
+    found = {
+        profile.user.username: profile
+        for profile in Profile.objects.filter(user__username__in=names).select_related(
+            "user"
+        )
+    }
+    for name in names:
+        if name not in found:
+            raise PaperError(f"Không có tài khoản “{name[:40]}”.")
+    if not delivery.practice_id:
+        allowed = set(
+            _people(delivery)
+            .filter(user__username__in=names)
+            .values_list("user__username", flat=True)
+        )
+        for name in names:
+            if name not in allowed:
+                raise PaperError(
+                    f"“{name[:40]}” không thuộc "
+                    + ("khóa học này." if delivery.lesson_id else "kỳ thi này.")
+                )
     values = {
         "minutes": whole(request.POST.get("minutes") or 0, 0, 1440, "Số phút"),
         "attempts": whole(request.POST.get("attempts") or 0, 0, 100, "Số lượt"),
@@ -223,7 +335,7 @@ def _extend(request, delivery):
     mode = request.POST.get("mode", "set")
     if mode not in {"add", "set"}:
         raise PaperError("Chọn cách cấp thêm hoặc điều chỉnh gia hạn.")
-    current = delivery.extensions.filter(user=profile).first()
+    seen = None
     if mode == "add" or request.POST.get("snapshot"):
         try:
             snapshot = signing.loads(
@@ -233,31 +345,53 @@ def _extend(request, delivery):
             raise PaperError(
                 "Form gia hạn đã hết hạn. Tải lại trang trước khi cấp thêm."
             )
-        before = _extension_values(current) if current else None
-        if (
-            snapshot.get("delivery") != delivery.pk
-            or snapshot.get("users", {}).get(str(profile.pk)) != before
+        if snapshot.get("delivery") != delivery.pk:
+            raise PaperError("Form gia hạn thuộc lần giao khác. Tải lại trang.")
+        seen = snapshot.get("users", {})
+    ids = [found[name].pk for name in names]
+    current = {e.user_id: e for e in delivery.extensions.filter(user_id__in=ids)}
+    new = []
+    for pk in ids:
+        old = current.get(pk)
+        if seen is not None and seen.get(str(pk)) != (
+            _extension_values(old) if old else None
         ):
             raise PaperError(
                 "Gia hạn của học sinh vừa thay đổi. Tải lại để tránh cấp trùng hoặc ghi đè."
             )
-    if current and mode == "add":
-        for field, maximum in (("minutes", 1440), ("attempts", 100), ("plays", 20)):
-            values[field] = whole(
-                getattr(current, field) + values[field], 0, maximum, "Tổng mức gia hạn"
-            )
-        values["close_at"] = max(
-            filter(None, (values["close_at"], current.close_at)), default=None
-        )
-    QuizPaperExtension.objects.update_or_create(
-        delivery=delivery, user=profile, defaults=values
-    )
+        given = _added(old, values) if old and mode == "add" else values
+        if old:
+            for field, value in given.items():
+                setattr(old, field, value)
+        else:
+            new.append(QuizPaperExtension(delivery=delivery, user_id=pk, **given))
+    QuizPaperExtension.objects.bulk_create(new)
+    QuizPaperExtension.objects.bulk_update(current.values(), list(values))
     moved = refresh_open_sessions(
-        delivery, delivery.time_limit, preserve_deadlines=True
+        delivery, delivery.time_limit, preserve_deadlines=True, users=ids
     )
-    return f"Đã {'cấp thêm' if mode == 'add' else 'điều chỉnh gia hạn'} cho {name}." + (
+    if len(names) > 1:
+        return f"Đã lưu gia hạn cho {len(names)} học sinh." + (
+            f" Đã đổi hạn của {moved} bài đang làm." if moved else ""
+        )
+    done = "cấp thêm" if mode == "add" else "điều chỉnh gia hạn"
+    return f"Đã {done} cho {names[0]}." + (
         " Bài đang làm đã có hạn mới." if moved else ""
     )
+
+
+def _added(old, values):
+    """What a student already has, plus what is granted now."""
+    total = {
+        field: whole(
+            getattr(old, field) + values[field], 0, maximum, "Tổng mức gia hạn"
+        )
+        for field, maximum in (("minutes", 1440), ("attempts", 100), ("plays", 20))
+    }
+    total["close_at"] = max(
+        filter(None, (values["close_at"], old.close_at)), default=None
+    )
+    return total
 
 
 def _regrade_scope(request, quiz):
@@ -304,7 +438,7 @@ def regrade(request, code):
                     seen[row["qid"]] = row
         rows = sorted(seen.values(), key=lambda row: row["number"])
         for row in rows:
-            row["html"] = _html(quiz, row["body"])
+            row["html"] = show_blanks(_html(quiz, row["body"]))
             row["mode"] = "new"
             row["picked"] = row["changed"] and not row["moved"]
         if request.method == "POST":
@@ -375,6 +509,7 @@ def regrade(request, code):
         quiz=quiz,
         rows=rows,
         changed_count=sum(row["changed"] for row in rows),
+        numbers={row["qid"]: row["number"] for row in rows},
         modes=quiz_regrade.MODES,
         result=result,
         error=error,
@@ -470,7 +605,7 @@ def stats(request, code):
             .iterator(chunk_size=200),
         )
         for row in report["rows"]:
-            row["html"] = _html(quiz, row["body"])
+            row["html"] = show_blanks(_html(quiz, row["body"]))
         scored = sessions.aggregate(
             mean=Avg("attempt__score"),
             best=Max("attempt__score"),
@@ -514,6 +649,11 @@ urlpatterns = [
         "paper/<slug:code>/delivery/<int:delivery_id>/rules/",
         rules,
         name="paper_delivery_rules",
+    ),
+    path(
+        "paper/<slug:code>/delivery/<int:delivery_id>/people/",
+        people,
+        name="paper_delivery_people",
     ),
     path("paper/<slug:code>/regrade/", regrade, name="paper_regrade"),
     path("paper/<slug:code>/stats/", stats, name="paper_stats"),

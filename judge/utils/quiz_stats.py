@@ -33,7 +33,7 @@ def question_stats(version, sessions):
     total = 0
     for session in sessions:
         if session.version_id != version.pk:
-            raise PaperError("Chọn một phiên bản để thống kê các lượt làm tương ứng.")
+            raise PaperError("Chọn một bản đề để thống kê các lượt làm tương ứng.")
         total += 1
         results = session.results.get("questions", {})
         for qid, row in index.items():

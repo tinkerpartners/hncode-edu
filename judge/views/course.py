@@ -54,6 +54,7 @@ from judge.models import (
     Organization,
     CourseLessonQuiz,
     QuizAttempt,
+    QuizPaperSession,
     BestSubmission,
     BestQuizAttempt,
     QuizQuestionAssignment,
@@ -73,6 +74,8 @@ from judge.utils.course_order import (
     save_course_order,
 )
 from judge.utils.grades_version import cached_grades_version
+from judge.utils.quiz_delivery import copied_dates_notice, copy_delivery
+from judge.utils.quiz_workspace import can_open_attempt
 from judge.utils.grades_export import grades_workbook
 from judge.utils.course_prerequisites import get_lesson_lock_status
 from judge.utils.hidden_results import (
@@ -227,7 +230,40 @@ def _bulk_quiz_total_points(quiz_ids):
     }
 
 
-def bulk_calculate_lessons_progress(students, lessons, bulk_problem_points):
+def _best_quiz_results(user_ids, lesson_quizzes, viewer=None):
+    """Best (score, max score) per (user, lesson quiz), and the quizzes to mask.
+
+    A sectioned Quiz has no question assignments: each attempt carries the total
+    of the version it was given. Results hidden from the viewer are left out.
+    """
+    lesson_quizzes = list(lesson_quizzes)
+    hidden = {
+        lq.id
+        for lq in lesson_quizzes
+        if viewer is not None
+        and lq.is_result_hidden
+        and lq.quiz.is_sectioned
+        and lq.quiz.should_hide_result(viewer, lesson_quiz=lq)
+    }
+    shown = {lq.id: lq.quiz for lq in lesson_quizzes if lq.id not in hidden}
+    if not shown or not user_ids:
+        return {}, hidden
+    totals = _bulk_quiz_total_points(
+        {quiz.id for quiz in shown.values() if not quiz.is_sectioned}
+    )
+    best = {}
+    for user_id, lesson_quiz_id, score, max_score in BestQuizAttempt.objects.filter(
+        user_id__in=user_ids, lesson_quiz_id__in=shown
+    ).values_list("user_id", "lesson_quiz_id", "score", "max_score"):
+        quiz = shown[lesson_quiz_id]
+        total = max_score if quiz.is_sectioned else totals.get(quiz.id, 0)
+        best[user_id, lesson_quiz_id] = (float(score or 0), float(total or 0))
+    return best, hidden
+
+
+def bulk_calculate_lessons_progress(
+    students, lessons, bulk_problem_points, viewer=None
+):
     """
     Calculate progress for all students and lessons using pre-fetched data.
     Includes both problem scores and quiz scores.
@@ -236,6 +272,8 @@ def bulk_calculate_lessons_progress(students, lessons, bulk_problem_points):
         students: List of Profile objects
         lessons: QuerySet of CourseLesson objects (should be prefetched)
         bulk_problem_points: Dict from bulk_max_case_points_per_problem()
+        viewer: User the numbers are shown to. Leave it out for unlocking, which
+            counts every result.
 
     Returns:
         Dict: {student: lesson_progress_dict}
@@ -260,42 +298,12 @@ def bulk_calculate_lessons_progress(students, lessons, bulk_problem_points):
             lesson_id__in=lesson_ids, is_visible=True
         ).select_related("quiz")
     )
-    quiz_totals = _bulk_quiz_total_points({lq.quiz_id for lq in all_lesson_quizzes})
     for lq in all_lesson_quizzes:
-        lesson_quizzes_data[lq.lesson_id].append(
-            {"id": lq.id, "quiz_id": lq.quiz_id, "points": lq.points}
-        )
+        lesson_quizzes_data[lq.lesson_id].append({"id": lq.id, "points": lq.points})
 
-    # Bulk fetch best quiz attempts for all students and lessons
-    # Build a dict of {(student_id, lesson_quiz_id): best_score_ratio}
-    student_ids = [s.id for s in students]
-    lesson_quiz_ids = []
-    quiz_ids = set()
-    lesson_quiz_to_quiz = {}  # Map lesson_quiz_id -> quiz_id
-
-    for lesson_id, quizzes in lesson_quizzes_data.items():
-        for quiz_data in quizzes:
-            lesson_quiz_ids.append(quiz_data["id"])
-            quiz_ids.add(quiz_data["quiz_id"])
-            lesson_quiz_to_quiz[quiz_data["id"]] = quiz_data["quiz_id"]
-
-    # Get best attempts for all students and lesson quizzes
-    best_quiz_scores = {}
-    if lesson_quiz_ids and student_ids:
-        cached_best_attempts = BestQuizAttempt.objects.filter(
-            user_id__in=student_ids,
-            lesson_quiz_id__in=lesson_quiz_ids,
-        ).values("user_id", "lesson_quiz_id", "score", "max_score")
-
-        for attempt in cached_best_attempts:
-            lesson_quiz_id = attempt["lesson_quiz_id"]
-            quiz_id = lesson_quiz_to_quiz.get(lesson_quiz_id)
-            quiz_max = quiz_totals.get(quiz_id, 0)
-            if quiz_max and quiz_max > 0:
-                ratio = float(attempt["score"] or 0) / float(quiz_max)
-            else:
-                ratio = 0
-            best_quiz_scores[(attempt["user_id"], lesson_quiz_id)] = ratio
+    best_quizzes, _hidden = _best_quiz_results(
+        [s.id for s in students], all_lesson_quizzes, viewer
+    )
 
     for student in students:
         student_results = {}
@@ -322,9 +330,11 @@ def bulk_calculate_lessons_progress(students, lessons, bulk_problem_points):
                 quiz_points = quiz_data["points"] or 0
                 total_points += quiz_points
 
-                # Get best score ratio for this student and lesson quiz
-                score_ratio = best_quiz_scores.get((student.id, quiz_data["id"]), 0)
-                achieved_points += score_ratio * quiz_points
+                score, max_score = best_quizzes.get(
+                    (student.id, quiz_data["id"]), (0, 0)
+                )
+                if max_score > 0:
+                    achieved_points += score / max_score * quiz_points
 
             student_results[lesson.id] = {
                 "achieved_points": achieved_points,
@@ -514,7 +524,7 @@ def bulk_calculate_courses_total_progress(profile, courses, viewer=None):
     # Both helpers read the entire page at once: quiz and participation queries
     # must not be repeated for every course card.
     lesson_grades = bulk_calculate_lessons_progress(
-        students, lessons, bulk_problem_points
+        students, lessons, bulk_problem_points, viewer
     )[profile]
     contest_grades = bulk_calculate_contests_progress(students, contests)[profile]
 
@@ -1159,7 +1169,7 @@ class CourseDetail(CourseDetailMixin, DetailView):
             students, all_problems, viewer=self.request.user
         )
         lesson_progress_bulk = bulk_calculate_lessons_progress(
-            students, lessons, bulk_problem_points
+            students, lessons, bulk_problem_points, self.request.user
         )
         contest_progress_bulk = bulk_calculate_contests_progress(students, contests)
 
@@ -1380,6 +1390,7 @@ class CourseLessonDetail(CourseDetailMixin, DetailView):
                         else None
                     ),
                     "result_hidden": result_hidden,
+                    "pending": best_attempt is not None and best_attempt.score is None,
                     "max_score": (
                         lesson_quiz.paper_delivery.version.total
                         if hasattr(lesson_quiz, "paper_delivery")
@@ -1509,6 +1520,7 @@ class CourseLessonForm(forms.ModelForm):
             "content",
             "order",
         ]
+        labels = {"exclude_from_grades": "Không tính vào sổ điểm của khóa"}
         widgets = {
             "title": forms.TextInput(),
             "content": HeavyPreviewPageDownWidget(preview=reverse_lazy("blog_preview")),
@@ -2482,7 +2494,7 @@ class CourseStudentResults(CourseAccessibleMixin, GradesLiveRefreshMixin, Detail
             all_students, all_problems, viewer=self.request.user
         )
         grade_lessons = bulk_calculate_lessons_progress(
-            all_students, self.lessons, bulk_problem_points
+            all_students, self.lessons, bulk_problem_points, self.request.user
         )
         grade_contests = bulk_calculate_contests_progress(all_students, self.contests)
 
@@ -2612,21 +2624,27 @@ class CourseStudentResultsLesson(
         )
 
         student_ids = [s.id for s in all_students]
-        quiz_totals = _bulk_quiz_total_points(
-            {lq.quiz_id for lq in self.lesson_quizzes}
+        best_quizzes, hidden_quizzes = _best_quiz_results(
+            student_ids, self.lesson_quizzes, self.request.user
         )
-
-        best_quiz_scores = {}
-        if self.lesson_quizzes and student_ids:
-            cached_best = BestQuizAttempt.objects.filter(
-                user_id__in=student_ids,
-                lesson_quiz__in=[lq.id for lq in self.lesson_quizzes],
-            ).values("user_id", "lesson_quiz__quiz_id", "score")
-
-            for attempt in cached_best:
-                best_quiz_scores[
-                    (attempt["user_id"], attempt["lesson_quiz__quiz_id"])
-                ] = {"score": float(attempt["score"] or 0)}
+        waiting = set(
+            QuizPaperSession.objects.filter(
+                pending=True,
+                finished_at__isnull=False,
+                attempt__user_id__in=student_ids,
+                attempt__lesson_quiz__in=self.lesson_quizzes,
+            ).values_list("attempt__user_id", "attempt__lesson_quiz_id")
+        )
+        self.waiting_counts = {}
+        for _user_id, slot_id in waiting:
+            self.waiting_counts[slot_id] = self.waiting_counts.get(slot_id, 0) + 1
+        # A zero alone does not tell who has not started from who failed.
+        states = {}
+        for user_id, slot_id, submitted in QuizAttempt.objects.filter(
+            user_id__in=student_ids, lesson_quiz__in=self.lesson_quizzes
+        ).values_list("user_id", "lesson_quiz_id", "is_submitted"):
+            if submitted or (user_id, slot_id) not in states:
+                states[user_id, slot_id] = "submitted" if submitted else "working"
 
         grades = {}
         for student in all_students:
@@ -2649,23 +2667,18 @@ class CourseStudentResultsLesson(
                 quiz_points = lesson_quiz.points or 0
                 total_points += quiz_points
 
-                quiz_max_score = quiz_totals.get(lesson_quiz.quiz_id, 0)
-                quiz_data = best_quiz_scores.get((student.id, lesson_quiz.quiz_id))
-
-                if quiz_data and quiz_max_score > 0:
-                    score_ratio = quiz_data["score"] / quiz_max_score
-                    achieved_points += score_ratio * quiz_points
-                    grades[student][f"quiz_{lesson_quiz.id}"] = {
-                        "score": quiz_data["score"],
-                        "max_score": quiz_max_score,
-                        "achieved": score_ratio * quiz_points,
-                    }
-                else:
-                    grades[student][f"quiz_{lesson_quiz.id}"] = {
-                        "score": 0,
-                        "max_score": quiz_max_score,
-                        "achieved": 0,
-                    }
+                key = (student.id, lesson_quiz.id)
+                score, max_score = best_quizzes.get(key, (0, 0))
+                achieved = score / max_score * quiz_points if max_score > 0 else 0
+                achieved_points += achieved
+                grades[student][f"quiz_{lesson_quiz.id}"] = {
+                    "score": score,
+                    "max_score": max_score,
+                    "achieved": achieved,
+                    "is_result_hidden": lesson_quiz.id in hidden_quizzes,
+                    "pending": key in waiting,
+                    "state": states.get(key, "new"),
+                }
 
             grades[student]["total"] = {
                 "achieved_points": achieved_points,
@@ -2747,6 +2760,9 @@ class CourseStudentResultsLesson(
             for p, ps in zip(self.problems, self.lesson.get_problems_and_scores())
         ]
         context["lesson_quizzes"] = self.lesson_quizzes
+        context["waiting_counts"] = (
+            getattr(self, "waiting_counts", {}) if self.is_editable else {}
+        )
 
         context["sidebar_lessons"] = _get_unlocked_lessons(
             self.course, self.request.profile, self.is_editable
@@ -2834,7 +2850,13 @@ class CourseLessonGradesExport(CourseStudentResultsLesson):
                 total["achieved_points"],
                 total["total_points"],
             ]
-            row += [grade["quiz_%s" % lq.id]["achieved"] for lq in self.lesson_quizzes]
+            for lq in self.lesson_quizzes:
+                value = grade["quiz_%s" % lq.id]
+                row.append(
+                    "Chờ chấm"
+                    if value["pending"] and not value["achieved"]
+                    else value["achieved"]
+                )
             for ps in problems:
                 value = grade.get(ps["problem_id"])
                 row.append(
@@ -2972,7 +2994,9 @@ class CourseLessonUserQuizAttemptsAjax(CourseAccessibleMixin, View):
         if not is_result_hidden:
             best_attempt = attempts_qs.order_by("-score").first()
 
-        can_view_results = bool(attempts) and attempts[0].is_accessible_by(request.user)
+        can_view_results = bool(attempts) and can_open_attempt(
+            request.user, attempts[0]
+        )
 
         return render(
             request,
@@ -3267,6 +3291,25 @@ class LessonClone(CourseEditableMixin, TitleMixin, SingleObjectFormView):
             if cloned_problems:
                 CourseLessonProblem.objects.bulk_create(cloned_problems)
 
+            # Quizzes are referenced, not duplicated. Saving the link of a
+            # sectioned Quiz delivers its newest version: put back the source's.
+            undated = []
+            for link in self.object.lesson_quizzes.select_related(
+                "quiz", "paper_delivery"
+            ):
+                cloned_link = CourseLessonQuiz.objects.create(
+                    lesson=cloned_lesson,
+                    quiz=link.quiz,
+                    max_attempts=link.max_attempts,
+                    points=link.points,
+                    order=link.order,
+                    is_visible=link.is_visible,
+                    is_result_hidden=link.is_result_hidden,
+                )
+                source = getattr(link, "paper_delivery", None)
+                if source and (copy := copy_delivery(source, "lesson", cloned_link)):
+                    undated.append(copy)
+
             # Add revision tracking details
             revisions.set_comment(
                 _("Cloned lesson '{}' to course {}").format(
@@ -3274,6 +3317,9 @@ class LessonClone(CourseEditableMixin, TitleMixin, SingleObjectFormView):
                 )
             )
             revisions.set_user(self.request.user)
+
+        if undated:
+            messages.info(self.request, copied_dates_notice(undated))
 
         # Redirect to edit the cloned lesson in target course
         return HttpResponseRedirect(
@@ -3666,6 +3712,10 @@ class CourseEditForm(DirectUploadFormMixin, ParticipationSettingsForm):
             ),
             "course_image": _(
                 "Optional. Upload an image for the course (maximum 5MB)."
+            ),
+            "show_rankings": (
+                "Khi tắt, học viên chỉ xem điểm của mình trong sổ điểm của khóa "
+                "và từng bài học."
             ),
         }
 

@@ -12,7 +12,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 
 from judge.tests import test_quiz_paper as paper_tests
-from judge.tests.test_quiz_ai import Fake, question, solved
+from judge.tests.test_quiz_ai import Fake, judged, question, solved
 from judge.utils import quiz_ai, quiz_ai_auto as auto
 from judge.utils.quiz_paper import PaperError
 
@@ -216,9 +216,101 @@ class QuizAutoTest(TestCase):
 
     def test_existing_wrong_key_can_be_replaced_and_source_value_is_in_log(self):
         self.put(question(key=["a"]))
-        result = self.process(Fake(prepared(["b"]), solved("B")))
+        fake = Fake(solved("B"), judged("key_wrong", "B", ["B"]))
+        result = self.process(fake)
         self.assertEqual(result["question"]["key"], ["b"])
+        self.assertEqual(result["result"]["verdict"], "agree")
+        self.assertIn("Đáp án cũ: A. Đáp án mới: B.", result["result"]["preparation"])
+        self.assertEqual(len({r.model for r in fake.requests}), 2)
         self.assertEqual(auto.history(self.quiz)[0]["changed"]["key"]["before"], ["a"])
+
+    def test_right_key_costs_one_call_and_is_never_replaced_by_one_model(self):
+        self.put(question(key=["b"]))
+        fake = Fake(solved("B"))
+        self.assertFalse(self.process(fake)["changed"])
+        self.assertEqual(len(fake.requests), 1)
+        for second in (judged("key_correct"), judged("key_wrong", "D", ["D"])):
+            result = self.process(Fake(solved("C"), second), force=True)
+            self.assertEqual(result["question"]["key"], ["b"])
+            self.assertFalse(result["changed"])
+
+    def test_essay_is_read_once_and_keeps_its_content(self):
+        self.put(question("ES", key=None, options=[]))
+        fake = Fake(solved())
+        result = self.process(fake)
+        self.assertEqual(result["result"]["verdict"], "none")
+        self.assertEqual(len(fake.requests), 1)
+
+    def test_answers_in_a_slightly_different_shape_are_accepted(self):
+        for kind, given, stored in (
+            ("MC", "b", ["b"]),
+            ("TF", True, ["true"]),
+            ("NU", 5, "5"),
+            ("NU", ["5"], "5"),
+            ("SA", "T5", [["T5"]]),
+            ("SA", ["Hà Nội", "Hanoi"], [["Hà Nội", "Hanoi"]]),
+            ("FB", ["5", ["7"]], [["5"], ["7"]]),
+        ):
+            with self.subTest(kind=kind, given=given):
+                self.assertEqual(auto._shaped(kind, given), stored)
+        raw = question("SA", key=None, options=[])
+        bare = auto._candidate(raw, prepared(None, "SA", key_json="T5"))
+        self.assertEqual(bare["key"], [["T5"]])
+
+    def two(self):
+        self.put(question(key=None))
+        self.draft.data["sections"][0]["groups"][0]["questions"].append(
+            question(id="2", key=None)
+        )
+        self.draft.save()
+
+    def test_questions_of_one_run_may_finish_in_any_order(self):
+        self.two()
+        inner = {}
+
+        def slow(raw, prompt, load, **kw):
+            if raw["id"] == "1" and not inner:
+                # Question 2 of the same run starts and ends in the meantime.
+                inner["second"] = self.process(Fake(), ref="I/2")
+            return {**raw, "key": ["b"]}, {"cost": "0", "verdict": "agree"}
+
+        with patch.object(auto, "prepare", side_effect=slow):
+            first = self.process(Fake())
+        self.assertEqual((inner["second"]["revision"], first["revision"]), (1, 2))
+        self.draft.refresh_from_db()
+        saved = [q["key"] for _, _, _, q in auto.entries(self.draft.data)]
+        self.assertEqual(saved, [["b"], ["b"]])
+        # The browser still holds revision 0 for its third request of the run.
+        with patch.object(auto, "prepare", side_effect=slow):
+            again = auto.process(
+                self.request,
+                self.quiz,
+                {"ref": "I/2", "revision": 0, "run": "test-run", "force": True},
+            )
+            self.assertEqual(again["revision"], 3)
+            with self.assertRaises(PaperError):
+                auto.process(
+                    self.request,
+                    self.quiz,
+                    {"ref": "I/2", "revision": 0, "run": "other", "force": True},
+                )
+
+    def test_teacher_save_between_two_questions_of_a_run_stops_the_second(self):
+        self.two()
+
+        def edited(raw, prompt, load, **kw):
+            draft = self.quiz.paper_draft
+            draft.refresh_from_db()
+            draft.revision += 1
+            draft.save()
+            return {**raw, "key": ["b"]}, {"cost": "0", "verdict": "agree"}
+
+        with patch.object(auto, "prepare", side_effect=edited), self.assertRaises(
+            PaperError
+        ):
+            self.process(Fake())
+        self.draft.refresh_from_db()
+        self.assertIsNone(next(auto.entries(self.draft.data))[3]["key"])
 
     def test_unexpected_type_changes_bad_keys_and_bad_labels_are_rejected(self):
         for answer in (

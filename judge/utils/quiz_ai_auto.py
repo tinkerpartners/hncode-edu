@@ -6,6 +6,7 @@ browser orchestrates the whole paper, while every committed edit survives reload
 
 import hashlib
 import json
+import re
 from copy import deepcopy
 from decimal import Decimal
 
@@ -70,7 +71,10 @@ phủ định, chọn nhiều, đúng/sai theo cụm, ghép cặp hay sắp xế
 Phân số, dấu âm, đơn vị và độ chính xác phải đúng yêu cầu gốc. Không thêm biến
 thể làm lỏng tiêu chí chấm. Với bài nghe thiếu audio/transcript hoặc hình không
 đọc được, không dùng kiến thức chung để đoán. reason nêu căn cứ ngắn gọn cho
-đáp án và phép kiểm lại; không chỉ viết 'đã sửa'.
+đáp án và phép kiểm lại; không chỉ viết 'đã sửa'. reason viết cho giáo viên đọc:
+gọi phương án bằng chữ cái in hoa theo vị trí (A, B, C...), không nhắc 'key' hay mã.
+Đáp án nguồn sai không phải là lỗi của đề: sửa trong key_json và nêu ở reason,
+KHÔNG đưa vào issues. issues chỉ dành cho đề thiếu dữ kiện, mâu thuẫn, mơ hồ.
 Lời thoại “Listen!” trong câu ngữ pháp/từ vựng không tự biến câu đó thành bài nghe.
 Chỉ yêu cầu âm thanh nếu thông tin để trả lời nằm trong âm thanh chưa cung cấp.
 """
@@ -149,6 +153,23 @@ def history(quiz, limit=100, before=None):
     return result
 
 
+def _shaped(kind, key):
+    """Accept the same answer in a slightly different JSON shape."""
+    if kind in {"MC", "TF"} and isinstance(key, (str, bool)):
+        return [str(key).lower() if isinstance(key, bool) else key]
+    if kind == "NU" and isinstance(key, list) and len(key) == 1:
+        key = key[0]
+    if kind == "NU" and type(key) in {int, float}:
+        return str(key)
+    if kind == "SA" and isinstance(key, str):
+        return [[key]]
+    if kind == "SA" and isinstance(key, list) and key:
+        return [key] if all(isinstance(v, str) for v in key) else key
+    if kind == "FB" and isinstance(key, list):
+        return [[v] if isinstance(v, str) else v for v in key]
+    return key
+
+
 def _candidate(raw, prepared):
     if prepared["confidence"] != "high" or any(
         i["severity"] == "error" for i in prepared["issues"]
@@ -159,9 +180,13 @@ def _candidate(raw, prepared):
     q.pop("ai", None)
     q.pop("review", None)
     try:
-        q["key"] = json.loads(prepared["key_json"])
+        key = json.loads(prepared["key_json"])
     except (ValueError, TypeError) as error:
-        raise PaperError("AI trả đáp án chưa đúng định dạng.") from error
+        key = str(prepared["key_json"]).strip()
+        # A bare word is a short answer whose quotes were left out.
+        if prepared["kind"] != "SA" or not key or re.search(r'[\[\]{}"\n]', key):
+            raise PaperError("AI trả đáp án chưa đúng định dạng.") from error
+    q["key"] = _shaped(prepared["kind"], key)
     if prepared["kind"] != raw["kind"]:
         if raw["kind"] not in {"SA", "NU"} or prepared["kind"] != "FB":
             raise PaperError("AI định đổi dạng câu ngoài phạm vi cho phép.")
@@ -198,7 +223,47 @@ def re_unsafe(label):
     return any(x in label for x in ("\n", "\r", "[[", "]]", "<", ">", "!["))
 
 
+def _check_first(raw, prompt, load, audio_missing):
+    """Solve a question that already has a key; stop when the key holds.
+
+    Returns (question, result), or (None, cost) when the layout itself has to be
+    prepared: several answers behind one box, or a key the server cannot read.
+    """
+    if raw["kind"] != "ES" and (
+        raw.get("key") in (None, "", [], {}) or quiz_ai._local_issues(raw)
+    ):
+        return None, Decimal(0)
+    try:
+        normalize_question({k: v for k, v in raw.items() if k != "import_issues"})
+    except (PaperError, TypeError, AttributeError, ValueError):
+        return None, Decimal(0)
+    checked = quiz_ai.review(raw, prompt, load, audio_missing=audio_missing)
+    key = checked.pop("proposal_key", None)
+    if key is None:
+        several = raw["kind"] in {"SA", "NU"} and any(
+            i["severity"] == "error" and i["field"] == "answer"
+            for i in checked["issues"]
+        )
+        return (None, Decimal(checked["cost"])) if several else (raw, checked)
+    q = {**deepcopy(raw), "key": key}
+    checked["verdict"] = "agree"
+    checked["preparation"] = (
+        f"Đáp án cũ: {quiz_ai.key_label(raw)}. Đáp án mới: {quiz_ai.key_label(q)}. "
+        "Hai lượt giải độc lập cùng ra đáp án mới."
+    )
+    return q, checked
+
+
 def prepare(raw, prompt, load, *, audio_missing=False):
+    done, spent = _check_first(raw, prompt, load, audio_missing)
+    if done is not None:
+        return done, spent
+    q, result = _prepare(raw, prompt, load, audio_missing=audio_missing)
+    result["cost"] = str(spent + Decimal(result["cost"]))
+    return q, result
+
+
+def _prepare(raw, prompt, load, *, audio_missing=False):
     content = quiz_ai.Content(load)
     # Only display fields may carry assets. Internal source metadata isn't sent.
     shown = {
@@ -269,17 +334,57 @@ def prepare(raw, prompt, load, *, audio_missing=False):
     return q, checked
 
 
+def _same_run(draft, run, revision):
+    """Whether every save since this revision came from the same AI run."""
+    last = draft.data.get("_ai_run")
+    return bool(
+        run
+        and isinstance(last, dict)
+        and last.get("id") == run
+        and last.get("to") == draft.revision
+        and last.get("from", draft.revision) <= revision <= draft.revision
+    )
+
+
+def _stamp(locked, run, since):
+    """Count one more save; questions of one run may then finish in any order."""
+    if _same_run(locked, run, since):
+        since = min(since, locked.data["_ai_run"]["from"])
+    locked.revision += 1
+    if run:
+        locked.data["_ai_run"] = {"id": run, "from": since, "to": locked.revision}
+
+
+def _locked_question(quiz, ref, fingerprint, run, revision):
+    """The question as saved now, only if nobody else edited the paper."""
+    locked = QuizPaperDraft.objects.select_for_update().get(quiz=quiz)
+    found = next((x for x in entries(locked.data) if x[0] == ref), None)
+    if (
+        locked.revision != revision
+        and not _same_run(locked, run, revision)
+        or found is None
+        or question_digest(found[3], found[1], found[2]) != fingerprint
+    ):
+        raise PaperError(
+            "Đề vừa thay đổi trong lúc AI chạy. Không ghi đè nội dung mới."
+        )
+    return locked, found[3]
+
+
 def process(request, quiz, data):
     """Read the authoritative draft, compute outside the lock, CAS the edit+log."""
     revision, ref = data.get("revision"), data.get("ref")
+    run = str(data.get("run") or "")[:64]
     draft = QuizPaperDraft.objects.get(quiz=quiz)
-    if type(revision) is not int or revision != draft.revision:
+    if type(revision) is not int or (
+        revision != draft.revision and not _same_run(draft, run, revision)
+    ):
         raise PaperError("Bản nháp đã thay đổi. Tải lại trước khi tiếp tục AI.")
     found = next((x for x in entries(draft.data) if x[0] == ref), None)
     if found is None:
         raise PaperError("Không còn câu này trong bản nháp.")
     _, section, group, raw = found
-    snapshot = deepcopy(draft.data)
+    revision = draft.revision
     before = deepcopy(raw)
     fingerprint = question_digest(raw, section, group)
     if raw.get("ai_auto", {}).get("fingerprint") == fingerprint and not data.get(
@@ -290,14 +395,11 @@ def process(request, quiz, data):
         expected_face = client_face(raw, section, group)
         if raw["ai_auto"].get("face") != expected_face:
             with transaction.atomic():
-                locked = QuizPaperDraft.objects.select_for_update().get(quiz=quiz)
-                if locked.revision != revision or digest(locked.data) != digest(
-                    snapshot
-                ):
-                    raise PaperError("Đề vừa thay đổi. Tải lại để tiếp tục.")
-                current = next(x[3] for x in entries(locked.data) if x[0] == ref)
+                locked, current = _locked_question(
+                    quiz, ref, fingerprint, run, revision
+                )
                 current["ai_auto"]["face"] = expected_face
-                locked.revision += 1
+                _stamp(locked, run, revision)
                 locked.save(update_fields=["data", "revision"])
                 return {
                     "revision": locked.revision,
@@ -348,16 +450,11 @@ def process(request, quiz, data):
     )
     candidate["ai_auto"]["face"] = client_face(candidate, section, group)
     with transaction.atomic():
-        locked = QuizPaperDraft.objects.select_for_update().get(quiz=quiz)
-        if locked.revision != revision or digest(locked.data) != digest(snapshot):
-            raise PaperError(
-                "Đề vừa thay đổi trong lúc AI chạy. Không ghi đè nội dung mới."
-            )
-        current = next(x[3] for x in entries(locked.data) if x[0] == ref)
+        locked, current = _locked_question(quiz, ref, fingerprint, run, revision)
         current.clear()
         current.update(candidate)
         locked.data.pop("_ai_review", None)
-        locked.revision += 1
+        _stamp(locked, run, revision)
         locked.save(update_fields=["data", "revision"])
         _record(
             request.user,
@@ -365,7 +462,7 @@ def process(request, quiz, data):
             {
                 "action": "auto",
                 "ref": ref,
-                "run": str(data.get("run", ""))[:64],
+                "run": run,
                 "revision": locked.revision,
                 "changed": changed,
                 "before": before,
@@ -441,6 +538,7 @@ def finalize(request, quiz, revision):
         if type(revision) is not int or revision != draft.revision:
             raise PaperError("Bản nháp đã thay đổi. Xem lại đề trước khi xác nhận.")
         candidate = deepcopy(draft.data)
+        candidate.pop("_ai_run", None)
         source_issues = []
         for ref, section, group, q in entries(candidate):
             if q.get("import_issues"):

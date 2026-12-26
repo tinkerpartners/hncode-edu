@@ -994,16 +994,22 @@ a.contest-clarification-problem:hover {
 
 // Contest ranking modal - featherlight styles (scoped to contest-tag modals)
 .featherlight.contest-tag-lightbox .featherlight-content {
-    height: 80%;
+    max-height: 80%;
     width: 60%;
     min-width: 60%;
     overflow: auto;
     border-radius: 8px;
 }
 
+.featherlight.contest-tag-lightbox .featherlight-content h4 {
+    padding-right: 2.5rem;
+}
+
 @media (max-width: 799px) {
     .featherlight.contest-tag-lightbox .featherlight-content {
+        box-sizing: border-box; // the padding must not push the close button out
         width: 95%;
+        min-width: 0;
     }
 }
 
