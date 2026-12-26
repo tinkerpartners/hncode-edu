@@ -341,11 +341,14 @@ def _save_image(quiz, raw):
                     "Chọn ảnh PNG, JPG, WebP hoặc GIF tối đa 16 triệu điểm ảnh."
                 )
             img.verify()
+    except PaperError:
+        raise
     except (
         UnidentifiedImageError,
         OSError,
         Image.DecompressionBombError,
         SyntaxError,
+        ValueError,
     ) as err:
         raise PaperError("Không đọc được ảnh. Hãy chuyển sang PNG hoặc JPG.") from err
     asset = QuizPaperAsset.objects.create(
@@ -2549,7 +2552,9 @@ def _draft_groups(data):
         groups = section.get("groups") if isinstance(section, dict) else None
         for gi, group in enumerate(groups if isinstance(groups, list) else []):
             found = group.get("questions") if isinstance(group, dict) else None
-            if isinstance(found, list) and all(isinstance(q, dict) for q in found):
+            if not found or not isinstance(found, list):
+                continue
+            if all(isinstance(q, dict) for q in found):
                 yield si, gi, section, group
 
 
@@ -2583,9 +2588,7 @@ def _paper_source(request, quiz):
             number += len(group["questions"])
             if needle and needle not in _group_text(group).casefold():
                 continue
-            body = str(
-                (group["questions"][0].get("body") if group["questions"] else "") or ""
-            )
+            body = str(group["questions"][0].get("body") or "")
             cluster = bool(group.get("prompt") or len(group["questions"]) > 1)
             rows.append(
                 {
@@ -2867,19 +2870,20 @@ def attach(request, code):
             )
             return redirect("paper_edit", code)
         rows = contest.contest_problems
-        slot = rows.filter(quiz=quiz).first()
-        if slot is None:
-            last = rows.order_by("-order").values_list("order", flat=True).first() or 0
-            slot = ContestProblem.objects.create(
-                contest=contest,
-                quiz=quiz,
-                points=weight,
-                max_submissions=1,
-                order=last + 1,
-                is_result_hidden=True,
-            )
         try:
+            # A refused rule takes the new place in the contest back with it.
             with transaction.atomic():
+                slot = rows.filter(quiz=quiz).first()
+                if slot is None:
+                    last = rows.order_by("-order").values_list("order", flat=True)
+                    slot = ContestProblem.objects.create(
+                        contest=contest,
+                        quiz=quiz,
+                        points=weight,
+                        max_submissions=1,
+                        order=(last.first() or 0) + 1,
+                        is_result_hidden=True,
+                    )
                 configure_delivery(
                     quiz,
                     version,

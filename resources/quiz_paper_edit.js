@@ -1627,6 +1627,13 @@
         const state = byId('paper-text-state');
         if (!area) return false;
         const index = textBase.id === null ? -1 : data.sections.findIndex(s => s.id === textBase.id);
+        if (index < 0 && textBase.id !== null) {
+            // The part was removed meanwhile; its text must not replace the paper.
+            textPending = false;
+            loadText(data.sections[0]);
+            message('Phần đang sửa đã bị xóa. Đã mở phần đầu của đề.', true);
+            return true;
+        }
         const old = index < 0 ? data.sections : [data.sections[index]];
         let result;
         try { result = await api(root.dataset.save, {action: 'from_text', text: area.value, sections: old}); }
@@ -2171,7 +2178,10 @@
         byId('paper-take-run').disabled = !count;
     }
 
+    let bankRun = 0;
     async function fetchBank() {
+        // Only the latest search may fill the list.
+        const run = ++bankRun;
         const field = byId('paper-bank-search').querySelector('[name=q]');
         const status = byId('paper-bank-status');
         const list = byId('paper-bank-items');
@@ -2185,13 +2195,14 @@
             if (takeFrom === 'papers') query.set('from', 'papers');
             if (takePaper) query.set('paper', takePaper);
             const response = await api(root.dataset.bank + '?' + query);
+            if (run !== bankRun) return;
             byId('paper-take-from').textContent = response.title || '';
             if (response.papers) showPapers(list, response.papers);
             else if (response.groups) showGroups(list, response.groups);
             else showBank(list, response.items);
             status.textContent = !list.children.length ? 'Không tìm thấy mục phù hợp.'
                 : response.more ? 'Đang hiện ' + list.children.length + ' mục mới nhất. Tìm theo tên, môn hoặc chủ đề để thấy các mục khác.' : '';
-        } catch (err) { status.textContent = err.message; }
+        } catch (err) { if (run === bankRun) status.textContent = err.message; }
     }
 
     function showPapers(list, papers) {
