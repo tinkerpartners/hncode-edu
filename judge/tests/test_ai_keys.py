@@ -14,7 +14,7 @@ from django.core import serializers
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
-from judge.admin.ai_key import AIKeyAdmin
+from judge.admin.ai_key import AIKeyAdmin, AIKeyForm
 from judge.models import AIKey, LLMUsageLedger
 from judge.tests.test_grades_live_refresh import make_profile
 from judge.utils import quiz_ai
@@ -39,8 +39,9 @@ def add(text, name="Khóa", **values):
 class Reply:
     """What ``requests`` returns, plain or as a stream of events."""
 
-    def __init__(self, status=200, body=None, events=()):
+    def __init__(self, status=200, body=None, events=(), done=True):
         self.status_code, self.body, self.events = status, body, events
+        self.done = done
         self.headers = {}
 
     def json(self):
@@ -50,7 +51,8 @@ class Reply:
         yield b": OPENROUTER PROCESSING"
         for event in self.events:
             yield b"data: " + json.dumps(event).encode()
-        yield b"data: [DONE]"
+        if self.done:
+            yield b"data: [DONE]"
 
     def close(self):
         pass
@@ -118,7 +120,12 @@ class StoredKeyTest(KeyCase):
         add(ONE)
         secret = keys.saved("quiz", ["openrouter"])
         self.assertEqual(secret, ONE)
-        self.assertNotIn(ONE, repr([secret]))
+        self.assertNotIn(ONE, repr([secret, AIKey.objects.get().reveal()]))
+        data = {"name": "a", "provider": "openrouter", "order": 1, "for_quiz": "on"}
+        form = AIKeyForm({**data, "new_key": TWO})
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.cleaned_data["new_key"], TWO)
+        self.assertNotIn(TWO, repr(form.cleaned_data))
 
     def test_only_ticked_active_keys_serve_a_task(self):
         add(ONE, for_quiz=False)
@@ -319,7 +326,9 @@ class OtherTasksTest(KeyCase):
         add(ONE)
         cut = Reply(events=[said("nửa", finish_reason="length")])
         blocked = refused(403, "not available in your region")
-        for reply, code in ((cut, "truncated"), (blocked, "model")):
+        dropped = Reply(events=[said("nửa")], done=False)
+        cases = ((cut, "truncated"), (blocked, "model"), (dropped, "provider"))
+        for reply, code in cases:
             with self.subTest(code=code), Session(reply).patch():
                 with self.assertRaises(PoeRequestError) as caught:
                     self.service(raise_provider_errors=True).call_llm("hỏi")

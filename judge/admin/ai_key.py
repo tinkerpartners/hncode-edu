@@ -56,7 +56,8 @@ class AIKeyForm(forms.ModelForm):
             )
 
     def clean_new_key(self):
-        text = self.cleaned_data["new_key"]
+        # A secret does not show itself in an error report.
+        text = keys.Secret(self.cleaned_data["new_key"])
         if not text:
             return ""
         # Never repeat the value in a message: it would show the key.

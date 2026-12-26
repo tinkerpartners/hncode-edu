@@ -129,7 +129,7 @@ def _open(provider, body, deadline):
 
 def _stream(provider, body, deadline, on_partial):
     """One answer: (text, tool calls)."""
-    text, calls, finish = "", {}, ""
+    text, calls, finish, done = "", {}, "", False
     try:
         with _open(provider, body, deadline) as reply:
             for line in reply.iter_lines():
@@ -139,6 +139,7 @@ def _stream(provider, body, deadline, on_partial):
                     continue
                 line = line[5:].strip()
                 if line == b"[DONE]":
+                    done = True
                     break
                 try:
                     data = json.loads(line)
@@ -171,6 +172,9 @@ def _stream(provider, body, deadline, on_partial):
     if finish == "length":
         # Half an answer would be saved as if it were the whole one.
         raise LLMProviderError("truncated")
+    if not finish and not done:
+        # The connection closed early, without an error of its own.
+        raise LLMProviderError("provider", "stream ended early")
     if finish == "error":
         raise LLMProviderError("provider")
     return text, [calls[i] for i in sorted(calls)]

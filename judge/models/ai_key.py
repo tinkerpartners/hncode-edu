@@ -11,6 +11,8 @@ from django.conf import settings
 from django.db import models
 from django.utils.crypto import salted_hmac
 
+from llm_service.keys import Secret
+
 __all__ = ["AIKey"]
 
 
@@ -97,6 +99,6 @@ class AIKey(models.Model):
     def reveal(self):
         """The key for a request to the provider, or None if it cannot be read."""
         try:
-            return _box().decrypt(self.sealed.encode()).decode()
+            return Secret(_box().decrypt(self.sealed.encode()).decode())
         except (InvalidToken, ValueError):
             return None
