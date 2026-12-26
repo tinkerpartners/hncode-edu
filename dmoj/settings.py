@@ -263,6 +263,7 @@ else:
                         "redirects.Redirect",
                     ],
                 },
+                ("judge.AIKey", "fa-key"),
                 ("judge.HomeHeroSection", "fa-picture-o"),
                 ("judge.BlogPost", "fa-rss-square"),
                 ("judge.Ticket", "fa-exclamation-circle"),
@@ -682,12 +683,17 @@ STANDARDIZATION_GUIDED_POLL_MAX_ATTEMPTS = 120
 STANDARDIZATION_OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 # Quiz authoring help. The fast model solves without the key; the second model
 # only judges disagreements. Cost is kept in LLMUsageLedger (step "quiz_*").
-QUIZ_AI_ENABLED = False
+# None: on once the admin site has a key ticked for Quiz ("Khóa AI").
+# True: also with OPENROUTER_API_KEY. False: always off.
+QUIZ_AI_ENABLED = None
 # Run `manage.py quiz_ai_check` on the server first: OpenRouter refuses some
 # models by region. Both models must read images and return structured output.
 QUIZ_AI_MODEL = os.environ.get("QUIZ_AI_MODEL") or "openai/gpt-6-luna"
 QUIZ_AI_CHECK_MODEL = os.environ.get("QUIZ_AI_CHECK_MODEL") or "openai/gpt-6-sol"
 QUIZ_AI_USD_PER_DAY = 5
+# Model for the other AI tasks when their key is an OpenRouter key.
+# None = QUIZ_AI_MODEL.
+SITE_AI_OPENROUTER_MODEL = os.environ.get("SITE_AI_OPENROUTER_MODEL")
 # TeX and AI run in Celery so that they never hold a web process. Without a
 # worker, set False: they then run inside the request, a few at a time.
 QUIZ_JOBS_ASYNC = True

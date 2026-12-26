@@ -1,0 +1,18 @@
+{% extends "admin/change_list.html" %}
+{% load static %}
+{% block extrahead %}
+  {# Django's actions.js initializes itself. WP Admin's parent block calls the removed jQuery actions plugin. #}
+  {{ media.js }}
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      // WP Admin repeats the same select-all ID in its table footer.
+      document.querySelector('#result_list tfoot #action-toggle')?.remove();
+    });
+  </script>
+{% endblock %}
+{% block content %}
+  <div class="ai-key-coverage" style="clear: both; margin: 0 0 16px 4px; line-height: 1.7">
+    {% for name, ready, text in coverage %}<div><strong>{{ name }}:</strong> {% if not ready %}<span style="color: #b3261e">{{ text }}</span>{% else %}{{ text }}{% endif %}</div>{% endfor %}
+  </div>
+  {{ block.super }}
+{% endblock %}

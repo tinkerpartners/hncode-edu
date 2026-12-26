@@ -12,6 +12,8 @@ import os
 from typing import Optional, List
 import logging
 
+from llm_service import keys
+
 logger = logging.getLogger(__name__)
 
 
@@ -69,6 +71,49 @@ class LLMService:
 
         if not self.api_key:
             raise ValueError("API_KEY is required")
+        # Poe bot names do not exist there; one model does all these tasks.
+        self.on_openrouter = getattr(api_key, "provider", "") == "openrouter"
+        if self.on_openrouter:
+            from llm_service.openrouter_chat import model_name
+
+            self.bot_name = model_name()
+
+    def _ask_openrouter(self, messages, **options):
+        from llm_service import openrouter_chat
+        from llm_service.providers.base import LLMProviderError
+
+        while True:
+            try:
+                text = openrouter_chat.answer(self.api_key, messages, **options)
+                keys.worked(self.api_key)
+                return text
+            except LLMProviderError as error:
+                logger.warning("OpenRouter request failed (%s)", error.code)
+                spare = keys.failed(self.api_key, error)
+                if spare is not None:
+                    self.api_key = spare
+                    continue
+                if self.raise_provider_errors:
+                    code = "model" if keys.refused_here(error) else error.code
+                    raise PoeRequestError(code) from None
+                return None
+
+    def attach(self, raw: bytes, name: str) -> Optional[fp.Attachment]:
+        """Make a file part of a request, wherever this key sends it."""
+        if self.on_openrouter:
+            from llm_service.openrouter_chat import attachment
+
+            return attachment(raw, name)
+        while True:
+            try:
+                return fp.upload_file_sync(
+                    file=raw, file_name=name, api_key=self.api_key
+                )
+            except Exception as error:
+                spare = keys.failed(self.api_key, _poe_error_code(error))
+                if spare is None:
+                    raise
+                self.api_key = spare
 
     def _get_response(
         self,
@@ -91,13 +136,20 @@ class LLMService:
         stream_timeout = (
             timeout if timeout is not None else getattr(self, "timeout", 120)
         )
+        if self.on_openrouter:
+            return self._ask_openrouter(
+                messages,
+                tools=tools,
+                executables=tool_executables,
+                timeout=stream_timeout,
+                on_partial=on_partial,
+            )
+        response = ""
 
         def _timeout_handler(signum, frame):
             raise TimeoutError(f"LLM streaming timed out after {stream_timeout}s")
 
         try:
-            response = ""
-
             kwargs = {
                 "messages": messages,
                 "bot_name": self.bot_name,
@@ -110,7 +162,9 @@ class LLMService:
 
             # Set a timeout to prevent indefinite hangs during streaming
             old_handler = None
-            if stream_timeout > 0:
+            # Windows has no SIGALRM; a developer's machine goes without a limit.
+            limited = stream_timeout > 0 and hasattr(signal, "SIGALRM")
+            if limited:
                 old_handler = signal.signal(signal.SIGALRM, _timeout_handler)
                 signal.alarm(stream_timeout)
 
@@ -123,11 +177,12 @@ class LLMService:
                     if on_partial:
                         on_partial(response)
             finally:
-                if stream_timeout > 0:
+                if limited:
                     signal.alarm(0)
                     if old_handler is not None:
                         signal.signal(signal.SIGALRM, old_handler)
 
+            keys.worked(self.api_key)
             if strip_thinking:
                 cleaned = self._remove_thinking_content(response)
                 if not cleaned and response:
@@ -141,6 +196,17 @@ class LLMService:
         except Exception as e:
             code = _poe_error_code(e)
             logger.warning("Poe request failed (%s)", code)
+            spare = keys.failed(self.api_key, code)
+            if spare is not None and not response:
+                self.api_key = spare
+                return self._get_response(
+                    messages,
+                    tools=tools,
+                    tool_executables=tool_executables,
+                    strip_thinking=strip_thinking,
+                    timeout=timeout,
+                    on_partial=on_partial,
+                )
             if self.raise_provider_errors:
                 raise PoeRequestError(code) from None
             return None
@@ -450,9 +516,7 @@ class LLMService:
             response.raise_for_status()
 
             file_name = url.split("/")[-1] if "/" in url else f"file{file_ext}"
-            attachment = fp.upload_file_sync(
-                file=response.content, file_name=file_name, api_key=self.api_key
-            )
+            attachment = self.attach(response.content, file_name)
 
             logger.info(f"Successfully uploaded file: {url}")
             return attachment
@@ -563,9 +627,7 @@ class LLMService:
 
             # Upload file to Poe
             logger.info(f"Uploading local file: {full_path}")
-            attachment = fp.upload_file_sync(
-                file=file_content, file_name=file_name, api_key=self.api_key
-            )
+            attachment = self.attach(file_content, file_name)
 
             logger.info(f"Successfully uploaded local file: {file_name}")
             return attachment

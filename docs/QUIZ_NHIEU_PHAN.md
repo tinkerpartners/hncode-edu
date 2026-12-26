@@ -201,7 +201,7 @@ Biên dịch LaTeX, in PDF, dựng hình và AI chạy bằng Celery (`judge.tas
 
 - Cần worker Celery đang chạy. Muốn tách khỏi worker chấm bài, đặt `QUIZ_JOB_QUEUE` (hoặc biến môi trường cùng tên) và chạy thêm `celery -A dmoj_celery worker -Q <tên> -c 2`.
 - Không có worker thì đặt `QUIZ_JOBS_ASYNC = False`: các việc chạy trong yêu cầu web, mỗi tiến trình tối đa `QUIZ_HEAVY_SLOTS` việc. Khi đó không nên bật trên VPS (uWSGI `harakiri = 60`).
-- AI chỉ bật khi đặt `QUIZ_AI_ENABLED=1` cùng `OPENROUTER_API_KEY`. Trần chi phí `QUIZ_AI_USD_PER_DAY`. Biên dịch TeX bật khi đặt `QUIZ_TIKZ_URL`.
+- AI tự bật khi mục **Khóa AI** trong admin có khóa được chọn cho Quiz. Cách khác: đặt `QUIZ_AI_ENABLED=1` cùng `OPENROUTER_API_KEY`. `QUIZ_AI_ENABLED = False` tắt hẳn. Trần chi phí `QUIZ_AI_USD_PER_DAY`. Biên dịch TeX bật khi đặt `QUIZ_TIKZ_URL`.
 
 ## Thi thử và Contest ảo
 

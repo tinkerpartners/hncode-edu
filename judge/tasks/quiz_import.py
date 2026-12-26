@@ -6,7 +6,6 @@ Uploads file to Poe CDN, calls Gemini 3 Flash, parses JSON response.
 import logging
 import os
 
-import fastapi_poe as fp
 from celery import shared_task
 
 from ai_features.quiz_import_service import (
@@ -14,6 +13,7 @@ from ai_features.quiz_import_service import (
     QUIZ_IMPORT_USER_PROMPT,
     parse_quiz_import_response,
 )
+from judge.utils.quiz_paper_import import read_docx
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +54,7 @@ def quiz_import_task(self, file_path, user_id):
                 f"Maximum is {MAX_UPLOAD_SIZE // (1024 * 1024)} MB.",
             }
 
-        config = get_config()
+        config = get_config(use="quiz")
 
         # Read and upload file to Poe CDN
         with open(file_path, "rb") as f:
@@ -68,19 +68,22 @@ def quiz_import_task(self, file_path, user_id):
             user_id,
         )
 
-        attachment = fp.upload_file_sync(
-            file=file_bytes,
-            file_name=filename,
-            api_key=config.api_key,
-        )
-        logger.info("Upload OK: %s", attachment.url)
-
         # Call Gemini 3 Flash with the document
         service = LLMService(
             api_key=config.api_key,
             bot_name=GEMINI_FLASH_BOT,
             timeout=300,
         )
+        if service.on_openrouter and filename.lower().endswith(".docx"):
+            # Models there read pictures and PDF, not Word.
+            text = read_docx(file_bytes, lambda *_: "")[0]
+            file_bytes, filename = text.encode(), filename[:-5] + ".md"
+        attachment = service.attach(file_bytes, filename)
+        if attachment is None:
+            return {
+                "success": False,
+                "error": "Tệp này chưa đọc được. Lưu lại thành PDF rồi thử lại.",
+            }
         response_text = service.call_llm(
             prompt=QUIZ_IMPORT_USER_PROMPT,
             system_prompt=QUIZ_IMPORT_SYSTEM_PROMPT,

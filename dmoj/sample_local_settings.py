@@ -365,6 +365,7 @@ LOGGING = {
 # OPENROUTER_API_KEY = ""
 # STANDARDIZATION_OPENROUTER_MODEL = "openai/gpt-6-luna"
 # Quiz authoring help; check the models with `manage.py quiz_ai_check`.
+# AI keys can be entered in the admin site ("Khóa AI") instead of here.
 # QUIZ_AI_ENABLED = True
 # QUIZ_AI_MODEL = "deepseek/deepseek-v4.1-flash"
 # QUIZ_AI_CHECK_MODEL = "mistralai/mistral-5-flash"

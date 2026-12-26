@@ -21,6 +21,7 @@ import logging
 from django.conf import settings
 
 from llm_service.pricing import estimate_cost
+from llm_service import keys
 from llm_service.providers.base import (
     BatchResult,
     BatchStatus,
@@ -84,12 +85,20 @@ def usage_from(usage_obj) -> LLMUsage:
     )
 
 
+# How a batch of another account answers.
+LOST_BATCH = ("invalid_request", "provider")
+
+
 class AnthropicProvider(LLMProvider):
     name = "anthropic"
     supports_batches = True
 
-    def __init__(self, api_key=None, model=None, client=None):
-        self.api_key = api_key or getattr(settings, "ANTHROPIC_API_KEY", None)
+    def __init__(self, api_key=None, model=None, client=None, use="standardization"):
+        self.api_key = (
+            api_key
+            or keys.saved(use, ["anthropic"])
+            or getattr(settings, "ANTHROPIC_API_KEY", None)
+        )
         self.default_model = model or getattr(
             settings, "STANDARDIZATION_ANTHROPIC_MODEL", DEFAULT_MODEL
         )
@@ -107,6 +116,29 @@ class AnthropicProvider(LLMProvider):
                 api_key=self.api_key, timeout=self.timeout, max_retries=2
             )
         return self._client
+
+    def _call(self, run, pass_on=()):
+        """``run(client)``, moving to the next saved key when one is refused.
+
+        ``pass_on`` adds error codes after which another key may still work: a
+        batch can only be read with a key of the account that sent it.
+        """
+        while True:
+            try:
+                result = run(self.client)
+                break
+            except LLMProviderError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - mapped to a code below
+                err = map_exception(exc)
+                spare = keys.failed(self.api_key, err)
+                if spare is None and err.code in pass_on:
+                    spare = next(iter(getattr(self.api_key, "rest", ())), None)
+                if spare is None:
+                    raise err from None
+                self.api_key, self._client = spare, None
+        keys.worked(self.api_key)
+        return result
 
     # -- request building ---------------------------------------------------
 
@@ -157,11 +189,12 @@ class AnthropicProvider(LLMProvider):
 
     def complete(self, request: LLMRequest) -> LLMResponse:
         try:
-            message = self.client.messages.create(**self._params(request))
-        except Exception as exc:  # noqa: BLE001 - mapped to a code below
-            err = map_exception(exc)
+            message = self._call(
+                lambda client: client.messages.create(**self._params(request))
+            )
+        except LLMProviderError as err:
             logger.warning("anthropic request failed (%s)", err.code)
-            raise err from None
+            raise
         try:
             return self._response(message, request)
         except _WithUsage as wrapped:
@@ -189,18 +222,18 @@ class AnthropicProvider(LLMProvider):
                 {"custom_id": request.custom_id, "params": self._params(request)}
             )
         try:
-            batch = self.client.messages.batches.create(requests=payload)
-        except Exception as exc:  # noqa: BLE001
-            err = map_exception(exc)
+            batch = self._call(
+                lambda client: client.messages.batches.create(requests=payload)
+            )
+        except LLMProviderError as err:
             logger.warning("anthropic batch submit failed (%s)", err.code)
-            raise err from None
+            raise
         return batch.id
 
     def poll_batch(self, batch_id) -> BatchStatus:
-        try:
-            batch = self.client.messages.batches.retrieve(batch_id)
-        except Exception as exc:  # noqa: BLE001
-            raise map_exception(exc) from None
+        batch = self._call(
+            lambda client: client.messages.batches.retrieve(batch_id), LOST_BATCH
+        )
         counts = getattr(batch, "request_counts", None)
         return BatchStatus(
             batch_id=batch_id,
@@ -227,10 +260,9 @@ class AnthropicProvider(LLMProvider):
         custom_id -> LLMRequest so responses carry the model/custom_id even
         when the result omits them."""
         requests_by_id = requests_by_id or {}
-        try:
-            stream = self.client.messages.batches.results(batch_id)
-        except Exception as exc:  # noqa: BLE001
-            raise map_exception(exc) from None
+        stream = self._call(
+            lambda client: client.messages.batches.results(batch_id), LOST_BATCH
+        )
         for item in stream:
             custom_id = item.custom_id
             request = requests_by_id.get(custom_id) or LLMRequest(

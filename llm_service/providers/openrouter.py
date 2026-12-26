@@ -36,6 +36,7 @@ from decimal import Decimal, InvalidOperation
 
 from django.conf import settings
 
+from llm_service import keys
 from llm_service.providers.base import (
     LLMProvider,
     LLMProviderError,
@@ -183,8 +184,12 @@ class OpenRouterProvider(LLMProvider):
     name = "openrouter"
     supports_batches = False
 
-    def __init__(self, api_key=None, model=None, session=None):
-        self.api_key = api_key or getattr(settings, "OPENROUTER_API_KEY", None)
+    def __init__(self, api_key=None, model=None, session=None, use="standardization"):
+        self.api_key = (
+            api_key
+            or keys.saved(use, ["openrouter"])
+            or getattr(settings, "OPENROUTER_API_KEY", None)
+        )
         self.default_model = model or getattr(
             settings, "STANDARDIZATION_OPENROUTER_MODEL", DEFAULT_MODEL
         )
@@ -334,7 +339,9 @@ class OpenRouterProvider(LLMProvider):
                     except ValueError:
                         raise LLMProviderError("provider", "bad json") from None
                 err = map_status(status, _safe_json(resp))
-                if status not in RETRY_STATUSES or attempt == MAX_RETRIES:
+                # Another saved key is a better answer to a rate limit than waiting.
+                spare = status == 429 and getattr(self.api_key, "rest", ())
+                if status not in RETRY_STATUSES or attempt == MAX_RETRIES or spare:
                     raise err
                 _sleep(_retry_after(getattr(resp, "headers", {}) or {}, attempt))
                 continue
@@ -344,11 +351,17 @@ class OpenRouterProvider(LLMProvider):
         raise err  # pragma: no cover - loop always returns or raises
 
     def complete(self, request: LLMRequest) -> LLMResponse:
-        try:
-            data = self._post(self._params(request))
-        except LLMProviderError as err:
-            logger.warning("openrouter request failed (%s)", err.code)
-            raise
+        while True:
+            try:
+                data = self._post(self._params(request))
+                break
+            except LLMProviderError as err:
+                logger.warning("openrouter request failed (%s)", err.code)
+                spare = keys.failed(self.api_key, err)
+                if spare is None:
+                    raise
+                self.api_key = spare
+        keys.worked(self.api_key)
         try:
             return self._response(data, request)
         except _WithUsage as wrapped:

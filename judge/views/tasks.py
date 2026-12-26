@@ -20,13 +20,20 @@ from judge.utils.celery import redirect_to_task_status
 from judge.utils.permissions import can_use_ai_features
 
 MARKDOWN_ERRORS = {
-    "not_configured": _("AI chưa được cấu hình. Quản trị viên cần thêm POE_API_KEY."),
-    "credentials": _("Poe từ chối xác thực. Quản trị viên cần kiểm tra API key."),
-    "quota": _("Poe đã hết hạn mức hoặc đang giới hạn yêu cầu. Vui lòng thử lại sau."),
-    "timeout": _("Poe phản hồi quá lâu. Vui lòng thử lại."),
+    "not_configured": _(
+        "AI chưa được cấu hình. Quản trị viên cần thêm khóa ở mục Khóa AI hoặc POE_API_KEY."
+    ),
+    "credentials": _("Khóa AI bị từ chối. Quản trị viên cần kiểm tra mục Khóa AI."),
+    "quota": _("AI đã hết hạn mức hoặc đang giới hạn yêu cầu. Vui lòng thử lại sau."),
+    "timeout": _("AI phản hồi quá lâu. Vui lòng thử lại."),
+    "model": _(
+        "Mô hình AI không dùng được ở khu vực đặt máy chủ. "
+        "Quản trị viên cần chọn mô hình khác."
+    ),
+    "truncated": _("Đề quá dài, AI chưa viết xong. Bản đề xuất đã bị bỏ."),
     "problem_missing": _("Bài tập không còn tồn tại."),
     "no_result": _("AI chưa tạo được bản đề xuất Markdown."),
-    "provider": _("Không nhận được phản hồi từ Poe. Vui lòng thử lại."),
+    "provider": _("Không nhận được phản hồi từ AI. Vui lòng thử lại."),
 }
 
 

@@ -30,6 +30,7 @@ from judge.utils.quiz_paper import (
 )
 from judge.utils.quiz_paper_import import key_label, parse_plain
 from judge.utils.quiz_print import _answer, _orders
+from llm_service import keys
 from llm_service.providers import LLMProviderError, LLMRequest, get_provider
 
 PROMPT_VERSION = "quiz-documents-v3"
@@ -241,12 +242,16 @@ vẫn có thể giải được dù chứa các từ listen/hear.
 
 
 def enabled():
-    """Off until a site has measured it; see QUIZ_AI_ENABLED in the settings."""
-    wanted = (
-        getattr(settings, "QUIZ_AI_ENABLED", False)
-        or os.environ.get("QUIZ_AI_ENABLED") == "1"
-    )
-    return bool(wanted and getattr(settings, "OPENROUTER_API_KEY", None))
+    """On when QUIZ_AI_ENABLED is set, or when the admin site has a key for Quiz.
+
+    QUIZ_AI_ENABLED = False keeps it off whatever keys there are.
+    """
+    wanted = getattr(settings, "QUIZ_AI_ENABLED", None)
+    if os.environ.get("QUIZ_AI_ENABLED") == "1":
+        wanted = True
+    if wanted and getattr(settings, "OPENROUTER_API_KEY", None):
+        return True
+    return wanted is not False and keys.saved("quiz", ["openrouter"]) is not None
 
 
 def _models():
@@ -287,7 +292,7 @@ def ask(step, system, user, schema, *, model=None, effort="medium", tokens=12000
     cap = Decimal(str(getattr(settings, "QUIZ_AI_USD_PER_DAY", 5)))
     if _spent() >= cap:
         raise PaperError("Đã hết hạn mức AI trong ngày.")
-    provider = get_provider("openrouter")
+    provider = get_provider("openrouter", use="quiz")
     provider.timeout = 90
     try:
         response = provider.complete(

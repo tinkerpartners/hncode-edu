@@ -40,6 +40,7 @@ from judge.models.problem import (
     ProblemPointsVote,
 )
 from judge.models.solution_share import SolutionShareLink
+from judge.models.ai_key import AIKey
 from judge.models.content_widget import ContentWidget
 from judge.models.problem_data import (
     CHECKERS,
