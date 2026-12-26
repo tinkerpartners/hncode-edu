@@ -8,6 +8,7 @@ import io
 import posixpath
 import re
 import stat
+import zlib
 from pathlib import PurePosixPath
 from zipfile import BadZipFile, ZipFile
 
@@ -119,7 +120,7 @@ def project_entries(raw):
                     IMAGE_EXTENSIONS | EXTRA_EXTENSIONS | {".tex", ".md", ".txt"}
                 ):
                     files[name] = archive.read(entry)
-    except (BadZipFile, RuntimeError, NotImplementedError) as error:
+    except (BadZipFile, EOFError, RuntimeError, zlib.error) as error:
         raise PaperError(
             "Không đọc được ZIP project. Hãy xuất lại nguồn từ Overleaf."
         ) from error

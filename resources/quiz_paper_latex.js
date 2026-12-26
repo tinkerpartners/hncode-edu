@@ -208,7 +208,7 @@ window.quizLatex = ctx => {
             if (errors) button.append(element('b', String(errors)));
             list.append(button);
         }
-        const pictures = project().images || {}.sort((a, b) => a.localeCompare(b, 'vi', {numeric: true}));
+        const pictures = Object.keys(project().images || {}).sort((a, b) => a.localeCompare(b, 'vi', {numeric: true}));
         if (pictures.length) {
             const box = element('details', null, 'pe-menu pe-menu-end tex-pictures');
             const choices = element('div', null, 'pe-menu-list');
@@ -318,6 +318,7 @@ window.quizLatex = ctx => {
     }
 
     async function compile(auto = false, whole = shown === 'all') {
+        if (!editor) return;
         if (running) { if (auto) timer = setTimeout(() => compile(true, whole), 700); return; }
         clearTimeout(timer);
         const spot = whole ? null : around(editor.getCursorPosition().row);

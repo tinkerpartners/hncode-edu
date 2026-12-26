@@ -12,7 +12,6 @@ from django.utils import timezone
 
 from judge.models import (
     BestQuizAttempt,
-    ContestParticipation,
     Quiz,
     QuizPaperRegrade,
     QuizPaperSession,
@@ -25,7 +24,7 @@ from judge.utils.quiz_paper import (
     questions,
 )
 from judge.utils.quiz_paper_import import key_label
-from judge.utils.quiz_paper_sessions import answered, grade_answers
+from judge.utils.quiz_paper_sessions import answered, grade_answers, update_contest
 
 FIELDS = (
     "key",
@@ -282,13 +281,12 @@ def apply(quiz, version_ids, choices, fresh, profile, reason):
         changed=changed,
     )
 
-    def publish():
-        for attempt in attempts:
-            BestQuizAttempt.update_from_attempt(attempt)
-        for participation in ContestParticipation.objects.filter(
-            pk__in=participations
-        ).select_related("contest"):
-            participation.recompute_results()
-
-    transaction.on_commit(publish)
+    # Each score on its own: one that fails must not hold back the others.
+    for attempt in attempts:
+        transaction.on_commit(
+            lambda attempt=attempt: BestQuizAttempt.update_from_attempt(attempt),
+            robust=True,
+        )
+    for pk in participations:
+        transaction.on_commit(lambda pk=pk: update_contest(pk), robust=True)
     return entry

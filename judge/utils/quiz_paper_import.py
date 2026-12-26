@@ -4,6 +4,7 @@ import io
 import posixpath
 import re
 import unicodedata
+import zlib
 from copy import deepcopy
 from zipfile import BadZipFile, ZipFile
 from xml.etree import ElementTree as ET
@@ -1762,7 +1763,18 @@ def read_docx(raw, save_image):
                         lines.append("|" + "|".join("---" for _ in rows[0]) + "|")
                         lines.extend("| " + " | ".join(row) + " |" for row in rows[1:])
             return "\n".join(lines), list(dict.fromkeys(warnings))
-    except (BadZipFile, KeyError, ET.ParseError, TypeError, RecursionError) as err:
+    except PaperError:
+        raise
+    except (
+        BadZipFile,
+        EOFError,
+        ET.ParseError,
+        KeyError,
+        RuntimeError,
+        TypeError,
+        ValueError,
+        zlib.error,
+    ) as err:
         raise PaperError(
             "Không đọc được tệp .docx. Hãy lưu lại bằng định dạng Word .docx."
         ) from err

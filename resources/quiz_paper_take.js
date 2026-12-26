@@ -425,6 +425,7 @@
         store();
         setStatus(expired ? 'Đang xác nhận chốt bài…' : (data.submit ? 'Đang nộp bài…' : 'Đang lưu…'));
         let retry = false;
+        let wait = 3000;
         try {
             const response = await fetch(root.dataset.endpoint, {
                 method: 'POST',
@@ -457,6 +458,9 @@
                     }
                     batch = null;
                     submitting = false;
+                    // The same answers are likely refused again: ask less often.
+                    retry = true;
+                    wait = 10000;
                     return;
                 }
                 throw new Error('Lỗi kết nối');
@@ -490,7 +494,7 @@
             if (!closed) {
                 store();
                 lockInputs();
-                if (retry) retryTimer = setTimeout(send, 3000);
+                if (retry) retryTimer = setTimeout(send, wait);
             }
         }
         if (!closed && !retry && (submitting || expired || Object.keys(pending).length)) {
