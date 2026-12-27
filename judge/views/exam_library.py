@@ -322,6 +322,59 @@ def paper_page_title(paper):
     return f"{paper.series.title} · {paper.title}"
 
 
+# A year or a range of years that stands on its own, not inside "(2024)" or "15/3/2024".
+TITLE_YEARS = re.compile(
+    r"(?<![^\s,])(?:(?:năm học|năm)\s+)?(\d{4})(?:\s*[-–—/]\s*(\d{4}))?(?![^\s,])",
+    re.IGNORECASE,
+)
+
+
+def short_paper_title(paper, known):
+    """Paper title without the parts the page around it already shows.
+
+    Used under a year heading of one division: "Tin học trẻ 2026 - Chung kết -
+    Bảng A" becomes "Chung kết". ``known`` holds the folded exam, group and
+    division names. The year is left when nothing else tells papers apart. A
+    title whose year cannot be cut out cleanly is kept whole.
+    """
+    exam = fold(paper.series.title).split()
+
+    def drop_year(match):
+        first, second = match.groups()
+        own = int(first) == paper.year and second in (None, str(paper.year + 1))
+        return " " if own else match[0]
+
+    title = TITLE_YEARS.sub(drop_year, paper.title)
+    if re.search(rf"(?<!\d){paper.year}(?!\d)", title):
+        return paper.title
+    kept = []
+    for part in re.split(r"\s+[-–—·]\s+", title):
+        if fold(part).split()[: len(exam)] == exam:
+            part = " ".join(part.split()[len(exam) :])
+        part = " ".join(part.split()).strip(" -–—·,")
+        if part and fold(part) not in known:
+            kept.append(part)
+    return " - ".join(kept) or gettext("%(year)s paper") % {"year": paper.year_label}
+
+
+def set_short_titles(papers, known):
+    """Set ``short_title``, keeping the full title where short ones would clash.
+
+    Editors also see unpublished papers, often copies of published ones. A copy
+    keeps its own full title but does not lengthen the published paper's.
+    """
+    same = defaultdict(list)
+    for paper in papers:
+        paper.short_title = short_paper_title(paper, known)
+        same[paper.year_label, fold(paper.short_title)].append(paper)
+    for rows in same.values():
+        if len(rows) > 1:
+            published = [paper for paper in rows if paper.is_published]
+            for paper in rows:
+                if len(published) != 1 or paper is not published[0]:
+                    paper.short_title = paper.title
+
+
 def paper_search_text(paper):
     values = [
         paper.title,
@@ -617,6 +670,13 @@ def index(request, slug=None, group_slug=None):
     if group:
         papers = group_papers(group, papers)
         group_divisions = {division.name for division in group.divisions.all()}
+        known_names = {fold(group.title)}
+        if len(group_divisions) == 1:
+            # Among several divisions, the name tells papers apart.
+            known_names.update(fold(name) for name in group_divisions)
+    by_year = bool(group and len(papers) > 1)
+    if by_year:
+        set_short_titles(papers, known_names)
     for paper in papers:
         paper.link = paper.get_absolute_url()
         if group and sum(bool(group_papers(item, [paper])) for item in groups) > 1:
@@ -759,7 +819,7 @@ def index(request, slug=None, group_slug=None):
             "sections": sections,
             "has_papers": bool(papers),
             "result_count": len(filtered),
-            "by_year": bool(group and len(papers) > 1),
+            "by_year": by_year,
             "base_url": (group or series).get_absolute_url() if series else None,
             "cards": cards,
             "page": page,
