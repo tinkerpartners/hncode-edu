@@ -8,6 +8,12 @@
         event.preventDefault();
         if (form.dataset.pending) return;
         form.dataset.pending = '1';
+        // Leaving the page can cancel the request; posting the form then would
+        // take the reader back from the page they chose.
+        let leaving = false;
+        const leave = () => { leaving = true; };
+        window.addEventListener('beforeunload', leave);
+        window.addEventListener('pagehide', leave);
 
         try {
             const body = new FormData(form);
@@ -25,8 +31,15 @@
             form.replaceWith(updated);
             if (focused) updated.querySelector('button').focus({preventScroll: true});
         } catch (error) {
+            if (leaving) {
+                delete form.dataset.pending;
+                return;
+            }
             form.dataset.plain = '1';
             form.requestSubmit(button);
+        } finally {
+            window.removeEventListener('beforeunload', leave);
+            window.removeEventListener('pagehide', leave);
         }
     });
 })();
