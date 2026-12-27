@@ -8,7 +8,10 @@ from judge.utils.quiz_paper_sessions import finalize_due_sessions
 
 @shared_task(ignore_result=True)
 def close_expired_quiz_papers():
-    finalize_due_sessions()
+    # A whole exam room can run out of time at once.
+    for _ in range(20):
+        if finalize_due_sessions() < 100:
+            break
     from judge.models import QuizPaperJob
 
     # Results nobody came back for.

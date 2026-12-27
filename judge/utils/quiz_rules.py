@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta
 
+from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -182,6 +183,38 @@ def refresh_open_sessions(delivery, old_minutes, preserve_deadlines=False, users
             session.save(update_fields=["deadline", "updated_at"])
             moved += 1
     return moved
+
+
+def refresh_contest_sessions(contest):
+    """Follow a contest whose end or time limit changed while papers are open."""
+    open_sessions = QuizPaperSession.objects.filter(finished_at__isnull=True)
+    moved = []
+    with transaction.atomic():
+        found = list(
+            open_sessions.filter(
+                attempt__contest_participation__contest=contest
+            ).values_list("pk", flat=True)
+        )
+        # Lock the answer rows alone, as saving an answer does.
+        for session in (
+            open_sessions.filter(pk__in=found)
+            .select_for_update()
+            .prefetch_related("attempt__contest_participation__contest", "delivery")
+            .defer("answers", "layout", "results")
+            .order_by("pk")
+        ):
+            end = session.attempt.contest_participation.end_time
+            if session.delivery and session.delivery.time_limit:
+                end = min(
+                    end,
+                    session.attempt.start_time
+                    + timedelta(minutes=session.delivery.time_limit),
+                )
+            if end != session.deadline:
+                session.deadline = end
+                moved.append(session)
+        QuizPaperSession.objects.bulk_update(moved, ["deadline"], batch_size=500)
+    return len(moved)
 
 
 def review_rights(session, now=None):

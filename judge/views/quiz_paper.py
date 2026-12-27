@@ -133,6 +133,7 @@ from judge.utils.quiz_paper_import import (
 from judge.utils.quiz_paper_sessions import (
     GRACE,
     essay_files,
+    finalize_due_sessions,
     finalize_locked,
     mark_essays,
     start_session,
@@ -4040,6 +4041,9 @@ def report(request, code, contest_id):
             cp.is_result_hidden = request.POST.get("visible") != "1"
             cp.save(update_fields=["is_result_hidden"])
         return redirect("paper_report", code, contest_id)
+    finalize_due_sessions(
+        attempt__quiz=quiz, attempt__contest_participation__contest=contest
+    )
     sessions = _report_sessions(quiz, contest).defer("layout", "answers")
     enrolled = ContestParticipation.objects.filter(
         contest=contest, virtual=ContestParticipation.LIVE

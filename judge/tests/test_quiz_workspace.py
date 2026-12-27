@@ -129,6 +129,26 @@ class QuizWorkspaceRegressionTest(TestCase):
         expired.refresh_from_db()
         self.assertEqual(expired.score, Decimal("0.00"))
 
+    def test_form_sent_at_the_bell_is_kept_for_a_few_seconds(self):
+        for lesson in (False, True):
+            for late, kept in ((2, "b"), (30, "")):
+                with self.subTest(lesson=lesson, late=late):
+                    attempt = self.attempt(lesson=lesson)
+                    QuizAttempt.objects.filter(pk=attempt.pk).update(
+                        start_time=timezone.now() - timedelta(seconds=60 + late)
+                    )
+                    url = (
+                        reverse(
+                            "lesson_quiz_submit", args=[*self.lesson_args, attempt.pk]
+                        )
+                        if lesson
+                        else reverse("quiz_submit", args=[self.quiz.code, attempt.pk])
+                    )
+                    self.client.post(url, {f"q_{self.question.pk}": "b"})
+                    attempt.refresh_from_db()
+                    self.assertTrue(attempt.is_submitted)
+                    self.assertEqual(attempt.answers.get().answer, kept)
+
     def test_regular_autosave_accepts_the_string_id_used_by_browser_retry(self):
         attempt = self.attempt()
         response = self.client.post(

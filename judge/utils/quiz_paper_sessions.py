@@ -3,6 +3,7 @@ from decimal import Decimal
 from secrets import randbits
 from datetime import timedelta
 
+from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 
@@ -253,18 +254,43 @@ def sync_attempt_score(attempt):
         )
 
 
-def finalize_due_sessions(limit=100):
+def _due_sessions(now):
+    return QuizPaperSession.objects.filter(
+        finished_at__isnull=True, deadline__lte=now - GRACE
+    )
+
+
+def close_due_soon():
+    """Ask a worker to close expired papers when a page is about to show scores.
+
+    Celery Beat does this every 15 seconds. This keeps scores coming on a server
+    that has a worker but no Beat.
+    """
+    if _due_sessions(timezone.now()).exists() and cache.add(
+        "quiz-paper-close-due", 1, 10
+    ):
+        from judge.tasks.quiz_paper import close_expired_quiz_papers
+
+        try:
+            close_expired_quiz_papers.delay()
+        except Exception:
+            # Without a queue the page still opens; the paper closes later.
+            logger.exception("Could not queue closing of expired Quiz papers")
+
+
+def finalize_due_sessions(limit=100, **where):
+    """Close expired papers; ``where`` narrows them to one place."""
     now = timezone.now()
     due = list(
-        QuizPaperSession.objects.filter(
-            finished_at__isnull=True, deadline__lte=now - GRACE
-        )
+        _due_sessions(now)
+        .filter(**where)
         .order_by("deadline", "pk")
         .values_list("pk", flat=True)[:limit]
     )
     for pk in due:
         with transaction.atomic():
-            session = QuizPaperSession.objects.select_for_update().filter(pk=pk).first()
+            # A teacher may have given more time since the list was read.
+            session = _due_sessions(now).select_for_update().filter(pk=pk).first()
             if session:
                 finalize_locked(session, now)
     return len(due)

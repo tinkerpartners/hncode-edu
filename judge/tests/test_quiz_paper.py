@@ -1,9 +1,11 @@
 from decimal import Decimal
 from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import uuid4
 
 from bs4 import BeautifulSoup
 from django.contrib.auth.models import Permission, User
+from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
 from django.test import SimpleTestCase, TestCase
@@ -49,7 +51,8 @@ from judge.utils.quiz_paper_examples import (
     word_document,
 )
 from judge.utils.quiz_paper_import import apply_key, parse_markdown, read_source
-from judge.utils.quiz_paper_sessions import finalize_due_sessions
+from judge.utils.contest import maybe_trigger_contest_rescore
+from judge.utils.quiz_paper_sessions import close_due_soon, finalize_due_sessions
 
 
 class PaperFormatTest(SimpleTestCase):
@@ -739,6 +742,71 @@ class PaperContestTest(TestCase):
         ContestParticipation.objects.update(is_disqualified=True)
         late(2, {**body, "base": {"A/A01": ["b"], "B/B01": "0,5"}})
         self.assertEqual(session.answers["A/A01"], ["b"])
+
+    def _change_end(self, minutes):
+        """Save a new end as the contest edit page and the admin site do."""
+        self.contest.end_time = timezone.now() + timezone.timedelta(minutes=minutes)
+        self.contest.save(update_fields=["end_time"])
+        form = SimpleNamespace(changed_data=["end_time"])
+        maybe_trigger_contest_rescore(form, self.contest)
+
+    def test_papers_in_progress_follow_a_changed_contest_end(self):
+        session = self.start()
+        self._change_end(90)
+        session.refresh_from_db()
+        self.assertEqual(session.deadline, self.contest.end_time)
+        response = self.post_json(
+            "work", {"revision": 0, "answers": {"A/A01": ["a"]}}, session.pk
+        )
+        self.assertGreater(response.json()["seconds"], 80 * 60)
+        self._change_end(5)
+        session.refresh_from_db()
+        self.assertEqual(session.deadline, self.contest.end_time)
+        self.assertEqual(session.answers, {"A/A01": ["a"]})
+        # The paper's own time limit still ends it first.
+        limit = QuizPaperDelivery.objects.filter(contest__contest=self.contest)
+        limit.update(time_limit=3)
+        self._change_end(90)
+        session.refresh_from_db()
+        self.assertEqual(
+            session.deadline,
+            session.attempt.start_time + timezone.timedelta(minutes=3),
+        )
+        # A paper already handed in is left alone.
+        QuizPaperSession.objects.update(finished_at=timezone.now())
+        limit.update(time_limit=0)
+        self._change_end(120)
+        self.assertEqual(QuizPaperSession.objects.get().deadline, session.deadline)
+
+    def test_scores_come_without_celery_beat(self):
+        session = self.start()
+        self.post_json("work", {"revision": 0, "answers": {"A/A01": ["a"]}}, session.pk)
+        past = timezone.now() - timezone.timedelta(minutes=1)
+
+        def expire():
+            QuizPaperSession.objects.update(deadline=past, finished_at=None)
+            cache.delete("quiz-paper-close-due")
+
+        expire()
+        self.client.force_login(self.author)
+        response = self.client.get(self.route("report", self.contest.pk))
+        self.assertNotContains(response, "Đang làm")
+        session.refresh_from_db()
+        self.assertEqual(session.finished_at, session.deadline)
+        # Pages open to everybody only ask a worker, and not all at once.
+        task = "judge.tasks.quiz_paper.close_expired_quiz_papers.delay"
+        with patch(task) as queued:
+            close_due_soon()
+            queued.assert_not_called()
+            expire()
+            close_due_soon()
+            close_due_soon()
+            queued.assert_called_once_with()
+        cache.delete("quiz-paper-close-due")
+        with patch(task, side_effect=OSError), self.assertLogs(
+            "judge.utils.quiz_paper_sessions", "ERROR"
+        ):
+            close_due_soon()
 
     def test_server_discards_late_payload_and_closes_abandoned_tabs(self):
         session = self.start()

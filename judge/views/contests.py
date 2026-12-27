@@ -78,6 +78,7 @@ from judge.utils.exam_library import (
     mock_paper_for_contest,
 )
 from judge.utils.contest_quizzes import quiz_listing
+from judge.utils.quiz_paper_sessions import close_due_soon
 from judge.utils.quiz_delivery import (
     copied_dates_notice,
     copy_delivery,
@@ -1906,6 +1907,7 @@ class ContestRankingBase(ContestMixin, TitleMixin, DetailView):
         if not self.object.can_see_own_scoreboard(self.request.user):
             raise Http404()
 
+        close_due_soon()
         users, problems = self.get_ranking_list()
         context["users"] = users
         context["problems"] = problems
