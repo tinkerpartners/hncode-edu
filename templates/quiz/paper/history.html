@@ -1,0 +1,34 @@
+{% extends "quiz/workspace.html" %}
+{% from 'quiz/catalog-filters.html' import fields %}
+{% set workspace_tab = 'history' %}
+{% block workspace_content %}
+  <section class="paper-card quiz-workspace-panel">
+    {% if not current_contest %}
+      <form class="quiz-workspace-filters" method="get">
+        <label>{{ _('Tìm đề') }}<input name="search" type="search" value="{{ search }}" placeholder="Tên đề, kiến thức hoặc thẻ"></label>
+        {{ fields(catalog) }}
+        <label>{{ _("Nguồn bài") }}<select name="scope">
+          {% for key, name in [('', _('Tất cả')), ('practice', _('Luyện tập')), ('lesson', _('Bài học')), ('contest', _('Kỳ thi'))] %}
+            <option value="{{ key }}"{% if scope == key %} selected{% endif %}>{{ name }}</option>
+          {% endfor %}
+        </select></label>
+        <div class="quiz-filter-actions"><button type="submit" class="paper-primary">{{ _("Lọc bài") }}</button>{% if scope or catalog.active %}<a class="paper-button" href="{{ url('quiz_my_attempts') }}">{{ _("Xóa lọc") }}</a>{% endif %}</div>
+      </form>
+    {% endif %}
+    <div class="quiz-table-wrap" role="region" aria-label="Lịch sử làm Quiz" tabindex="0">
+      <table class="quiz-management-table">
+        <thead><tr><th scope="col">{{ _("STT") }}</th><th scope="col">Đề và nơi làm</th><th scope="col">Bắt đầu</th><th scope="col" class="quiz-table-number">{{ _("Điểm") }}</th><th scope="col">{{ _("Trạng thái") }}</th><th scope="col">{{ _("Thao tác") }}</th></tr></thead>
+        <tbody>{% for row in rows %}<tr>
+          <td class="quiz-table-index" data-label="{{ _("STT") }}">{{ loop.index + page_obj.start_index() - 1 }}</td>
+          <td class="quiz-table-title" data-label="Đề và nơi làm"><strong>{{ row.attempt.quiz.title }}</strong><small class="quiz-table-meta">{{ row.source }}</small></td>
+          <td class="quiz-table-date" data-label="Bắt đầu">{{ row.attempt.start_time|date('d/m/Y H:i') }}</td>
+          <td class="quiz-table-number" data-label="{{ _("Điểm") }}">{{ (row.attempt.score ~ ' / ' ~ row.attempt.max_score)|replace('.', ',') if row.show_score else '—' }}</td>
+          <td data-label="{{ _("Trạng thái") }}"><span class="paper-chip{{ ' quiz-pending' if row.state == _('Chờ chấm') }}">{{ row.state }}</span></td>
+          <td class="quiz-table-actions" data-label="{{ _("Thao tác") }}">{% if row.target %}<a class="paper-button" href="{{ row.target }}">{{ _('Xem kết quả') if row.attempt.is_submitted else _('Tiếp tục làm') }}</a>{% endif %}</td>
+        </tr>{% else %}<tr><td colspan="6" class="quiz-empty">Chưa có lượt làm phù hợp. <a href="{{ url('quiz_list') }}">Mở Luyện tập</a></td></tr>{% endfor %}</tbody>
+      </table>
+    </div>
+    {% set page_prefix = catalog_page_prefix %}
+    {% include "quiz/workspace-pagination.html" %}
+  </section>
+{% endblock %}
