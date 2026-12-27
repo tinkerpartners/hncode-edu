@@ -169,6 +169,18 @@ class ExamGroupTests(TestCase):
             ),
             ("Đề 2024 lần 2024", 2025, False, "Đề 2024 lần 2024"),
             ("Tin học trẻ Toàn quốc mở rộng 2026", 2026, False, "mở rộng"),
+            ("Năm học 2024 - 2025 - Vòng 1", 2024, True, "Vòng 1"),
+            # Kept whole: the year cannot be cut out cleanly.
+            *(
+                (title, 2024, False, title)
+                for title in (
+                    "Tin học trẻ Toàn quốc (2024)",
+                    "Tin học trẻ Toàn quốc - Chung kết (2024-2025)",
+                    "Tin học trẻ Toàn quốc - Đề thi ngày 15/3/2024",
+                    "Năm học 2023-2024 - Vòng 1",
+                    "Năm học 2023 - 2024 - Vòng 1",
+                )
+            ),
         ):
             with self.subTest(title=title):
                 paper = ExamPaper(
@@ -194,6 +206,36 @@ class ExamGroupTests(TestCase):
         self.assertEqual(titles[final.slug], "Final")
         self.assertEqual(titles["x1"], f"{exam} 2024 - Bảng A")
         self.assertEqual(titles["x2"], "2024")
+
+    def test_unpublished_copies_do_not_lengthen_published_titles(self):
+        title = f"{self.youth.title} 2024 - Final - Bảng A"
+        for slug in ("final", "final-copy"):
+            self.make_paper(self.youth, title, slug, 2024, "Bảng A")
+        ExamPaper.objects.filter(slug="final-copy").update(is_published=False)
+        editor = User.objects.create_superuser("title_editor", "t@example.com", "test")
+        Profile.objects.get_or_create(
+            user=editor, defaults={"language": make_language()}
+        )
+        self.client.force_login(editor)
+        page = self.group(self.youth, "bang-a").context["page"]
+        titles = {paper.slug: paper.short_title for paper in page}
+        self.assertEqual(titles["final"], "Final")
+        self.assertEqual(titles["final-copy"], title)
+
+    def test_section_of_several_divisions_keeps_their_names(self):
+        exam = self.youth.title
+        for year, division in ((2020, "Bảng C"), (2024, "Bảng C1")):
+            self.make_paper(
+                self.youth,
+                f"{exam} {year} - Final - {division}",
+                f"final-{year}",
+                year,
+                division,
+            )
+        page = self.group(self.youth, "bang-c1").context["page"]
+        titles = {paper.slug: paper.short_title for paper in page}
+        self.assertEqual(titles["final-2020"], "Final - Bảng C")
+        self.assertEqual(titles["final-2024"], "Final")
 
     def test_empty_and_unknown_groups(self):
         self.assertEqual(self.group(self.youth, "bang-m1").status_code, 200)

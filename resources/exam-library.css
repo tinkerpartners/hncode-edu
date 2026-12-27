@@ -198,6 +198,8 @@
     .exam-heading h1 { margin: 0; }
     .exam-heading p { grid-column: 1 / -1; grid-row: 2; margin: 0; line-height: 1.45; }
     .exam-heading .exam-actions:empty { display: none; }
+    /* Two buttons would leave the title a sliver: give them their own row. */
+    .exam-heading .exam-actions:has(> :nth-child(2)) { grid-column: 1 / -1; }
     .exam-group-nav, .exam-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-bottom: .6rem; }
     .exam-group-nav::-webkit-scrollbar, .exam-tabs::-webkit-scrollbar { display: none; }
     /* Focus rings are drawn inside: the scrolling row would cut them off. */

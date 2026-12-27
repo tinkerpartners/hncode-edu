@@ -994,6 +994,8 @@ cohort, rather than restarting at rank one.
 - Papers of a divided exam that match no division are listed under the division cards.
 - Under a year heading of a division, `short_paper_title` drops the exam, year and division
   from the title. The paper page, search results and mock list keep the full title.
+  A section of several divisions keeps their names, and a title whose year does not stand
+  on its own, such as "(2024)", is kept whole.
 - Up to 600px the division, tab and filter rows are one line each; the first two scroll
   sideways and `exam-library-filters.js` brings the current item into view.
 
