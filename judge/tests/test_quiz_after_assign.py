@@ -406,7 +406,7 @@ class AfterAssignTest(AfterAssignCase):
 
     def test_a_reworded_question_does_not_block_the_others(self):
         old = self.assign()
-        first = self.finish(self.start(old), {"A/A01": ["b"], "B/B01": "7"})
+        first = self.finish(self.start(old), {"A/A01": ["b"], "B/B01": "0,7"})
         # A second version words B01 differently; both versions stay in use.
         self.set_key("B/B01", body="Tính lại giá trị của biểu thức.")
         draft = self.quiz.paper_draft
@@ -423,9 +423,9 @@ class AfterAssignTest(AfterAssignCase):
         latest = self.quiz.paper_versions.first()
         self.assertNotEqual(latest.pk, old.version_id)
         practice = QuizPaperDelivery.objects.create(practice=self.quiz, version=latest)
-        second = self.finish(self.start(practice), {"A/A01": ["b"], "B/B01": "7"})
+        second = self.finish(self.start(practice), {"A/A01": ["b"], "B/B01": "0,7"})
         self.set_key("A/A01", key=["b"])
-        self.set_key("B/B01", key="7")
+        self.set_key("B/B01", key="0,7")
         self.regrade(**{"A/A01": "new", "B/B01": "new"})
         for session, score in ((first, 5), (second, 10)):
             session.attempt.refresh_from_db()

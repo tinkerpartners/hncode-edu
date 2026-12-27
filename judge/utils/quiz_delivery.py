@@ -21,9 +21,10 @@ def configure_delivery(
         or delivery.time_limit != time_limit
     )
     changed |= any(getattr(slot, field) != value for field, value in settings.items())
-    changed |= any(
-        getattr(delivery, field) != value for field, value in (rules or {}).items()
-    )
+    if delivery is not None:
+        changed |= any(
+            getattr(delivery, field) != value for field, value in (rules or {}).items()
+        )
     attempts = QuizAttempt.objects.filter(quiz=quiz)
     if relation == "lesson":
         attempts = attempts.filter(lesson_quiz=slot)
