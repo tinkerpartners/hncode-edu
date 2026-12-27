@@ -32,6 +32,10 @@ class Migration(migrations.Migration):
                         "admin_reset_counter",
                         "Violation counter reset by an administrator",
                     ),
+                    (
+                        "admin_reset_session",
+                        "Proctored session reset by an administrator",
+                    ),
                 ],
                 max_length=32,
                 verbose_name="action",

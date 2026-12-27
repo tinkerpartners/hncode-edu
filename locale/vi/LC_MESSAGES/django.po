@@ -15698,6 +15698,17 @@ msgstr "Được quản trị viên mở khóa"
 msgid "Violation counter reset by an administrator"
 msgstr "Quản trị viên đã đặt lại bộ đếm vi phạm"
 
+msgid "Proctored session reset by an administrator"
+msgstr "Quản trị viên đã đặt lại phiên giám sát"
+
+#, python-format
+msgid ""
+"Nothing was changed: %(user)s's status is different from what the page "
+"showed. Check it below, then try again."
+msgstr ""
+"Chưa thay đổi gì: trạng thái của %(user)s đã khác với lúc bạn mở trang. "
+"Hãy xem lại bên dưới rồi thao tác lại."
+
 #: judge/models/contest_strict.py:116
 msgid "detail"
 msgstr "chi tiết"

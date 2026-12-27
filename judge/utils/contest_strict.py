@@ -96,8 +96,10 @@ def record_violation(
 ):
     """Write one violation row, advance the counter, and ban if warranted.
 
-    Returns the state dict for the client. ``force_ban`` is for events that end
-    a session outright regardless of the count (the grace period running out).
+    Returns the state dict for the client, where ``counted`` says that this very
+    event moved the counter: after a proctor resets it, the new value can equal
+    the one the page already shows. ``force_ban`` is for events that end a
+    session outright regardless of the count (the grace period running out).
     """
     contest = participation.contest
     counted = action in ContestViolationLog.COUNTED_ACTIONS
@@ -124,13 +126,13 @@ def record_violation(
         or participation.strict_locked_at is not None
         or not contest.strict_autoban
     ):
-        return strict_state(participation)
+        return dict(strict_state(participation), counted=counted)
 
     over_limit = counted and participation.strict_violations >= (
         contest.strict_violation_limit
     )
     if not (over_limit or force_ban):
-        return strict_state(participation)
+        return dict(strict_state(participation), counted=counted)
 
     # A18: lock, do not disqualify. The contestant keeps their scores and their
     # rating is not touched; an administrator decides whether to let them back
@@ -140,7 +142,7 @@ def record_violation(
         detail=_("Triggered by: %(action)s") % {"action": action},
         ip=ip,
     )
-    return strict_state(participation)
+    return dict(strict_state(participation), counted=counted)
 
 
 def lock_participation(participation, detail="", ip=None):

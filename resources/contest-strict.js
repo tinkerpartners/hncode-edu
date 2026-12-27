@@ -55,6 +55,7 @@
         lastReport: {},
         focusLost: false,
         violationNotice: false,
+        counterSeq: 0,
         navPending: false,
         navigating: false,
         teardown: false
@@ -126,9 +127,12 @@
             state.shownEnd = data.end_time;
         }
         if (typeof data.violations === 'number') {
-            if (data.violations > state.violations) {
+            // "counted": this very response reports a new violation. After a
+            // reset its number can equal, or be below, the one shown here.
+            if (data.counted === true || data.violations > state.violations) {
                 state.violations = data.violations;
                 state.violationNotice = true;
+                state.counterSeq++;
             } else if (allowCounterDecrease === true && data.violations < state.violations) {
                 state.violations = data.violations;
                 state.violationNotice = false;
@@ -194,7 +198,7 @@
             .text(gettext('Check again'))
             .on('click', pollUnlock);
         hideOverlay();
-        $arm.show();
+        setBlocker($arm, true);
         if (!lockPollTimer) lockPollTimer = window.setInterval(pollUnlock, LOCK_POLL_MS);
     }
 
@@ -255,7 +259,7 @@
                 window.location.href = href;
             });
         hideOverlay();
-        $arm.show();
+        setBlocker($arm, true);
     }
 
     function report(action, detail, options) {
@@ -373,15 +377,56 @@
             .on('click', onArmClick);
     }
 
+    /*
+     * A blocker covers the page, but covering is not enough: the editor below
+     * keeps the keyboard, so a locked-out contestant could go on typing and
+     * pasting, and the draft would still be there after the unlock. While one
+     * is up the rest of the page is inert. An open modal <dialog> sits above
+     * any z-index and would hide the blocker's button, so it is closed.
+     */
+    var inertNodes = [];
+
+    function isBlocking() {
+        return [$arm, $overlay].some(function ($blocker) {
+            return !!$blocker && $blocker.css('display') !== 'none';
+        });
+    }
+
+    function setBlocker($blocker, shown) {
+        if (!$blocker) return;
+        var wasBlocking = isBlocking();
+        $blocker.toggle(shown);
+        var blocking = isBlocking();
+        if (blocking) {
+            Array.prototype.forEach.call(document.querySelectorAll('dialog[open]'), function (dialog) {
+                dialog.close();
+            });
+        }
+        if (blocking === wasBlocking) return;
+        if (!blocking) {
+            inertNodes.forEach(function (node) { node.inert = false; });
+            inertNodes = [];
+            return;
+        }
+        Array.prototype.forEach.call(document.body.children, function (node) {
+            if (node.inert || node.classList.contains('strict-blocker')) return;
+            node.inert = true;
+            inertNodes.push(node);
+        });
+        // inert drops the focus only at the next frame; take it away now.
+        var active = document.activeElement;
+        if (active && active !== document.body && !$(active).closest('.strict-blocker').length) active.blur();
+    }
+
     function showArm(message, note) {
         hideOverlay();
         $arm.find('.strict-body').text(message);
         $arm.find('.strict-note').text(note || '');
-        $arm.show();
+        setBlocker($arm, true);
     }
 
     function hideArm() {
-        $arm.hide();
+        setBlocker($arm, false);
     }
 
     function updateOverlayCounts() {
@@ -408,7 +453,7 @@
     }
 
     function hideOverlay() {
-        if ($overlay) $overlay.hide();
+        setBlocker($overlay, false);
     }
 
     /* -------------------------------------------------------------- arming */
@@ -426,6 +471,8 @@
             if (state.teardown) return;
             if (!data || !data.armed) throw new Error('session not armed');
             state.armed = true;
+            // The exit this return ends must not swallow the next one.
+            delete state.lastReport.focus;
             resumeFocus();
             hideArm();
             hideOverlay();
@@ -488,7 +535,7 @@
         );
         if (!deadline) $overlayClock.text('');
         updateOverlayCounts();
-        $overlay.show();
+        setBlocker($overlay, true);
     }
 
     /* ------------------------------------------------------------ heartbeat */
@@ -503,7 +550,7 @@
     function beat() {
         if (state.teardown || state.banned || state.arming) return;
         var armAttempt = state.armAttempt;
-        var counterAtRequest = state.violations;
+        var counterAtRequest = state.counterSeq;
         var focused = !document.hidden && document.hasFocus();
         if (focused) resumeFocus();
         else reportFocusLoss(document.hidden ? 'tab hidden' : 'window blurred');
@@ -520,7 +567,7 @@
             if (armAttempt !== state.armAttempt || state.teardown) return;
             // A teacher can clear the counter without disarming the session.
             // A beat older than a newly reported violation cannot clear it.
-            applyState(data, counterAtRequest === state.violations);
+            applyState(data, counterAtRequest === state.counterSeq);
             if (!state.teardown && !state.arming && state.armed && data &&
                 data.ok && data.armed === false) {
                 state.armed = false;
