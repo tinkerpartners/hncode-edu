@@ -322,6 +322,59 @@ def paper_page_title(paper):
     return f"{paper.series.title} · {paper.title}"
 
 
+# A year or a range of years that stands on its own, not inside "(2024)" or "15/3/2024".
+TITLE_YEARS = re.compile(
+    r"(?<![^\s,])(?:(?:năm học|năm)\s+)?(\d{4})(?:\s*[-–—/]\s*(\d{4}))?(?![^\s,])",
+    re.IGNORECASE,
+)
+
+
+def short_paper_title(paper, known):
+    """Paper title without the parts the page around it already shows.
+
+    Used under a year heading of one division: "Tin học trẻ 2026 - Chung kết -
+    Bảng A" becomes "Chung kết". ``known`` holds the folded exam, group and
+    division names. The year is left when nothing else tells papers apart. A
+    title whose year cannot be cut out cleanly is kept whole.
+    """
+    exam = fold(paper.series.title).split()
+
+    def drop_year(match):
+        first, second = match.groups()
+        own = int(first) == paper.year and second in (None, str(paper.year + 1))
+        return " " if own else match[0]
+
+    title = TITLE_YEARS.sub(drop_year, paper.title)
+    if re.search(rf"(?<!\d){paper.year}(?!\d)", title):
+        return paper.title
+    kept = []
+    for part in re.split(r"\s+[-–—·]\s+", title):
+        if fold(part).split()[: len(exam)] == exam:
+            part = " ".join(part.split()[len(exam) :])
+        part = " ".join(part.split()).strip(" -–—·,")
+        if part and fold(part) not in known:
+            kept.append(part)
+    return " - ".join(kept) or gettext("%(year)s paper") % {"year": paper.year_label}
+
+
+def set_short_titles(papers, known):
+    """Set ``short_title``, keeping the full title where short ones would clash.
+
+    Editors also see unpublished papers, often copies of published ones. A copy
+    keeps its own full title but does not lengthen the published paper's.
+    """
+    same = defaultdict(list)
+    for paper in papers:
+        paper.short_title = short_paper_title(paper, known)
+        same[paper.year_label, fold(paper.short_title)].append(paper)
+    for rows in same.values():
+        if len(rows) > 1:
+            published = [paper for paper in rows if paper.is_published]
+            for paper in rows:
+                if len(published) != 1 or paper is not published[0]:
+                    paper.short_title = paper.title
+
+
 def paper_search_text(paper):
     values = [
         paper.title,
@@ -395,14 +448,9 @@ def mock_contest_list(request):
     access = LibraryAccess(request)
     now = timezone.now()
     query = request.GET.get("contest", "").strip()[:120]
-    tabs = (
-        ("active", "current", "future", "past")
-        if request.profile
-        else ("current", "future", "past")
-    )
-    tab = request.GET.get("tab", "past")
-    if tab not in tabs:
-        tab = "past"
+    # A mock contest is always over: each attempt runs on its own clock. Tabs by
+    # contest time would only file every open mock exam under "Past".
+    tab = "active" if request.profile and request.GET.get("tab") == "active" else "all"
     sort_fields = {"name": "title", "-name": "-title", "year": "year", "-year": "-year"}
     order = request.GET.get("order", "")
     if order not in sort_fields:
@@ -426,14 +474,6 @@ def mock_contest_list(request):
         candidates = (
             candidates.filter(pk=active.paper_id) if active_count else candidates.none()
         )
-    elif tab == "current":
-        candidates = candidates.filter(
-            mock_contest__start_time__lte=now, mock_contest__end_time__gte=now
-        )
-    elif tab == "future":
-        candidates = candidates.filter(mock_contest__start_time__gt=now)
-    else:
-        candidates = candidates.filter(mock_contest__end_time__lt=now)
     if query:
         candidates = candidates.filter(
             Q(title__icontains=query)
@@ -498,7 +538,10 @@ def mock_contest_list(request):
             "contest_query": query,
             "current_tab": tab,
             "active_count": active_count,
-            "tab_urls": {key: "?" + urlencode({**params, "tab": key}) for key in tabs},
+            "tab_urls": {
+                key: "?" + urlencode({**params, "tab": key})
+                for key in ("active", "all")
+            },
             "page_query": urlencode({**params, "tab": tab}),
             "selected_order": order,
             "all_sort_options": (
@@ -627,6 +670,13 @@ def index(request, slug=None, group_slug=None):
     if group:
         papers = group_papers(group, papers)
         group_divisions = {division.name for division in group.divisions.all()}
+        known_names = {fold(group.title)}
+        if len(group_divisions) == 1:
+            # Among several divisions, the name tells papers apart.
+            known_names.update(fold(name) for name in group_divisions)
+    by_year = bool(group and len(papers) > 1)
+    if by_year:
+        set_short_titles(papers, known_names)
     for paper in papers:
         paper.link = paper.get_absolute_url()
         if group and sum(bool(group_papers(item, [paper])) for item in groups) > 1:
@@ -696,7 +746,16 @@ def index(request, slug=None, group_slug=None):
             )
         cards.sort(key=lambda card: card["series"].title)
     group_cards = []
+    other_papers = []
     if show_groups:
+        # Papers without a division stay reachable: the exam card counts them too.
+        other_papers = [
+            paper
+            for paper in filtered
+            if not any(group_papers(item, [paper]) for item in groups)
+        ]
+        if not request.in_contest:
+            prepare_mock_links(request, access, other_papers)
         for item in groups:
             group_cards.append(
                 {"group": item, **paper_totals(group_papers(item, filtered))}
@@ -755,18 +814,12 @@ def index(request, slug=None, group_slug=None):
             "course_link": group.visible_course if group else series_course,
             "groups": groups,
             "group_cards": group_cards,
-            "ungrouped": (
-                sum(
-                    not any(group_papers(item, [paper]) for item in groups)
-                    for paper in papers
-                )
-                if show_groups and access.editor
-                else 0
-            ),
+            "other_papers": other_papers,
+            "ungrouped": len(other_papers) if access.editor else 0,
             "sections": sections,
             "has_papers": bool(papers),
             "result_count": len(filtered),
-            "by_year": bool(group and len(papers) > 1),
+            "by_year": by_year,
             "base_url": (group or series).get_absolute_url() if series else None,
             "cards": cards,
             "page": page,
@@ -935,12 +988,26 @@ def mark(request, pk):
     field = request.POST.get("field")
     if field not in ("saved", "revisit") or request.POST.get("value") not in ("0", "1"):
         return HttpResponseBadRequest()
+    selected = request.POST["value"] == "1"
     ExamPaperMark.objects.update_or_create(
-        user=request.profile,
-        paper=paper,
-        defaults={field: request.POST["value"] == "1"},
+        user=request.profile, paper=paper, defaults={field: selected}
     )
     next_url = request.POST.get("next", "")
+    if request.headers.get("X-Exam-Mark") == "1":
+        # The script swaps the button in place, so the list keeps its position.
+        setattr(paper, field, selected)
+        response = render(
+            request,
+            "exam_library/mark-form.html",
+            {
+                "paper": paper,
+                "field": field,
+                "next_url": next_url,
+                "icon_only": request.POST.get("icon_only") == "1",
+            },
+        )
+        response["X-Exam-Mark"] = "1"
+        return response
     if next_url.startswith(reverse("exam_library")) and url_has_allowed_host_and_scheme(
         next_url,
         allowed_hosts={request.get_host()},

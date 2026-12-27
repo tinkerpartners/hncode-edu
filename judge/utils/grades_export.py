@@ -14,7 +14,7 @@ def grades_workbook(headers, rows, filename, percentage_columns=()):
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "Ranking"
-    for row in chain([headers], rows):
+    for row_index, row in enumerate(chain([headers], rows), 1):
         sheet.append(
             [
                 (
@@ -27,7 +27,7 @@ def grades_workbook(headers, rows, filename, percentage_columns=()):
         )
         # User-controlled names/codes must remain text, including strings
         # starting with '='. Excel must never evaluate them as formulas.
-        for cell in sheet[sheet.max_row]:
+        for cell in sheet[row_index]:
             if isinstance(cell.value, str):
                 cell.data_type = "s"
             elif isinstance(cell.value, (int, float)):

@@ -680,6 +680,21 @@ STANDARDIZATION_JUDGE_TIMEOUT = 90
 # This does not submit another program or call a model while the judge is waiting.
 STANDARDIZATION_GUIDED_POLL_MAX_ATTEMPTS = 120
 STANDARDIZATION_OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+# Quiz authoring help. The fast model solves without the key; the second model
+# only judges disagreements. Cost is kept in LLMUsageLedger (step "quiz_*").
+QUIZ_AI_ENABLED = False
+# Run `manage.py quiz_ai_check` on the server first: OpenRouter refuses some
+# models by region. Both models must read images and return structured output.
+QUIZ_AI_MODEL = os.environ.get("QUIZ_AI_MODEL") or "openai/gpt-6-luna"
+QUIZ_AI_CHECK_MODEL = os.environ.get("QUIZ_AI_CHECK_MODEL") or "openai/gpt-6-sol"
+QUIZ_AI_USD_PER_DAY = 5
+# TeX and AI run in Celery so that they never hold a web process. Without a
+# worker, set False: they then run inside the request, a few at a time.
+QUIZ_JOBS_ASYNC = True
+QUIZ_JOB_QUEUE = None
+QUIZ_HEAVY_SLOTS = 2
+# AI questions answered at the same time for the whole site.
+QUIZ_AI_SLOTS = 6
 STANDARDIZATION_LLM_EFFORT = "medium"  # low | medium | high | xhigh | max
 STANDARDIZATION_LLM_TIMEOUT = 300  # seconds per request
 STANDARDIZATION_POE_BOT_NAME = None  # None = POE_BOT_NAME_MARKDOWN / POE_BOT_NAME
@@ -753,6 +768,10 @@ CELERY_BEAT_SCHEDULE = {
     "dispatch-exam-submissions": {
         "task": "judge.tasks.exam_library.dispatch_exam_submissions",
         "schedule": 10.0,
+    },
+    "close-expired-quiz-papers": {
+        "task": "judge.tasks.quiz_paper.close_expired_quiz_papers",
+        "schedule": 15.0,
     },
     "reap-stale-review-runs": {
         "task": "judge.tasks.review.reap_stale_review_runs",

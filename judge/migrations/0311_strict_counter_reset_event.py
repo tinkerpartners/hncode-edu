@@ -2,7 +2,7 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-    dependencies = [("judge", "0308_content_widget")]
+    dependencies = [("judge", "0310_quiz_paper_answer_files")]
 
     operations = [
         migrations.AlterField(
