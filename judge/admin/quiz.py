@@ -486,7 +486,12 @@ class QuizPaperRecordsAdmin(admin.ModelAdmin):
         return False
 
     def has_delete_permission(self, request, obj=None):
-        return False
+        # Read-only here, but they go with the quiz, lesson or contest that is
+        # being deleted: Django asks this for every row of the cascade.
+        page = getattr(request.resolver_match, "url_name", None) or ""
+        return obj is not None and not page.startswith(
+            f"judge_{self.opts.model_name}_"
+        )
 
 
 class QuizPaperBankItemAdmin(QuizPaperRecordsAdmin):

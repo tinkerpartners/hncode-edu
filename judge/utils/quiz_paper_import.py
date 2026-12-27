@@ -9,7 +9,7 @@ from copy import deepcopy
 from zipfile import BadZipFile, ZipFile
 from xml.etree import ElementTree as ET
 
-from judge.utils.quiz_paper import MAX_QUESTIONS, PaperError, number
+from judge.utils.quiz_paper import MAX_QUESTIONS, PaperError, PictureError, number
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 M = "{http://schemas.openxmlformats.org/officeDocument/2006/math}"
@@ -1740,7 +1740,11 @@ def read_docx(raw, save_image):
                     )
                     if path.startswith("word/media/") and path in names:
                         if path not in image_urls:
-                            image_urls[path] = save_image(archive.read(path))
+                            try:
+                                image_urls[path] = save_image(archive.read(path))
+                            except PictureError as error:
+                                warnings.append(f"Có ảnh cần chèn lại. {error}")
+                                return "[ẢNH WORD CẦN SỬA]"
                         return f"![Hình minh họa]({image_urls[path]})"
                     warnings.append("Có ảnh liên kết ngoài hoặc không đọc được.")
                     return "[ẢNH WORD CẦN SỬA]"

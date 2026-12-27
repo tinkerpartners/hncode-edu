@@ -39,9 +39,11 @@ window.quizIntake = ({root, data, element, action, api, mark, byId, paint, paint
     // Blocks keep their proposal and failure while the text around them moves.
     async function refresh(text = whole()) {
         const mine = ++run;
+        const before = whole();
         busy = (async () => {
             const result = await call({step: 'inspect', text, key: state()?.key || ''});
-            if (mine !== run) return;
+            // Typed on meanwhile: that edit has its own check on the way.
+            if (mine !== run || whole() !== before) return;
             const old = new Map();
             for (const b of blocks) if (b.proposal || b.failed) old.set(b.text, b);
             blocks = result.blocks.map(b => {

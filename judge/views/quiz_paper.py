@@ -24,7 +24,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
-from django.db import IntegrityError, transaction
+from django.db import DatabaseError, IntegrityError, transaction
 from django.db.models import (
     Count,
     DecimalField,
@@ -102,7 +102,9 @@ from judge.utils.quiz_paper import (
     ASSET,
     KINDS,
     MAX_QUESTIONS,
+    MULTIPLE_RULES,
     PaperError,
+    PictureError,
     as_answer,
     assets_in,
     kind_labels,
@@ -174,6 +176,8 @@ from judge.utils.quiz_workspace import (
 
 MAX_IMAGE = 4 * 1024 * 1024
 MAX_AUDIO = 7 * 1024 * 1024
+# One database packet (16 MB) has to hold it.
+MAX_JOB_RESULT = 15 * 1024 * 1024
 
 
 # Never a valid section id, so it cannot collide with the stored layout.
@@ -328,7 +332,7 @@ def _asset_url(quiz, token):
 
 def _save_image(quiz, raw):
     if len(raw) > MAX_IMAGE:
-        raise PaperError("Mỗi ảnh phải nhỏ hơn 4 MB.")
+        raise PictureError("Mỗi ảnh phải nhỏ hơn 4 MB.")
     try:
         with Image.open(io.BytesIO(raw)) as img:
             mime = {
@@ -338,7 +342,7 @@ def _save_image(quiz, raw):
                 "GIF": "image/gif",
             }.get(img.format)
             if not mime or img.width * img.height > 16000000:
-                raise PaperError(
+                raise PictureError(
                     "Chọn ảnh PNG, JPG, WebP hoặc GIF tối đa 16 triệu điểm ảnh."
                 )
             img.verify()
@@ -351,7 +355,7 @@ def _save_image(quiz, raw):
         SyntaxError,
         ValueError,
     ) as err:
-        raise PaperError("Không đọc được ảnh. Hãy chuyển sang PNG hoặc JPG.") from err
+        raise PictureError("Không đọc được ảnh. Hãy chuyển sang PNG hoặc JPG.") from err
     asset = QuizPaperAsset.objects.create(
         quiz=quiz, content=raw, mime=mime, token=uuid4()
     )
@@ -1777,7 +1781,19 @@ def run_job(pk):
     except Exception:
         logger.exception("Quiz job %s failed", pk)
         result, state = {"error": "Chưa xử lý được. Thử lại sau."}, "error"
-    QuizPaperJob.objects.filter(pk=pk).update(state=state, result=_pack(result))
+    packed = _pack(result)
+    try:
+        if len(packed) > MAX_JOB_RESULT:
+            raise ValueError("result too large")
+        QuizPaperJob.objects.filter(pk=pk).update(state=state, result=packed)
+    except (ValueError, DatabaseError):
+        logger.exception("Quiz job %s could not store its result", pk)
+        QuizPaperJob.objects.filter(pk=pk).update(
+            state="error",
+            result=_pack(
+                {"error": "Kết quả quá lớn. Giảm dung lượng ảnh rồi thử lại."}
+            ),
+        )
 
 
 def _editor_tool(quiz, data):
@@ -2529,8 +2545,12 @@ def _ordinary_group(question):
         q["options"] = question.choices or []
         key = old.get("answers", [])
         q["key"] = key if isinstance(key, list) else [key]
+        if kind == "MA" and question.grading_strategy in MULTIPLE_RULES:
+            q["rule"] = question.grading_strategy
     elif kind == "FB":
         q["key"] = [blank["answers"] for blank in get_fill_blanks(old)]
+        # Weights and ladders have no counterpart here: each blank counts alike.
+        q["partial"] = question.grading_strategy != "all_or_nothing"
         q["case_sensitive"] = old.get("case_sensitive", False)
     elif kind == "SA":
         if old.get("type", "exact") != "exact":
@@ -3470,12 +3490,16 @@ def take(request, code, pk):
     session = _session(request, quiz, pk)
     if session.finished_at:
         return redirect("paper_result", code, pk)
-    if session.deadline and timezone.now() >= session.deadline:
-        with transaction.atomic():
-            locked = _session(request, quiz, pk, lock=True)
-            finalize_locked(locked, timezone.now())
-        return redirect("paper_result", code, pk)
-    if not _may_work(request, quiz, session, live=False):
+    now = timezone.now()
+    if session.deadline and now >= session.deadline:
+        # Just after the bell the page still opens, to send what this browser
+        # kept: `work` takes it for a few seconds and closes the paper.
+        if not _may_finish(request, session, now):
+            with transaction.atomic():
+                locked = _session(request, quiz, pk, lock=True)
+                finalize_locked(locked, now)
+            return redirect("paper_result", code, pk)
+    elif not _may_work(request, quiz, session, live=False):
         raise PermissionDenied
     return page(
         request,
