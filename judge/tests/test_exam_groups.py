@@ -104,9 +104,7 @@ class ExamGroupTests(TestCase):
             return ["Bảng A", "Bảng B", *middle, "Bảng D1", "Bảng M1", "Bảng M2"]
 
         self.assertEqual(titles("tin-hoc-tre-ha-noi"), youth("Bảng C"))
-        self.assertEqual(
-            titles("tin-hoc-tre-toan-quoc"), youth("Bảng C1", "Bảng C2")
-        )
+        self.assertEqual(titles("tin-hoc-tre-toan-quoc"), youth("Bảng C1", "Bảng C2"))
         self.assertEqual(
             titles("olympic-tin-hoc-sinh-vien-toan-quoc"),
             [
@@ -183,6 +181,19 @@ class ExamGroupTests(TestCase):
         )
         self.client.force_login(editor)
         self.assertEqual(self.client.get(url).context["ungrouped"], 1)
+
+    def test_papers_without_a_group_are_listed_under_the_groups(self):
+        url = self.youth.get_absolute_url()
+        heading = 'id="exam-other-title"'
+        self.assertNotContains(self.client.get(url), heading)
+        stray = self.make_paper(self.youth, "De le", "stray", 2025)
+        response = self.client.get(url)
+        self.assertContains(response, heading)
+        self.assertEqual(response.context["other_papers"], [stray])
+        self.assertContains(response, stray.get_absolute_url())
+        self.assertNotContains(response, self.a.title)
+        ExamPaper.objects.filter(pk=stray.pk).update(is_published=False)
+        self.assertNotContains(self.client.get(url), heading)
 
     def test_library_search_offers_the_matching_section(self):
         def found(query):

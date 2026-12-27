@@ -395,14 +395,9 @@ def mock_contest_list(request):
     access = LibraryAccess(request)
     now = timezone.now()
     query = request.GET.get("contest", "").strip()[:120]
-    tabs = (
-        ("active", "current", "future", "past")
-        if request.profile
-        else ("current", "future", "past")
-    )
-    tab = request.GET.get("tab", "past")
-    if tab not in tabs:
-        tab = "past"
+    # A mock contest is always over: each attempt runs on its own clock. Tabs by
+    # contest time would only file every open mock exam under "Past".
+    tab = "active" if request.profile and request.GET.get("tab") == "active" else "all"
     sort_fields = {"name": "title", "-name": "-title", "year": "year", "-year": "-year"}
     order = request.GET.get("order", "")
     if order not in sort_fields:
@@ -426,14 +421,6 @@ def mock_contest_list(request):
         candidates = (
             candidates.filter(pk=active.paper_id) if active_count else candidates.none()
         )
-    elif tab == "current":
-        candidates = candidates.filter(
-            mock_contest__start_time__lte=now, mock_contest__end_time__gte=now
-        )
-    elif tab == "future":
-        candidates = candidates.filter(mock_contest__start_time__gt=now)
-    else:
-        candidates = candidates.filter(mock_contest__end_time__lt=now)
     if query:
         candidates = candidates.filter(
             Q(title__icontains=query)
@@ -498,7 +485,10 @@ def mock_contest_list(request):
             "contest_query": query,
             "current_tab": tab,
             "active_count": active_count,
-            "tab_urls": {key: "?" + urlencode({**params, "tab": key}) for key in tabs},
+            "tab_urls": {
+                key: "?" + urlencode({**params, "tab": key})
+                for key in ("active", "all")
+            },
             "page_query": urlencode({**params, "tab": tab}),
             "selected_order": order,
             "all_sort_options": (
@@ -696,7 +686,16 @@ def index(request, slug=None, group_slug=None):
             )
         cards.sort(key=lambda card: card["series"].title)
     group_cards = []
+    other_papers = []
     if show_groups:
+        # Papers without a division stay reachable: the exam card counts them too.
+        other_papers = [
+            paper
+            for paper in filtered
+            if not any(group_papers(item, [paper]) for item in groups)
+        ]
+        if not request.in_contest:
+            prepare_mock_links(request, access, other_papers)
         for item in groups:
             group_cards.append(
                 {"group": item, **paper_totals(group_papers(item, filtered))}
@@ -755,14 +754,8 @@ def index(request, slug=None, group_slug=None):
             "course_link": group.visible_course if group else series_course,
             "groups": groups,
             "group_cards": group_cards,
-            "ungrouped": (
-                sum(
-                    not any(group_papers(item, [paper]) for item in groups)
-                    for paper in papers
-                )
-                if show_groups and access.editor
-                else 0
-            ),
+            "other_papers": other_papers,
+            "ungrouped": len(other_papers) if access.editor else 0,
             "sections": sections,
             "has_papers": bool(papers),
             "result_count": len(filtered),
@@ -935,12 +928,26 @@ def mark(request, pk):
     field = request.POST.get("field")
     if field not in ("saved", "revisit") or request.POST.get("value") not in ("0", "1"):
         return HttpResponseBadRequest()
+    selected = request.POST["value"] == "1"
     ExamPaperMark.objects.update_or_create(
-        user=request.profile,
-        paper=paper,
-        defaults={field: request.POST["value"] == "1"},
+        user=request.profile, paper=paper, defaults={field: selected}
     )
     next_url = request.POST.get("next", "")
+    if request.headers.get("X-Exam-Mark") == "1":
+        # The script swaps the button in place, so the list keeps its position.
+        setattr(paper, field, selected)
+        response = render(
+            request,
+            "exam_library/mark-form.html",
+            {
+                "paper": paper,
+                "field": field,
+                "next_url": next_url,
+                "icon_only": request.POST.get("icon_only") == "1",
+            },
+        )
+        response["X-Exam-Mark"] = "1"
+        return response
     if next_url.startswith(reverse("exam_library")) and url_has_allowed_host_and_scheme(
         next_url,
         allowed_hosts={request.get_host()},

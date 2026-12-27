@@ -978,6 +978,23 @@ cohort, rather than restarting at rank one.
   No migration, dependency, scoring or permission changes. Actual iPhone Safari
   keyboard, pinch zoom and touch scrolling remain device acceptance checks.
 
+## 34a. Exam library: menu styles, mock exam tabs, marks in place
+
+**Files:** `judge/views/exam_library.py`, `judge/admin/exam_library.py`,
+`judge/utils/exam_library.py`, `templates/exam_library/`, `templates/contest/list.html`
+(`contest_list_tabs` block), `mock-list.html`, `resources/exam-library.css`,
+`resources/exam-library-marks.js`, `locale/vi/LC_MESSAGES/django.po`
+
+- `base.scss` makes every `<nav>` sticky above the page. `.exam-library nav` switches that
+  off for the whole library, so a new `<nav>` there needs nothing more.
+- Mock contests are created already over (`mock_configuration_error` insists on it). The
+  mock list therefore has no Ongoing / Upcoming / Past tabs; old `?tab=` links show all.
+- A mock exam closes when its source lesson or contest changes. The paper admin marks it
+  "Cần đồng bộ" and can filter by it.
+- Papers of a divided exam that match no division are listed under the division cards.
+
+**Conflict risk:** low; `templates/contest/list.html` only gains a block around the tabs.
+
 ## 35. Course list: exam tag bar and the admins' arranged order
 
 **Files:** `judge/models/course.py` (`CourseTag.is_listed`, `Course.featured_order`,

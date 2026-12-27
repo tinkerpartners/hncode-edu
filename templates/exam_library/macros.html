@@ -8,10 +8,11 @@
     {% set action = _('Remove revisit mark') if selected else _('Mark to revisit') %}
     {% set icon = 'fa fa-check-circle' if selected else 'fa fa-redo' %}
   {% endif %}
-  <form method="post" action="{{ url('exam_mark', paper.id) }}">
+  <form method="post" action="{{ url('exam_mark', paper.id) }}" data-exam-mark>
     {% csrf_token %}
     <input type="hidden" name="field" value="{{ field }}">
     {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
+    {% if icon_only %}<input type="hidden" name="icon_only" value="1">{% endif %}
     <button class="exam-button{{ ' exam-icon-button' if icon_only }}{{ ' exam-revisit-button' if field == 'revisit' }}"
             name="value" value="{{ '0' if selected else '1' }}"
             aria-pressed="{{ 'true' if selected else 'false' }}"
