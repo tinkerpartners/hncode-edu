@@ -1035,6 +1035,15 @@ Changes what patches 11 and 12 built:
   tags (divisions, old `region-` links) appear as removable filter chips under it.
   Featured with nothing chosen rotates through the exams every 5 s
   (`FEATURED_AUTOPLAY_MS`, swaps `[data-course-results]` in place).
+- A student's card links to `course_continue`, which redirects to the lesson chosen by
+  `pick_resume_lesson()` (`judge/utils/course_resume.py`); the course page shows the same lesson.
+  `CourseMiddleware` stores it in `CourseVisit.last_lesson`: a view that opens a lesson, or
+  something in it, sets `request.course_lesson_id`. The page of a sectioned Quiz is outside
+  `/course/` and records the visit itself (`quiz_paper.intro`).
+- A quiz the student can no longer take (attempts used, or closed) counts as done for that
+  choice only: `settled_lesson_quizzes()` in `judge/utils/quiz_rules.py`. It ignores the
+  score, so the button does not give away a hidden result. Keep passing `viewer` to
+  `bulk_calculate_lessons_progress` in `get_student_lessons_progress`.
 - Arrange mode (`?sort=1`, superuser or `judge.order_courses`, not `change_course`)
   lists up to `MAX_SORTED_COURSES` (500) on one page and warns when more exist.
   Saving renumbers in steps of 10; under a division filter `_merge` only swaps the

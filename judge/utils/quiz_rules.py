@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta
 
 from django.db import transaction
+from django.db.models import Count, Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -116,6 +117,57 @@ def attempt_limit(delivery, extension):
     if not delivery or not delivery.lesson_id or not delivery.lesson.max_attempts:
         return 0
     return delivery.lesson.max_attempts + (extension.attempts if extension else 0)
+
+
+def settled_lesson_quizzes(profile, slots):
+    """Ids of the CourseLessonQuiz rows this student can do nothing more about.
+
+    No attempt is in progress, and the attempts are used up or the paper has
+    closed for this student. The score plays no part, so using this tells nothing
+    about a hidden one. Load the slots with their paper_delivery.
+    """
+    slots = list(slots)
+    if not slots:
+        return set()
+    attempts = {
+        row["lesson_quiz_id"]: row
+        for row in QuizAttempt.objects.filter(
+            user=profile, lesson_quiz__in=slots, contest_participation__isnull=True
+        )
+        .order_by()
+        .values("lesson_quiz_id")
+        .annotate(used=Count("id"), working=Count("id", filter=Q(is_submitted=False)))
+    }
+    deliveries = {
+        slot.pk: delivery
+        for slot in slots
+        if (delivery := getattr(slot, "paper_delivery", None))
+    }
+    extensions = (
+        {
+            extension.delivery_id: extension
+            for extension in QuizPaperExtension.objects.filter(
+                delivery__in=deliveries.values(), user=profile
+            )
+        }
+        if deliveries
+        else {}
+    )
+    now = timezone.now()
+    settled = set()
+    for slot in slots:
+        row = attempts.get(slot.pk, {"used": 0, "working": 0})
+        if row["working"]:
+            continue
+        delivery = deliveries.get(slot.pk)
+        limit, close = slot.max_attempts, None
+        if delivery:
+            extension = extensions.get(delivery.pk)
+            limit = attempt_limit(delivery, extension)
+            close = closing(delivery, extension)
+        if (limit and row["used"] >= limit) or (close and now >= close):
+            settled.add(slot.pk)
+    return settled
 
 
 def deadline_for(delivery, extension, start, minutes=None):

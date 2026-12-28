@@ -73,7 +73,7 @@ from judge.models import (
     QuizQuestion,
     QuizQuestionAssignment,
 )
-from judge.models.course import EDITABLE_ROLES
+from judge.models.course import CourseVisit, EDITABLE_ROLES
 from judge.models.quiz import get_fill_blanks
 from judge.utils import quiz_ai, quiz_ai_auto, quiz_intake
 from judge.utils.contest_strict import strict_quiz_gate, strict_session_ok
@@ -3132,6 +3132,11 @@ def intro(request, code, delivery_id=None):
     participation, delivery = _entry(request, quiz, delivery_id)
     if not can_edit and not participation and not delivery:
         raise Http404
+    if delivery and delivery.lesson_id:
+        # Outside /course/, so CourseMiddleware does not see that a lesson was
+        # opened. _entry() has refused hidden and locked ones.
+        lesson = delivery.lesson.lesson
+        CourseVisit.record(request.profile.pk, lesson.course_id, lesson.pk)
     if participation or delivery:
         previous = (
             QuizPaperSession.objects.filter(
