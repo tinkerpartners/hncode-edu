@@ -3,9 +3,14 @@ from judge.tasks import rescore_contest
 from judge.models import (
     Contest,
 )
+from judge.utils.quiz_rules import refresh_contest_sessions
 
 
 def maybe_trigger_contest_rescore(form, contest, force_rescore=False):
+    if {"start_time", "end_time", "time_limit"} & set(form.changed_data):
+        # Papers in progress keep their own deadline: move it with the contest.
+        refresh_contest_sessions(contest)
+
     if (
         any(
             f in form.changed_data

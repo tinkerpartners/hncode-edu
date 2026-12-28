@@ -1,8 +1,9 @@
 import os
 import uuid
 import json
+from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator, MaxValueValidator, RegexValidator
-from django.db import models
+from django.db import models, transaction
 from django.utils.translation import gettext_lazy as _
 from django.utils import timezone
 
@@ -73,9 +74,7 @@ def get_fill_blanks(correct_answers):
             answers = [answers]
         if not isinstance(answers, list):
             continue
-        answers = [
-            str(a).strip() for a in answers if a is not None and str(a).strip()
-        ]
+        answers = [str(a).strip() for a in answers if a is not None and str(a).strip()]
         if not answers:
             continue
         try:
@@ -113,9 +112,7 @@ def get_fill_ladder(correct_answers, blank_count):
     if blank_count == len(FILL_LADDER_THPT):
         default = list(FILL_LADDER_THPT)
     else:
-        default = [
-            round(100.0 * i / blank_count, 2) for i in range(1, blank_count + 1)
-        ]
+        default = [round(100.0 * i / blank_count, 2) for i in range(1, blank_count + 1)]
 
     raw = correct_answers.get("ladder") if isinstance(correct_answers, dict) else None
     if not isinstance(raw, list):
@@ -247,6 +244,12 @@ class QuizQuestion(models.Model):
     )
 
     # Tags for categorization - stored as comma-separated string for simplicity and searchability
+    subject = models.CharField(
+        max_length=100, blank=True, default="", verbose_name=_("Subject")
+    )
+    topic = models.CharField(
+        max_length=100, blank=True, default="", verbose_name=_("Topic")
+    )
     tags = models.CharField(
         max_length=500,
         blank=True,
@@ -365,10 +368,23 @@ class QuizQuestion(models.Model):
 class Quiz(models.Model):
     """Collection of questions forming a quiz"""
 
+    is_sectioned = models.BooleanField(default=False)
+    subject = models.CharField(
+        max_length=100, blank=True, default="", verbose_name=_("Subject")
+    )
+    topic = models.CharField(
+        max_length=100, blank=True, default="", verbose_name=_("Topic")
+    )
+    tags = models.CharField(
+        max_length=255, blank=True, default="", verbose_name=_("Tags")
+    )
+
     code = models.SlugField(
         max_length=20,
         unique=True,
-        validators=[RegexValidator("^[a-z0-9_]+$", _("Quiz code must be ^[a-z0-9_]+$"))],
+        validators=[
+            RegexValidator("^[a-z0-9_]+$", _("Quiz code must be ^[a-z0-9_]+$"))
+        ],
         verbose_name=_("quiz code"),
         help_text=_("A short, unique code for the quiz, used in the URL after /quiz/"),
     )
@@ -551,10 +567,17 @@ class Quiz(models.Model):
 
     def get_total_points(self):
         """Calculate total points for this quiz"""
+        if self.is_sectioned:
+            return self.paper_versions.values_list("total", flat=True).first() or 0
         return self.quiz_questions.aggregate(total=models.Sum("points"))["total"] or 0
 
     def get_question_count(self):
         """Get the number of questions in this quiz"""
+        if self.is_sectioned:
+            return (
+                self.paper_versions.values_list("question_count", flat=True).first()
+                or 0
+            )
         return self.quiz_questions.count()
 
     def get_best_score(self, profile):
@@ -573,6 +596,8 @@ class Quiz(models.Model):
         Also updates contest participation scores if attempts are linked to contests.
         Returns the number of attempts regraded.
         """
+        if self.is_sectioned:
+            return 0
         attempts = QuizAttempt.objects.filter(
             quiz=self, is_submitted=True
         ).select_related("contest_participation")
@@ -755,9 +780,35 @@ class CourseLessonQuiz(ImmutableIdentityMixin, models.Model):
     def __str__(self):
         return f"{self.lesson.title} - {self.quiz.title}"
 
+    def clean(self):
+        super().clean()
+        if (
+            self.quiz_id
+            and self.quiz.is_sectioned
+            and not self.quiz.paper_versions.exists()
+        ):
+            raise ValidationError(
+                {"quiz": _("Publish a Quiz version before assigning it to a lesson.")}
+            )
+
     def save(self, *args, **kwargs):
         self.validate_immutable_identity()
-        super().save(*args, **kwargs)
+        if self._state.adding and self.quiz_id and self.quiz.is_sectioned:
+            from judge.models.quiz_paper import QuizPaperDelivery
+
+            with transaction.atomic():
+                self.clean()
+                version = self.quiz.paper_versions.defer("data").first()
+                draft = getattr(self.quiz, "paper_draft", None)
+                minutes = draft.data.get("minutes") if draft else 0
+                if type(minutes) is not int or not 0 <= minutes <= 1440:
+                    minutes = 0
+                super().save(*args, **kwargs)
+                QuizPaperDelivery.objects.create(
+                    lesson=self, version=version, time_limit=minutes
+                )
+        else:
+            super().save(*args, **kwargs)
         # Mark all users for recalculation when lesson content changes
         from judge.utils.course_prerequisites import mark_course_for_recalculation
 
@@ -1004,22 +1055,15 @@ class QuizAttempt(models.Model):
         Auto-submit this attempt when time expires.
         Grades all answers and marks the attempt as submitted.
         """
-        if self.is_submitted:
+        if self.is_submitted or self.quiz.is_sectioned:
             return
+        from judge.utils.quiz_submission import finish_regular_attempt
 
-        self.is_submitted = True
-        self.end_time = timezone.now()
-        self.save(update_fields=["is_submitted", "end_time"])
-
-        # Auto-grade all answers
-        for answer in self.answers.all():
-            answer.auto_grade()
-
-        # Calculate the final score
-        self.calculate_score()
-
-        # Update best quiz attempt cache for course lesson grade tracking
-        BestQuizAttempt.update_from_attempt(self)
+        with transaction.atomic():
+            attempt = QuizAttempt.objects.select_for_update().get(pk=self.pk)
+            finish_regular_attempt(attempt)
+            for field in ("is_submitted", "end_time", "score", "max_score"):
+                setattr(self, field, getattr(attempt, field))
 
 
 class QuizAnswer(models.Model):
@@ -1368,13 +1412,15 @@ class BestQuizAttempt(models.Model):
         except CourseLessonQuiz.DoesNotExist:
             return None
 
-        # Find the best submitted attempt for this user in this lesson context only
+        # Find the best submitted attempt for this user in this lesson context only.
+        # One still waiting for its essay marks has no score and is not a zero.
         best_attempt = (
             QuizAttempt.objects.filter(
                 user_id=user_id,
                 quiz_id=lesson_quiz.quiz_id,
                 lesson_quiz=lesson_quiz,
                 is_submitted=True,
+                score__isnull=False,
             )
             .order_by("-score")
             .first()
@@ -1385,7 +1431,11 @@ class BestQuizAttempt(models.Model):
             cls.objects.filter(user_id=user_id, lesson_quiz_id=lesson_quiz_id).delete()
             return None
 
-        max_score = lesson_quiz.quiz.get_total_points()
+        max_score = (
+            best_attempt.max_score
+            if lesson_quiz.quiz.is_sectioned
+            else lesson_quiz.quiz.get_total_points()
+        )
 
         # Update or create the best attempt record
         best_cache, created = cls.objects.update_or_create(

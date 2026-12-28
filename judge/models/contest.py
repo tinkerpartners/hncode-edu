@@ -990,6 +990,13 @@ class ContestParticipation(models.Model):
 
     reset_strict_session.alters_data = True
 
+    @property
+    def strict_operation(self):
+        """What the proctor's button on the violations page does right now."""
+        if self.is_disqualified:
+            return "unban"
+        return "unlock" if self.strict_locked_at is not None else "reset_counter"
+
     def recompute_results(self):
         with transaction.atomic():
             self.contest.format.update_participation(self)

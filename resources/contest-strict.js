@@ -45,6 +45,8 @@
         limit: config.limit,
         armed: !!config.armed,
         arming: false,
+        armAttempt: 0,
+        loginRequired: false,
         banned: false,
         locked: false,
         deadline: null,
@@ -53,6 +55,7 @@
         lastReport: {},
         focusLost: false,
         violationNotice: false,
+        counterSeq: 0,
         navPending: false,
         navigating: false,
         teardown: false
@@ -105,8 +108,8 @@
 
     /* --------------------------------------------------------------- report */
 
-    function applyState(data) {
-        if (!data) return;
+    function applyState(data, allowCounterDecrease) {
+        if (!data || state.teardown) return;
         if (data.ok === false && data.state === 'inactive') {
             teardown();
             document.body.classList.remove('strict-contest-session');
@@ -130,9 +133,18 @@
             if (state.shownEnd) $(document).trigger('hn:set-end', [data.end_time, state.shownEnd]);
             state.shownEnd = data.end_time;
         }
-        if (typeof data.violations === 'number' && data.violations > state.violations) {
-            state.violations = data.violations;
-            state.violationNotice = true;
+        if (typeof data.violations === 'number') {
+            // "counted": this very response reports a new violation. After a
+            // reset its number can equal, or be below, the one shown here.
+            if (data.counted === true || data.violations > state.violations) {
+                state.violations = data.violations;
+                state.violationNotice = true;
+                state.counterSeq++;
+            } else if (allowCounterDecrease === true && data.violations < state.violations) {
+                state.violations = data.violations;
+                state.violationNotice = false;
+                $violationAlert.hide();
+            }
         }
         if (typeof data.limit === 'number') state.limit = data.limit;
         updateOverlayCounts();
@@ -155,6 +167,24 @@
     var LOCK_POLL_MS = 15000;
     var lockPollTimer = null;
 
+    function handleLoginRequired(xhr) {
+        if (xhr.status !== 401 || !xhr.responseJSON ||
+            xhr.responseJSON.state !== 'login_required' || state.loginRequired) return;
+        state.loginRequired = true;
+        window.clearInterval(lockPollTimer);
+        lockPollTimer = null;
+        teardown();
+        $arm.find('.strict-title').text(gettext('Sign in again'));
+        $arm.find('.strict-button').off('click').text(gettext('Sign in again'))
+            .on('click', function () {
+                if (window.flushSubmitDraft) window.flushSubmitDraft();
+                var login = new URL(config.loginUrl, window.location.href);
+                login.searchParams.set('next', window.location.pathname + window.location.search);
+                window.location.href = login.href;
+            });
+        showArm(gettext('You are no longer signed in. Sign in again to continue the contest.'));
+    }
+
     function showLocked() {
         if (state.locked) return;
         state.locked = true;
@@ -175,7 +205,7 @@
             .text(gettext('Check again'))
             .on('click', pollUnlock);
         hideOverlay();
-        $arm.show();
+        setBlocker($arm, true);
         if (!lockPollTimer) lockPollTimer = window.setInterval(pollUnlock, LOCK_POLL_MS);
     }
 
@@ -188,6 +218,7 @@
             data: JSON.stringify({fullscreen: false, profile: config.profile}),
             dataType: 'json'
         }).done(function (data) {
+            if (state.loginRequired) return;
             if (data && data.ok !== false && !data.locked && !data.banned) {
                 window.clearInterval(lockPollTimer);
                 lockPollTimer = null;
@@ -204,7 +235,7 @@
                 lockPollTimer = null;
                 window.location.reload();
             }
-        });
+        }).fail(handleLoginRequired);
         // Network errors: keep waiting, the next tick tries again.
     }
 
@@ -235,7 +266,7 @@
                 window.location.href = href;
             });
         hideOverlay();
-        $arm.show();
+        setBlocker($arm, true);
     }
 
     function report(action, detail, options) {
@@ -288,7 +319,7 @@
                 data: body,
                 dataType: 'json',
                 timeout: 8000
-            }).done(applyState);
+            }).done(applyState).fail(handleLoginRequired);
             if (options.retry && attempt < 2) {
                 request.fail(function (_, status) {
                     if (status !== 'abort' && !state.teardown) {
@@ -354,15 +385,56 @@
             .on('click', onArmClick);
     }
 
+    /*
+     * A blocker covers the page, but covering is not enough: the editor below
+     * keeps the keyboard, so a locked-out contestant could go on typing and
+     * pasting, and the draft would still be there after the unlock. While one
+     * is up the rest of the page is inert. An open modal <dialog> sits above
+     * any z-index and would hide the blocker's button, so it is closed.
+     */
+    var inertNodes = [];
+
+    function isBlocking() {
+        return [$arm, $overlay].some(function ($blocker) {
+            return !!$blocker && $blocker.css('display') !== 'none';
+        });
+    }
+
+    function setBlocker($blocker, shown) {
+        if (!$blocker) return;
+        var wasBlocking = isBlocking();
+        $blocker.toggle(shown);
+        var blocking = isBlocking();
+        if (blocking) {
+            Array.prototype.forEach.call(document.querySelectorAll('dialog[open]'), function (dialog) {
+                dialog.close();
+            });
+        }
+        if (blocking === wasBlocking) return;
+        if (!blocking) {
+            inertNodes.forEach(function (node) { node.inert = false; });
+            inertNodes = [];
+            return;
+        }
+        Array.prototype.forEach.call(document.body.children, function (node) {
+            if (node.inert || node.classList.contains('strict-blocker')) return;
+            node.inert = true;
+            inertNodes.push(node);
+        });
+        // inert drops the focus only at the next frame; take it away now.
+        var active = document.activeElement;
+        if (active && active !== document.body && !$(active).closest('.strict-blocker').length) active.blur();
+    }
+
     function showArm(message, note) {
         hideOverlay();
         $arm.find('.strict-body').text(message);
         $arm.find('.strict-note').text(note || '');
-        $arm.show();
+        setBlocker($arm, true);
     }
 
     function hideArm() {
-        $arm.hide();
+        setBlocker($arm, false);
     }
 
     function updateOverlayCounts() {
@@ -389,7 +461,7 @@
     }
 
     function hideOverlay() {
-        if ($overlay) $overlay.hide();
+        setBlocker($overlay, false);
     }
 
     /* -------------------------------------------------------------- arming */
@@ -397,6 +469,7 @@
     function onArmClick() {
         if (state.arming) return;
         state.arming = true;
+        state.armAttempt++;
         var $buttons = $arm.add($overlay).find('.strict-button').prop('disabled', true);
         var ready = fullscreenElement() ? Promise.resolve() : requestFullscreen();
         ready.then(function () {
@@ -410,11 +483,12 @@
                 throw refused;
             }
             state.armed = true;
+            // The exit this return ends must not swallow the next one.
+            delete state.lastReport.focus;
             resumeFocus();
             hideArm();
             hideOverlay();
             updateOverlayCounts();
-            startHeartbeat();
             if (!fullscreenElement()) onFullscreenChange();
         }).catch(function (error) {
             if (state.teardown) return;
@@ -424,6 +498,7 @@
         }).finally(function () {
             state.arming = false;
             $buttons.prop('disabled', false);
+            if (state.armed) startHeartbeat();
         });
     }
 
@@ -472,7 +547,7 @@
         );
         if (!deadline) $overlayClock.text('');
         updateOverlayCounts();
-        $overlay.show();
+        setBlocker($overlay, true);
     }
 
     /* ------------------------------------------------------------ heartbeat */
@@ -485,7 +560,9 @@
     }
 
     function beat() {
-        if (state.teardown || state.banned) return;
+        if (state.teardown || state.banned || state.arming) return;
+        var armAttempt = state.armAttempt;
+        var counterAtRequest = state.counterSeq;
         var focused = !document.hidden && document.hasFocus();
         if (focused) resumeFocus();
         else reportFocusLoss(document.hidden ? 'tab hidden' : 'window blurred');
@@ -495,17 +572,39 @@
             contentType: 'application/json',
             headers: {'X-CSRFToken': csrfToken()},
             data: JSON.stringify({fullscreen: !!fullscreenElement() && focused, profile: config.profile}),
-            dataType: 'json'
-        }).done(applyState);
+            dataType: 'json',
+            timeout: 8000
+        }).done(function (data) {
+            // A beat sent before an arm request can return after it.
+            if (armAttempt !== state.armAttempt || state.teardown) return;
+            // A teacher can clear the counter without disarming the session.
+            // A beat older than a newly reported violation cannot clear it.
+            applyState(data, counterAtRequest === state.counterSeq);
+            if (!state.teardown && !state.arming && state.armed && data &&
+                data.ok && data.armed === false) {
+                state.armed = false;
+                state.focusLost = false;
+                state.violations = data.violations;
+                stopHeartbeat();
+                stopCountdown();
+                updateOverlayCounts();
+                $arm.find('.strict-button').text(gettext('Start proctored session'));
+                showArm(gettext('Your proctored session was reset. Start it again here to continue.'));
+            }
+        }).fail(handleLoginRequired);
+    }
+
+    function stopHeartbeat() {
+        if (state.heartbeatTimer) {
+            window.clearInterval(state.heartbeatTimer);
+            state.heartbeatTimer = null;
+        }
     }
 
     function teardown() {
         state.teardown = true;
         stopCountdown();
-        if (state.heartbeatTimer) {
-            window.clearInterval(state.heartbeatTimer);
-            state.heartbeatTimer = null;
-        }
+        stopHeartbeat();
         hideArm();
         hideOverlay();
         if ($status) $status.hide();
@@ -545,6 +644,8 @@
         for (var i = 0; i < quizCodes.length; i++) {
             var quizPath = '/quiz/' + encodeURIComponent(quizCodes[i]);
             if (path === quizPath || path.indexOf(quizPath + '/') === 0) return true;
+            var paperPath = '/quiz/paper/' + encodeURIComponent(quizCodes[i]);
+            if (path === paperPath || path.indexOf(paperPath + '/') === 0) return true;
         }
         var contestPath = '/contest/' + encodeURIComponent(config.key);
         // The statement, IDE, submit page and the submission lists of this

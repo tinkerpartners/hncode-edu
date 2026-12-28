@@ -1,0 +1,38 @@
+{% from "quiz/paper/_questions.html" import blocks with context %}
+{# The student's workspace. Teachers preview this same page without saving. #}
+<div id="paper-take"{% if preview %} data-preview="1" data-seconds=""{% else %} data-endpoint="{{ url('paper_work', quiz.code, session.id) }}" data-seconds="{{ seconds if seconds is not none else '' }}" data-revision="{{ session.revision }}" data-session="{{ session.id }}" data-user="{{ request.user.id }}"{% endif %}>
+  <form id="paper-csrf" hidden>{% csrf_token %}</form>
+  <script id="paper-saved-answers" type="application/json">{% if preview %}{}{% else %}{{ session.answers|tojson }}{% endif %}</script>
+  <header class="paper-exam-bar"><button type="button" id="paper-narrow" class="paper-quiet" aria-pressed="false" aria-label="Thu gọn cột câu hỏi" title="Thu gọn cột câu hỏi"><i class="fa fa-angle-double-left" aria-hidden="true"></i></button><div><h1 title="{{ title }}">{{ title }}</h1><div><span id="paper-place"></span> <span id="paper-sync" role="status" aria-live="polite">{{ _('Xem trước') if preview else 'Đã lưu đáp án' }}</span></div></div><div class="paper-inline">{% if not preview %}{% if seconds is not none %}<span class="paper-timer" id="paper-timer">--:--</span>{% endif %}<button type="button" class="paper-primary" id="paper-submit">Nộp bài</button>{% endif %}</div></header>
+  <div class="paper-exam-main">
+    <section id="paper-conflict" class="paper-card paper-conflict" hidden>
+      <strong>Bài đang mở ở hai nơi</strong>
+      <p id="paper-conflict-text" role="alert"></p>
+      <div class="paper-inline"><button id="paper-use-server" type="button">Lấy đáp án đã lưu</button><button id="paper-keep-mine" type="button" class="paper-primary">Giữ đáp án ở trang này</button></div>
+    </section>
+    {% for section in sections %}
+      <section class="paper-stage" data-stage="{{ loop.index }}" data-count="{{ section.count }}"{% if not loop.first %} hidden{% endif %}><h2>{{ section.title }}</h2>{{ blocks(section) }}</section>
+    {% endfor %}
+  </div>
+  <button type="button" id="paper-open-side" hidden>Xem bài đọc</button>
+  <div class="paper-map" id="paper-map" hidden>
+    <div class="paper-map-tools"><strong>Đã làm <b data-progress></b></strong><small id="paper-review-count"></small></div>
+    <progress id="paper-bar" max="1" value="0" aria-label="Số câu đã làm"></progress>
+    <p class="paper-map-legend"><span class="has-answer">Đã làm</span><span class="is-partial">Chưa đủ</span><span>Chưa làm</span><span class="is-flagged">Xem lại</span></p>
+    {% for section in sections %}
+      <div class="paper-map-section"><button type="button" class="paper-map-heading" data-section="{{ loop.index }}">{{ section.title }} <small id="paper-section-progress-{{ loop.index }}"></small></button>
+        <div class="paper-map-numbers">{% for block in section.blocks %}{% for q in block['items'] %}<button type="button" data-jump="{{ q.ordinal }}" aria-label="Câu {{ q.ordinal }}">{{ q.ordinal }}</button>{% endfor %}{% endfor %}</div>
+      </div>
+    {% endfor %}
+    <button type="button" id="paper-next-empty" class="paper-quiet">Tới câu còn thiếu</button>
+  </div>
+  <nav class="paper-foot" aria-label="Chuyển câu">
+    <button type="button" id="paper-map-open" aria-expanded="false" aria-controls="paper-map"><i class="fa fa-th" aria-hidden="true"></i><span>Đã làm <b data-progress></b></span></button>
+    <div class="paper-map-numbers" id="paper-strip"></div>
+    <div class="paper-inline"><button type="button" id="paper-prev" aria-label="Nhóm câu trước">←</button><button type="button" id="paper-next" class="paper-primary"><span></span></button></div>
+  </nav>
+  <dialog id="paper-submit-dialog" class="paper-dialog" aria-labelledby="paper-submit-title" aria-describedby="paper-submit-summary">
+    <h2 id="paper-submit-title">Nộp toàn bộ bài?</h2><p id="paper-submit-summary"></p>
+    <div class="paper-inline"><button type="button" id="paper-return">{{ _("Tiếp tục làm") }}</button><button type="button" id="paper-confirm" class="paper-primary">Xác nhận nộp</button></div>
+  </dialog>
+</div>

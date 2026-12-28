@@ -3,6 +3,7 @@ from urllib.parse import urlencode
 
 from django import forms
 from django.contrib import admin, messages
+from django.contrib.admin.views.main import ChangeList
 from django.contrib.admin.widgets import AutocompleteSelect, AutocompleteSelectMultiple
 from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -38,6 +39,7 @@ from judge.utils.exam_library import (
     mock_entry_available,
     mock_publication_error,
     mock_user_is_banned,
+    prefetch_mock_configuration,
 )
 from judge.utils.exam_import import import_sources
 
@@ -175,12 +177,32 @@ class MockStatusFilter(admin.SimpleListFilter):
     parameter_name = "mock"
 
     def lookups(self, request, model_admin):
-        return (("configured", "Đã tạo Contest"), ("pending", "Chưa tạo Contest"))
+        return (
+            ("configured", "Đã tạo Contest"),
+            ("outdated", "Cần đồng bộ"),
+            ("pending", "Chưa tạo Contest"),
+        )
 
     def queryset(self, request, queryset):
+        if self.value() == "outdated":
+            papers = prefetch_mock_configuration(
+                ExamPaper.objects.filter(
+                    mock_contest__isnull=False, mock_minutes__gt=0
+                ).select_related("lesson", "contest", "mock_contest")
+            )
+            return queryset.filter(
+                pk__in=[paper.pk for paper in papers if mock_configuration_error(paper)]
+            )
         if self.value() in ("configured", "pending"):
             return queryset.filter(mock_contest__isnull=self.value() == "pending")
         return queryset
+
+
+class ExamPaperChangeList(ChangeList):
+    def get_results(self, request):
+        super().get_results(request)
+        # The status column compares every mock contest with its source.
+        prefetch_mock_configuration(self.result_list)
 
 
 @admin.register(ExamPaper)
@@ -201,7 +223,7 @@ class ExamPaperAdmin(admin.ModelAdmin):
         "is_published",
         MockStatusFilter,
     )
-    list_select_related = ("series", "lesson__course", "contest")
+    list_select_related = ("series", "lesson__course", "contest", "mock_contest")
     search_fields = (
         "title",
         "slug",
@@ -286,8 +308,16 @@ class ExamPaperAdmin(admin.ModelAdmin):
         if issue:
             return issue
         if paper.mock_contest_id and paper.mock_minutes:
+            if mock_configuration_error(paper):
+                return format_html(
+                    '<strong>Cần đồng bộ</strong> · <a href="{}">học sinh chưa vào thi được</a>',
+                    reverse("admin:judge_exampaper_mock", args=[paper.pk]),
+                )
             return f"Đã tạo · {paper.mock_minutes} phút"
         return "Chưa bật thi thử"
+
+    def get_changelist(self, request, **kwargs):
+        return ExamPaperChangeList
 
     @admin.display(description="Theo dõi")
     def mock_overview_link(self, paper):

@@ -1,0 +1,7 @@
+{%- macro action_url(paper) -%}
+  {%- set code = paper.item.quiz.code -%}
+  {%- if paper.action == 'result' -%}{{ url('paper_result', code, paper.session) }}
+  {%- elif paper.action == 'take' -%}{{ url('paper_take', code, paper.session) }}
+  {%- else -%}{{ url('paper_intro', code) }}
+  {%- endif -%}
+{%- endmacro -%}
