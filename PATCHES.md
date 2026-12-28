@@ -950,6 +950,11 @@ cohort, rather than restarting at rank one.
 - In-place switches invalidate pending Run creation/polls. Only the latest problem switch
   may update the page or URL. Custom cases and I/O preferences include the user's draft
   scope; old unscoped keys are not imported on shared computers.
+- The Strict event and heartbeat requests carry the same account as `profile` (from the
+  strict config). For another account the server records nothing and answers
+  `other_account`; the page stays armed and keeps beating. The submit gate still needs a
+  recent fullscreen beat from the participant's own account. A request without `profile`
+  is handled as before.
 - Keep the original menu. The compact left rail, logo alignment and dark page/editor styles
   are global to both deployed sites using this branch; QA both sites before deployment.
 - Ordinal styles belong to the shared table stylesheet, including contest problem tables.
