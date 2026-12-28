@@ -130,6 +130,11 @@ class BudgetTest(TestCase):
         with self.assertRaises(budget.BudgetExceeded) as ctx:
             budget.check_budget(problem=other)
         self.assertEqual(ctx.exception.scope, "day")
+        # unknown-cost rows do not count
+        LLMUsageLedger.objects.create(
+            provider="poe", model="m", step="s", cost_usd=None
+        )
+        self.assertEqual(budget.spent().total, Decimal("5.1"))
         # Quiz and the other AI tasks have their own caps
         LLMUsageLedger.objects.all().delete()
         for step in ("quiz_review", "site_ai"):
@@ -137,11 +142,6 @@ class BudgetTest(TestCase):
                 provider="x", model="m", step=step, cost_usd=Decimal("9")
             )
         self.assertEqual(budget.check_budget(problem=other).day, Decimal("0"))
-        # unknown-cost rows do not count
-        LLMUsageLedger.objects.create(
-            provider="poe", model="m", step="s", cost_usd=None
-        )
-        self.assertEqual(budget.spent().total, Decimal("5.1"))
 
     @override_settings(STANDARDIZATION_BUDGET_USD_PER_BATCH=Decimal("0.001"))
     def test_run_step_pauses_batch_when_cap_hit(self):
