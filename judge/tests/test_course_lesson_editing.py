@@ -1,15 +1,18 @@
 """Rearranging a course's lessons, and saving one lesson in the editor.
 
 Prerequisites are stored by lesson order, so rearranging has to move them with
-their lessons. The editor posts a lesson, its problems and its quizzes in one
-form: either all of it is saved or none of it is, with the reason shown.
+their lessons, and the Prerequisites tab must not save against an older order.
+The editor posts a lesson, its problems and its quizzes in one form: either all
+of it is saved or none of it is, with the reason shown.
 """
 
 import json
 from unittest import mock
 
 from django.contrib.auth.models import User
-from django.test import TestCase
+from django.db import connection
+from django.test import TestCase, skipUnlessDBFeature
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from reversion import revisions
 
@@ -27,7 +30,10 @@ from judge.models import (
     Profile,
     Quiz,
 )
-from judge.utils.course_prerequisites import get_lesson_lock_status
+from judge.utils.course_prerequisites import (
+    get_lesson_lock_status,
+    mark_course_for_recalculation,
+)
 
 
 class LessonEditingFixture(TestCase):
@@ -177,6 +183,309 @@ class ReorderLessonsTests(LessonEditingFixture):
             {"action": "reorder_lessons", "order_data": "[]"},
         )
         self.assertEqual(response.status_code, 404)
+
+
+class PrerequisitesTabTests(LessonEditingFixture):
+    def post(self, action, rows, **extra):
+        return self.client.post(
+            reverse("edit_course_lessons", args=[self.course.slug]),
+            {"action": action, "prerequisites_json": json.dumps(rows), **extra},
+        )
+
+    def add(self, *rows):
+        """Rows as (source index, target index, percentage)."""
+        ids = [lesson.id for lesson in self.lessons]
+        response = self.post("add_prereqs", [[ids[a], ids[b], p] for a, b, p in rows])
+        self.assertEqual(response.status_code, 200)
+        return response.json()
+
+    def open_page(self):
+        """What the bulk editor posts along with its rows."""
+        response = self.client.get(
+            reverse("edit_course_lessons", args=[self.course.slug]),
+            {"tab": "prerequisites"},
+        )
+        self.assertEqual(response.status_code, 200)
+        return {
+            "seen_orders": json.dumps(
+                {str(lesson.id): lesson.order for lesson in response.context["lessons"]}
+            ),
+            "seen_prerequisites": json.dumps(
+                [
+                    [p.source_order, p.target_order, p.required_percentage]
+                    for p in response.context["prerequisites"]
+                ]
+            ),
+        }
+
+    def replace(self, rows, page):
+        response = self.post("bulk_update_prereqs", rows, **page)
+        self.assertEqual(response.status_code, 200)
+        return response.json()
+
+    def needs_recalculation(self):
+        return CourseRole.objects.get(
+            course=self.course, user=self.student
+        ).needs_progress_recalculation
+
+    def test_page_posts_lesson_ids(self):
+        response = self.client.get(
+            reverse("edit_course_lessons", args=[self.course.slug]),
+            {"tab": "prerequisites"},
+        )
+        for lesson in self.lessons:
+            self.assertContains(
+                response,
+                f'<option value="{lesson.id}" data-order="{lesson.order}"',
+                count=2,
+            )
+            self.assertContains(response, f'"{lesson.id}": {lesson.order}')
+
+    def test_rows_from_a_page_opened_before_a_reorder_reach_the_right_lessons(self):
+        self.require(1, 2)
+        self.assertTrue(self.reorder(2, 0, 1, 3)["success"])
+        self.assertTrue(self.add((0, 3, 50))["success"])
+        self.assertEqual(self.edges(), [("L1", "L2", 100.0), ("L1", "L4", 50.0)])
+
+    def test_row_the_new_order_contradicts_is_refused(self):
+        self.assertTrue(self.reorder(1, 0, 2, 3)["success"])
+        self.assertFalse(self.add((2, 3, 50), (0, 1, 50))["success"])
+        self.assertEqual(self.edges(), [])
+
+    def test_two_teachers_adding_from_the_same_page_keep_both(self):
+        self.require(1, 2)
+        self.assertTrue(self.add((0, 2, 60))["success"])
+        self.assertTrue(self.add((0, 3, 70))["success"])
+        self.assertEqual(
+            self.edges(),
+            [("L1", "L2", 100.0), ("L1", "L3", 60.0), ("L1", "L4", 70.0)],
+        )
+
+    def test_adding_an_existing_pair_does_not_change_it(self):
+        self.require(1, 2, 80)
+        response = self.add((2, 3, 10), (0, 1, 10))
+        self.assertFalse(response["success"])
+        for name in ('"L1"', '"L2"'):
+            self.assertIn(name, response["error"])
+        self.assertEqual(self.edges(), [("L1", "L2", 80.0)])
+
+    def test_deleted_or_foreign_lesson_is_refused(self):
+        other = Course.objects.create(name="Other", slug="other-tab", about="x")
+        foreign = CourseLesson.objects.create(
+            course=other, title="F", content="c", order=9, points=1
+        )
+        gone = self.lessons[3].id
+        self.lessons[3].delete()
+        for target in (foreign.id, gone):
+            with self.subTest(target=target):
+                response = self.post("add_prereqs", [[self.lessons[0].id, target, 5]])
+                self.assertFalse(response.json()["success"])
+        self.assertFalse(CourseLessonPrerequisite.objects.exists())
+
+    def test_adding_asks_for_recalculation(self):
+        CourseRole.objects.update(needs_progress_recalculation=False)
+        self.assertTrue(self.add((0, 1, 50))["success"])
+        self.assertTrue(self.needs_recalculation())
+
+    def test_bulk_editor_replaces_what_its_page_showed(self):
+        self.require(1, 2)
+        self.require(2, 3, 66.5)
+        CourseRole.objects.update(needs_progress_recalculation=False)
+        self.assertTrue(self.replace([[1, 4, 30]], self.open_page())["success"])
+        self.assertEqual(self.edges(), [("L1", "L4", 30.0)])
+        self.assertTrue(self.needs_recalculation())
+        self.assertTrue(self.replace([], self.open_page())["success"])
+        self.assertEqual(self.edges(), [])
+
+    def test_bulk_editor_refuses_a_page_older_than_a_reorder(self):
+        self.require(1, 2)
+        page = self.open_page()
+        self.assertTrue(self.reorder(2, 0, 1, 3)["success"])
+        self.assertFalse(self.replace([[1, 2, 100], [3, 4, 5]], page)["success"])
+        self.assertEqual(self.edges(), [("L1", "L2", 100.0)])
+
+    def test_bulk_editor_refuses_to_overwrite_someone_elses_change(self):
+        self.require(1, 2)
+        page = self.open_page()
+        self.assertTrue(self.add((0, 2, 60))["success"])
+        self.assertFalse(self.replace([[1, 2, 90]], page)["success"])
+        self.assertEqual(self.edges(), [("L1", "L2", 100.0), ("L1", "L3", 60.0)])
+
+    def test_bulk_editor_page_from_before_this_version_is_refused(self):
+        self.require(1, 2)
+        self.assertFalse(self.replace([[1, 3, 5]], {})["success"])
+        self.assertEqual(self.edges(), [("L1", "L2", 100.0)])
+
+    def test_invalid_rows_change_nothing(self):
+        self.require(1, 2)
+        page = self.open_page()
+        for bad in (
+            [1, 77, 5],
+            [1, 99999999999, 5],
+            [2, 1, 5],
+            [2, 2, 5],
+            [1, 3, 101],
+            [1, 3, -1],
+            [1, 3, None],
+            [1, 3, float("nan")],
+            [1, float("inf"), 5],
+            [1, 3],
+            ["a", 3, 5],
+            "row",
+            [1, 2, 5],  # Repeats the first row below.
+        ):
+            with self.subTest(bad=bad):
+                self.assertFalse(self.replace([[1, 2, 40], bad], page)["success"])
+                self.assertEqual(self.edges(), [("L1", "L2", 100.0)])
+        for bad in ({}, 5, None):
+            with self.subTest(bad=bad):
+                self.assertFalse(self.replace(bad, page)["success"])
+        self.assertEqual(self.edges(), [("L1", "L2", 100.0)])
+
+    def test_failure_while_saving_keeps_the_old_prerequisites(self):
+        self.require(1, 2)
+        page = self.open_page()
+        with mock.patch(
+            "judge.utils.course_prerequisites._create_prerequisites",
+            side_effect=RuntimeError,
+        ), self.assertRaises(RuntimeError):
+            self.replace([[1, 3, 5]], page)
+        self.assertEqual(self.edges(), [("L1", "L2", 100.0)])
+
+    def test_percentage_edit(self):
+        prereq = self.require(1, 2)
+        url = reverse("edit_course_lessons", args=[self.course.slug])
+        for value, saved in (("nan", 100.0), ("55", 55.0), ("55", 55.0)):
+            response = self.client.post(
+                url,
+                {
+                    "action": "update_prereq_percentage",
+                    "prerequisite_id": prereq.id,
+                    "required_percentage": value,
+                },
+            )
+            self.assertEqual(response.json()["success"], value != "nan")
+            self.assertEqual(self.edges(), [("L1", "L2", saved)])
+
+    def edit_row(self, action, prereq_id, **extra):
+        response = self.client.post(
+            reverse("edit_course_lessons", args=[self.course.slug]),
+            {"action": action, "prerequisite_id": prereq_id, **extra},
+        )
+        self.assertEqual(response.status_code, 200)
+        return response.json()
+
+    def test_remove(self):
+        prereq = self.require(1, 2)
+        self.require(1, 3)
+        CourseRole.objects.update(needs_progress_recalculation=False)
+        self.assertTrue(self.edit_row("remove_prereq", prereq.id)["success"])
+        self.assertEqual(self.edges(), [("L1", "L3", 100.0)])
+        self.assertTrue(self.needs_recalculation())
+        self.assertFalse(self.edit_row("remove_prereq", prereq.id)["success"])
+
+    def test_percentage_edit_asks_for_recalculation(self):
+        prereq = self.require(1, 2)
+        CourseRole.objects.update(needs_progress_recalculation=False)
+        self.assertTrue(
+            self.edit_row(
+                "update_prereq_percentage", prereq.id, required_percentage="55"
+            )["success"]
+        )
+        self.assertTrue(self.needs_recalculation())
+
+    def test_row_replaced_by_a_reorder_is_not_reported_as_changed(self):
+        prereq = self.require(1, 2)
+        self.assertTrue(self.reorder(2, 0, 1, 3)["success"])
+        for action in ("remove_prereq", "update_prereq_percentage"):
+            with self.subTest(action=action):
+                response = self.edit_row(action, prereq.id, required_percentage="5")
+                self.assertFalse(response["success"])
+                self.assertEqual(self.edges(), [("L1", "L2", 100.0)])
+
+    def test_row_of_another_course_is_refused(self):
+        other = Course.objects.create(name="Other", slug="other-row", about="x")
+        prereq = CourseLessonPrerequisite.objects.create(
+            course=other, source_order=1, target_order=2, required_percentage=70
+        )
+        for action in ("remove_prereq", "update_prereq_percentage"):
+            with self.subTest(action=action):
+                response = self.edit_row(action, prereq.id, required_percentage="5")
+                self.assertFalse(response["success"])
+        prereq.refresh_from_db()
+        self.assertEqual(prereq.required_percentage, 70)
+
+    @skipUnlessDBFeature("has_select_for_update")
+    def test_row_is_read_under_the_course_lock(self):
+        prereq = self.require(1, 2)
+        for action in ("update_prereq_percentage", "remove_prereq"):
+            with self.subTest(action=action):
+                with CaptureQueriesContext(connection) as queries:
+                    self.edit_row(action, prereq.id, required_percentage="55")
+                sql = [query["sql"] for query in queries]
+                lock = next(i for i, q in enumerate(sql) if "FOR UPDATE" in q)
+                self.assertIn(Course._meta.db_table, sql[lock])
+                table = CourseLessonPrerequisite._meta.db_table
+                self.assertLess(lock, next(i for i, q in enumerate(sql) if table in q))
+
+    def test_malformed_json_is_reported(self):
+        self.require(1, 2)
+        url = reverse("edit_course_lessons", args=[self.course.slug])
+        for action in ("add_prereqs", "bulk_update_prereqs"):
+            for text in ("[", "9" * 5000, "[" * 200000):
+                with self.subTest(action=action, text=text[:5]):
+                    response = self.client.post(
+                        url, {"action": action, "prerequisites_json": text}
+                    )
+                    self.assertEqual(response.status_code, 200)
+                    self.assertFalse(response.json()["success"])
+        self.assertEqual(self.edges(), [("L1", "L2", 100.0)])
+
+    def test_students_cannot_change_prerequisites(self):
+        prereq = self.require(1, 2)
+        self.client.force_login(self.student.user)
+        for action in ("add_prereqs", "bulk_update_prereqs"):
+            self.assertEqual(self.post(action, []).status_code, 404)
+        for action in ("remove_prereq", "update_prereq_percentage"):
+            response = self.client.post(
+                reverse("edit_course_lessons", args=[self.course.slug]),
+                {"action": action, "prerequisite_id": prereq.id},
+            )
+            self.assertEqual(response.status_code, 404)
+        self.assertEqual(self.edges(), [("L1", "L2", 100.0)])
+
+
+class RecalculationFlagTests(LessonEditingFixture):
+    COMPUTE = "judge.utils.course_prerequisites.update_lesson_unlock_states"
+
+    def setUp(self):
+        self.client.force_login(self.student.user)
+        self.role = CourseRole.objects.get(course=self.course, user=self.student)
+        self.url = reverse("course_detail", args=[self.course.slug])
+
+    def flag(self):
+        self.role.refresh_from_db()
+        return self.role.needs_progress_recalculation
+
+    def test_visit_clears_the_flag(self):
+        self.assertTrue(self.flag())
+        self.assertEqual(self.client.get(self.url).status_code, 200)
+        self.assertFalse(self.flag())
+
+    def test_change_made_while_computing_is_kept(self):
+        def compute(profile, course):
+            mark_course_for_recalculation(course)
+
+        with mock.patch(self.COMPUTE, side_effect=compute) as computed:
+            self.assertEqual(self.client.get(self.url).status_code, 200)
+        computed.assert_called_once()
+        self.assertTrue(self.flag())
+
+    def test_failure_while_computing_keeps_the_flag(self):
+        with mock.patch(self.COMPUTE, side_effect=RuntimeError):
+            with self.assertRaises(RuntimeError):
+                self.client.get(self.url)
+        self.assertTrue(self.flag())
 
 
 class DeleteLessonTests(LessonEditingFixture):

@@ -1065,6 +1065,14 @@ Changes what patches 11 and 12 built:
   it requires. Deleting a lesson deletes its prerequisites (`judge/signals/course.py`), since a
   new lesson can take its order. The lesson editor ignores its hidden `order` field, because
   the lessons may have been rearranged since the page was opened.
+- The Prerequisites tab adds rows by lesson ID (`add_prereqs`) and sends only the new ones.
+  The JSON editor still works with orders and replaces everything, so it also posts the lesson
+  orders and prerequisites its page was showing, and `replace_prerequisites()` refuses the save
+  if either has changed. Upstream posts the whole table by order, then deletes and recreates it
+  outside a transaction. Every action that changes prerequisites takes the course lock first.
+  Upstream's unused `add_prereq` action is removed.
+- `CourseDetail` clears `needs_progress_recalculation` before computing the unlock states, and
+  sets it again if that fails. Upstream clears it afterwards, losing a change made meanwhile.
 - The lesson editor validates the lesson, its problems and its quizzes before writing any of
   them. Upstream saved the lesson, skipped an invalid problem or quiz formset and redirected
   as if all was saved. An invalid page now comes back with the typed values and the errors.

@@ -9576,6 +9576,23 @@ msgstr ""
 "Chưa lưu: bài \"%(target)s\" yêu cầu học \"%(source)s\" trước nên phải đứng sau "
 "bài đó. Hãy sửa điều kiện mở khóa trước."
 
+msgid "The prerequisites have changed. Reload the page and try again."
+msgstr "Điều kiện mở khóa đã thay đổi. Hãy tải lại trang rồi thử lại."
+
+#, python-format
+msgid "Item %(num)s: this course has no lesson with order %(lesson)s."
+msgstr "Mục %(num)s: khóa học không có bài nào ở thứ tự %(lesson)s."
+
+#, python-format
+msgid ""
+"Not saved: \"%(target)s\" already requires \"%(source)s\" (item %(num)s). "
+"Remove that row and save again. To change the percentage, reload the page and "
+"edit it in the table."
+msgstr ""
+"Chưa lưu: bài \"%(target)s\" đã yêu cầu học \"%(source)s\" trước (mục "
+"%(num)s). Hãy xóa dòng đó rồi lưu lại. Muốn đổi phần trăm, hãy tải lại trang "
+"rồi sửa trong bảng."
+
 msgid "Nothing was saved. Please fix the errors below."
 msgstr "Chưa lưu thay đổi nào. Vui lòng sửa các lỗi bên dưới."
 

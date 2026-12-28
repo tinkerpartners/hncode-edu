@@ -80,8 +80,11 @@ from judge.utils.quiz_workspace import can_open_attempt
 from judge.utils.grades_export import grades_workbook
 from judge.utils.course_prerequisites import (
     LessonOrderError,
+    PrerequisiteError,
+    add_prerequisites,
     get_lesson_lock_status,
     reorder_lessons,
+    replace_prerequisites,
 )
 from judge.utils.hidden_results import (
     exclude_hidden_result_submissions,
@@ -1194,9 +1197,14 @@ class CourseDetail(CourseDetailMixin, DetailView):
         if course_role and course_role.needs_progress_recalculation:
             from judge.utils.course_prerequisites import update_lesson_unlock_states
 
-            update_lesson_unlock_states(self.request.profile, self.course)
-            course_role.needs_progress_recalculation = False
-            course_role.save(update_fields=["needs_progress_recalculation"])
+            # Cleared first: a change made while computing sets it again.
+            flag = CourseRole.objects.filter(pk=course_role.pk)
+            flag.update(needs_progress_recalculation=False)
+            try:
+                update_lesson_unlock_states(self.request.profile, self.course)
+            except BaseException:
+                flag.update(needs_progress_recalculation=True)
+                raise
 
         context["title"] = self.course.name
         context["page_type"] = "home"
@@ -2032,72 +2040,12 @@ class EditCourseLessonsView(CourseEditableMixin, FormView):
         action = request.POST.get("action")
 
         # Handle prerequisite AJAX actions
-        if action == "add_prereq":
-            source_order = request.POST.get("source_order")
-            target_order = request.POST.get("target_order")
-            required_percentage = request.POST.get("required_percentage", 0)
-
-            try:
-                source_order = int(source_order)
-                target_order = int(target_order)
-                required_percentage = float(required_percentage)
-
-                if source_order >= target_order:
-                    return JsonResponse(
-                        {
-                            "success": False,
-                            "error": str(
-                                _(
-                                    "Source lesson order must be less than target lesson order."
-                                )
-                            ),
-                        }
-                    )
-
-                if required_percentage < 0 or required_percentage > 100:
-                    return JsonResponse(
-                        {
-                            "success": False,
-                            "error": str(_("Percentage must be between 0 and 100.")),
-                        }
-                    )
-
-                prereq, created = CourseLessonPrerequisite.objects.get_or_create(
-                    course=self.course,
-                    source_order=source_order,
-                    target_order=target_order,
-                    defaults={"required_percentage": required_percentage},
-                )
-
-                if not created:
-                    prereq.required_percentage = required_percentage
-                    prereq.save()
-
-                # Mark course for lazy recalculation for all enrolled users
-                from judge.utils.course_prerequisites import (
-                    mark_course_for_recalculation,
-                )
-
-                mark_course_for_recalculation(self.course)
-
-                return JsonResponse(
-                    {"success": True, "id": prereq.id, "created": created}
-                )
-
-            except (ValueError, TypeError):
-                return JsonResponse(
-                    {"success": False, "error": str(_("Invalid input."))}
-                )
-
-        elif action == "update_prereq_percentage":
+        if action == "update_prereq_percentage":
             prereq_id = request.POST.get("prerequisite_id")
             try:
-                prereq = CourseLessonPrerequisite.objects.get(
-                    id=prereq_id, course=self.course
-                )
                 new_percentage = float(request.POST.get("required_percentage", 0))
 
-                if new_percentage < 0 or new_percentage > 100:
+                if not 0 <= new_percentage <= 100:
                     return JsonResponse(
                         {
                             "success": False,
@@ -2105,15 +2053,16 @@ class EditCourseLessonsView(CourseEditableMixin, FormView):
                         }
                     )
 
-                prereq.required_percentage = new_percentage
-                prereq.save()
-
-                # Mark course for lazy recalculation for all enrolled users
-                from judge.utils.course_prerequisites import (
-                    mark_course_for_recalculation,
-                )
-
-                mark_course_for_recalculation(self.course)
+                with transaction.atomic():
+                    # Same lock as reorder_lessons(), which reads the rows and
+                    # then replaces them: a change in between would be undone.
+                    Course.objects.select_for_update().get(pk=self.course.pk)
+                    prereq = CourseLessonPrerequisite.objects.get(
+                        id=prereq_id, course=self.course
+                    )
+                    prereq.required_percentage = new_percentage
+                    # save() marks the course for recalculation.
+                    prereq.save(update_fields=["required_percentage"])
 
                 return JsonResponse({"success": True})
             except CourseLessonPrerequisite.DoesNotExist:
@@ -2128,17 +2077,15 @@ class EditCourseLessonsView(CourseEditableMixin, FormView):
         elif action == "remove_prereq":
             prereq_id = request.POST.get("prerequisite_id")
             try:
-                prereq = CourseLessonPrerequisite.objects.get(
-                    id=prereq_id, course=self.course
-                )
-                prereq.delete()
-
-                # Mark course for lazy recalculation for all enrolled users
-                from judge.utils.course_prerequisites import (
-                    mark_course_for_recalculation,
-                )
-
-                mark_course_for_recalculation(self.course)
+                with transaction.atomic():
+                    # Read under the lock: once a reorder has replaced the row,
+                    # this ID is gone and deleting it would do nothing.
+                    Course.objects.select_for_update().get(pk=self.course.pk)
+                    prereq = CourseLessonPrerequisite.objects.get(
+                        id=prereq_id, course=self.course
+                    )
+                    # delete() marks the course for recalculation.
+                    prereq.delete()
 
                 return JsonResponse({"success": True})
             except CourseLessonPrerequisite.DoesNotExist:
@@ -2146,109 +2093,26 @@ class EditCourseLessonsView(CourseEditableMixin, FormView):
                     {"success": False, "error": str(_("Prerequisite not found."))}
                 )
 
-        elif action == "bulk_update_prereqs":
+        elif action in ("add_prereqs", "bulk_update_prereqs"):
             import json
 
-            prerequisites_json = request.POST.get("prerequisites_json", "[]")
             try:
-                prereqs_data = json.loads(prerequisites_json)
-                if not isinstance(prereqs_data, list):
-                    return JsonResponse(
-                        {"success": False, "error": str(_("Invalid JSON format."))}
+                rows = json.loads(request.POST.get("prerequisites_json", "[]"))
+                if action == "add_prereqs":
+                    count = add_prerequisites(self.course, rows)
+                else:
+                    count = replace_prerequisites(
+                        self.course,
+                        rows,
+                        json.loads(request.POST.get("seen_orders", "null")),
+                        json.loads(request.POST.get("seen_prerequisites", "null")),
                     )
-
-                # Validate all entries first
-                validated_prereqs = []
-                for i, item in enumerate(prereqs_data):
-                    if not isinstance(item, list) or len(item) != 3:
-                        return JsonResponse(
-                            {
-                                "success": False,
-                                "error": str(
-                                    _("Invalid format in item %(num)s") % {"num": i + 1}
-                                ),
-                            }
-                        )
-
-                    source_order = int(item[0])
-                    target_order = int(item[1])
-                    required_percentage = float(item[2])
-
-                    if source_order >= target_order:
-                        return JsonResponse(
-                            {
-                                "success": False,
-                                "error": str(
-                                    _("Source must be less than target in item %(num)s")
-                                    % {"num": i + 1}
-                                ),
-                            }
-                        )
-
-                    if required_percentage < 0 or required_percentage > 100:
-                        return JsonResponse(
-                            {
-                                "success": False,
-                                "error": str(
-                                    _("Percentage must be 0-100 in item %(num)s")
-                                    % {"num": i + 1}
-                                ),
-                            }
-                        )
-
-                    # Check for duplicate pairs
-                    pair_key = (source_order, target_order)
-                    for j, (prev_source, prev_target, prev_pct) in enumerate(
-                        validated_prereqs
-                    ):
-                        if (prev_source, prev_target) == pair_key:
-                            return JsonResponse(
-                                {
-                                    "success": False,
-                                    "error": str(
-                                        _(
-                                            "Duplicate pair [%(source)s, %(target)s] found in items %(first)s and %(second)s"
-                                        )
-                                        % {
-                                            "source": source_order,
-                                            "target": target_order,
-                                            "first": j + 1,
-                                            "second": i + 1,
-                                        }
-                                    ),
-                                }
-                            )
-
-                    validated_prereqs.append(
-                        (source_order, target_order, required_percentage)
-                    )
-
-                # Delete all existing prerequisites for this course
-                CourseLessonPrerequisite.objects.filter(course=self.course).delete()
-
-                # Create new prerequisites
-                for (
-                    source_order,
-                    target_order,
-                    required_percentage,
-                ) in validated_prereqs:
-                    CourseLessonPrerequisite.objects.create(
-                        course=self.course,
-                        source_order=source_order,
-                        target_order=target_order,
-                        required_percentage=required_percentage,
-                    )
-
-                # Mark course for lazy recalculation for all enrolled users
-                from judge.utils.course_prerequisites import (
-                    mark_course_for_recalculation,
-                )
-
-                mark_course_for_recalculation(self.course)
-
-                return JsonResponse({"success": True, "count": len(validated_prereqs)})
-
-            except (ValueError, TypeError, json.JSONDecodeError) as e:
+                return JsonResponse({"success": True, "count": count})
+            except PrerequisiteError as e:
+                return JsonResponse({"success": False, "error": str(e)})
+            except (ValueError, RecursionError) as e:
+                # json.loads() raises more than JSONDecodeError, e.g. for a huge
+                # number or very deep nesting.
                 return JsonResponse(
                     {
                         "success": False,
