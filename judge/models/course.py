@@ -531,9 +531,13 @@ class CourseVisit(models.Model):
             # Two concurrent first visits (tabs, prefetch) race on the unique
             # (profile, course) row; the page already rendered, so losing the
             # race must not turn a 200 into a 500.
-            cls.objects.filter(profile_id=profile_id, course_id=course_id).update(
-                last_visit_time=timezone.now()
-            )
+            visit = cls.objects.filter(profile_id=profile_id, course_id=course_id)
+            try:
+                with transaction.atomic():
+                    visit.update(**values)
+            except IntegrityError:
+                # The lesson was deleted while its page was being rendered.
+                visit.update(last_visit_time=values["last_visit_time"])
 
 
 class CourseLesson(models.Model):

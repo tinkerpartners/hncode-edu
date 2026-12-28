@@ -2,7 +2,7 @@
   <h3 class="colored-text"><i class="fa fa-search"></i>{{ _('Contest search') }}</h3>
   <div class="sidebox-content">
     <form id="filter-form" method="GET"{% if mock_only %} data-native-submit{% endif %}>
-      {% if mock_only and current_tab != 'past' %}<input type="hidden" name="tab" value="{{ current_tab }}">{% endif %}
+      {% if mock_only and current_tab == 'active' %}<input type="hidden" name="tab" value="{{ current_tab }}">{% endif %}
       <input id="search-contest" type="text" name="contest" value="{{ contest_query or '' }}"{% if mock_only %} maxlength="120" aria-label="{{ _('Contest search') }}"{% endif %}
              placeholder="{{ _('Search contests...') }}">
       {% if organizations %}

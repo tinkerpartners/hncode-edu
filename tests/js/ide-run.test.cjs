@@ -357,6 +357,53 @@ test('a stale response does not clear a warning, but a current heartbeat can res
     context.applyState({ok: true, violations: 0}, true);
     assert.equal(context.state.violations, 0);
     assert.deepEqual(notices, ['1 / 3', 'hidden']);
+
+    // Reset on the server but not yet seen here, then a new violation: its
+    // number is the one already shown, and the contestant must still be told.
+    context.state.violations = 1;
+    context.applyState({ok: true, violations: 1});
+    assert.equal(notices.length, 2);
+    context.applyState({ok: true, violations: 1, counted: true});
+    assert.deepEqual(notices, ['1 / 3', 'hidden', '1 / 3']);
+});
+
+test('a Strict blocker takes the page below out of reach until it is lifted', () => {
+    const element = classes => ({
+        inert: false, display: 'none', closed: 0,
+        classList: {contains: name => classes.includes(name)},
+        css() { return this.display; },
+        toggle(shown) { this.display = shown ? 'flex' : 'none'; },
+        blur() { this.blurred = true; }, close() { this.closed++; },
+    });
+    const page = element([]), arm = element(['strict-blocker']), overlay = element(['strict-blocker']);
+    const ownInert = Object.assign(element([]), {inert: true});
+    const editor = element([]), dialog = element([]);
+    const context = vm.createContext({
+        $arm: arm, $overlay: overlay, inertNodes: [],
+        document: {
+            body: {children: [page, arm, overlay, ownInert]}, activeElement: editor,
+            querySelectorAll: selector => selector === 'dialog[open]' && !dialog.closed ? [dialog] : [],
+        },
+        $: () => ({closest: () => []}),
+    });
+    for (const name of ['isBlocking', 'setBlocker']) {
+        vm.runInContext(sourceFunction('resources/contest-strict.js', name), context);
+    }
+
+    context.setBlocker(overlay, true);
+    assert.equal(page.inert, true);
+    assert.equal(arm.inert, false);
+    assert.equal(overlay.inert, false);
+    assert.equal(editor.blurred, true);
+    assert.equal(dialog.closed, 1);
+
+    // One blocker replacing the other must not open the page in between.
+    context.setBlocker(arm, true);
+    context.setBlocker(overlay, false);
+    assert.equal(page.inert, true);
+    context.setBlocker(arm, false);
+    assert.equal(page.inert, false);
+    assert.equal(ownInert.inert, true);
 });
 
 test('an open Strict IDE prompts for re-arming only on a current heartbeat', () => {

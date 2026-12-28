@@ -2,7 +2,7 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-    dependencies = [("judge", "0310_course_visit_last_lesson")]
+    dependencies = [("judge", "0312_course_visit_last_lesson")]
 
     operations = [
         migrations.AddField(

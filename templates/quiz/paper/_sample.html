@@ -1,0 +1,39 @@
+{% from "quiz/paper/_questions.html" import blocks with context %}
+{% set here = url('paper_samples') %}
+<div class="smp" data-sample="{{ slug }}">
+  <label class="smp-pick">{{ _('Chọn mẫu') }}
+    <select data-sample-pick>{% for group, items in menu %}<optgroup label="{{ group }}">{% for key, title in items %}<option value="{{ here }}?sample={{ key }}"{% if key == slug %} selected{% endif %}>{{ title }}</option>{% endfor %}</optgroup>{% endfor %}</select>
+  </label>
+  <nav class="smp-menu" aria-label="{{ _('Chọn mẫu') }}">
+    {% for group, items in menu %}<h3>{{ group }}</h3>{% for key, title in items %}<a href="{{ here }}?sample={{ key }}" data-sample-link{% if key == slug %} aria-current="true"{% endif %}>{{ title }}</a>{% endfor %}{% endfor %}
+  </nav>
+  <div class="smp-view">
+    <h2 tabindex="-1">{{ sample.title }}</h2>
+    <p>{{ sample.note }}{% if pair %} <a href="{{ here }}?sample={{ sample.pair }}" data-sample-link>{{ _('Xem đề đi kèm') if sample.group == 'Mẫu đáp án' else _('Xem đáp án đi kèm') }}</a>{% endif %}</p>
+    <div class="smp-actions">
+      {% if takes_paste and import_url %}<a class="paper-button paper-primary" href="{{ import_url }}?sample={{ slug }}" data-sample-use>{{ _('Dán vào ô nhập đề') }}</a>{% endif %}
+      {% for kind, name in sample.files %}<a class="paper-button" href="{{ url('paper_sample', kind) }}?sample={{ slug }}"><i class="fa fa-download" aria-hidden="true"></i> {{ name }}</a>{% endfor %}
+    </div>
+    {% if slug != 'guide' %}<div class="smp-tabs" role="tablist" aria-label="{{ _('Cách xem') }}">
+      <button type="button" role="tab" id="smp-tab-source" aria-controls="smp-source" aria-selected="true">{{ _('Cách viết') }}</button>
+      <button type="button" role="tab" id="smp-tab-shown" aria-controls="smp-shown" aria-selected="false" tabindex="-1">{{ _('Dạng bảng') if text_html else _('Học sinh thấy') }}</button>
+      {% if latex %}<button type="button" role="tab" id="smp-tab-latex" aria-controls="smp-latex" aria-selected="false" tabindex="-1">LaTeX</button>{% endif %}
+    </div>
+    <div id="smp-source" role="tabpanel" aria-labelledby="smp-tab-source">
+      <div class="smp-actions"><button type="button" class="paper-quiet" data-sample-copy><i class="fa fa-copy" aria-hidden="true"></i> {{ _('Chép') }}</button></div>
+      <pre class="smp-source" tabindex="0">{{ sample.source }}</pre>
+    </div>{% endif %}
+    <div id="smp-shown"{% if slug != 'guide' %} role="tabpanel" aria-labelledby="smp-tab-shown" hidden{% endif %} class="smp-shown">
+      {% if text_html %}<div class="smp-text">{{ text_html|safe }}</div>
+      {% else %}
+        <div inert>{% for section in sections %}<h3>{{ section.title }}</h3>{{ blocks(section) }}{% endfor %}</div>
+        <h3>{{ _('Đáp án đọc được') }}</h3>
+        <ul class="smp-answers">{% for part, n, answer in answers %}<li>{% if sections|length > 1 %}{{ part }} · {% endif %}{{ _('Câu') }} {{ n }}: <strong>{{ answer }}</strong></li>{% endfor %}</ul>
+      {% endif %}
+    </div>
+    {% if latex %}<div id="smp-latex" role="tabpanel" aria-labelledby="smp-tab-latex" hidden>
+      <div class="smp-actions"><button type="button" class="paper-quiet" data-sample-copy><i class="fa fa-copy" aria-hidden="true"></i> {{ _('Chép') }}</button></div>
+      <pre class="smp-source" tabindex="0">{{ latex }}</pre>
+    </div>{% endif %}
+  </div>
+</div>

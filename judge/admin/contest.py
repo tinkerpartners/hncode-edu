@@ -569,7 +569,7 @@ class ContestParticipationAdmin(admin.ModelAdmin):
             participation.reset_strict_session()
             ContestViolationLog.log_action(
                 participation,
-                ContestViolationLog.ADMIN_UNBAN,
+                ContestViolationLog.ADMIN_RESET_SESSION,
                 detail=_("Strict session reset from the admin"),
                 is_automated=False,
                 moderator=request.profile,

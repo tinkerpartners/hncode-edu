@@ -1,13 +1,16 @@
 """The "Continue learning" button: which lesson it opens and who is offered it."""
 
+from datetime import timedelta
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from django.conf import settings
 from django.contrib.auth.models import User
-from django.db import connection
+from django.db import IntegrityError, connection
 from django.test import SimpleTestCase, TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from django.utils import timezone
 
 from judge.models import (
     BestSubmission,
@@ -15,15 +18,24 @@ from judge.models import (
     CourseLesson,
     CourseLessonPrerequisite,
     CourseLessonProblem,
+    CourseLessonQuiz,
     CourseRole,
     Language,
     Problem,
     ProblemGroup,
     Profile,
+    Quiz,
+    QuizAttempt,
+    QuizPaperDelivery,
+    QuizPaperExtension,
     Submission,
 )
 from judge.models.course import CourseVisit
+from judge.tests.test_quiz_after_assign import AfterAssignCase
 from judge.utils.course_resume import pick_resume_lesson
+from judge.utils.quiz_rules import settled_lesson_quizzes
+
+NOTHING_LEFT = "There is no lesson for you to continue with right now."
 
 
 class PickResumeLessonTests(SimpleTestCase):
@@ -70,6 +82,14 @@ class PickResumeLessonTests(SimpleTestCase):
         self.assertEqual(self.pick([100, 0, 0], 1, locked=[2]), 3)
         self.assertEqual(self.pick([50, 0, 0], 2, locked=[2, 3]), 1)
         self.assertIsNone(self.pick([100, 0], 1, locked=[2]))
+
+    def test_used_up_quizzes_do_not_hold_the_student(self):
+        lessons = [SimpleNamespace(id=1), SimpleNamespace(id=2)]
+        row = {"achieved_points": 80, "total_points": 100, "percentage": 80}
+        progress = {1: {**row, "resume_percentage": 100}, 2: row}
+        self.assertEqual(pick_resume_lesson(lessons, progress, {}, 1).id, 2)
+        progress[2] = progress[1]
+        self.assertIsNone(pick_resume_lesson(lessons, progress, {}, 1))
 
 
 class CourseContinueTests(TestCase):
@@ -237,14 +257,18 @@ class CourseContinueTests(TestCase):
     def test_finished_course_goes_to_the_course_page(self):
         for index in range(3):
             self.solve(index)
-        self.assertRedirects(self.client.get(self.continue_url), self.course_url)
+        response = self.client.get(self.continue_url, follow=True)
+        self.assertRedirects(response, self.course_url)
+        self.assertContains(response, NOTHING_LEFT)
         response = self.client.get(self.course_url)
         self.assertIsNone(response.context["resume"])
         self.assertNotContains(response, "course-resume")
 
     def test_everyone_else_goes_to_the_course_page(self):
         self.client.force_login(self.teacher.user)
-        self.assertRedirects(self.client.get(self.continue_url), self.course_url)
+        response = self.client.get(self.continue_url, follow=True)
+        self.assertRedirects(response, self.course_url)
+        self.assertNotContains(response, NOTHING_LEFT)
         self.assertNotContains(self.client.get(self.course_url), "course-resume")
         self.client.force_login(self.make_member("resume_stranger", None).user)
         self.assertRedirects(self.client.get(self.continue_url), self.course_url)
@@ -255,6 +279,113 @@ class CourseContinueTests(TestCase):
         self.client.get(self.lesson_url(2))
         self.client.force_login(self.make_member("resume_other", "ST").user)
         self.assert_continues_at(0)
+
+    def test_a_lesson_locked_again_is_skipped(self):
+        self.client.get(self.lesson_url(1))
+        CourseLessonPrerequisite.objects.create(
+            course=self.course, source_order=1, target_order=2, required_percentage=100
+        )
+        CourseRole.objects.update(needs_progress_recalculation=True)
+        self.assertEqual(self.last_lesson(), self.lessons[1])
+        self.assertRedirects(
+            self.client.get(self.continue_url),
+            self.lesson_url(2),
+            fetch_redirect_response=False,
+        )
+
+    def test_a_lost_role_or_a_suspended_course_opens_no_lesson(self):
+        self.client.get(self.lesson_url(1))
+        Course.objects.filter(pk=self.course.pk).update(is_suspended=True)
+        self.assertRedirects(
+            self.client.get(self.continue_url),
+            self.course_url,
+            fetch_redirect_response=False,
+        )
+        Course.objects.filter(pk=self.course.pk).update(is_suspended=False)
+        CourseRole.objects.get(course=self.course, user=self.student).delete()
+        self.assertRedirects(
+            self.client.get(self.continue_url),
+            self.course_url,
+            fetch_redirect_response=False,
+        )
+
+    def test_losing_the_race_of_two_first_visits_keeps_the_lesson(self):
+        CourseVisit.objects.create(profile=self.student, course=self.course)
+        with patch.object(
+            CourseVisit.objects, "update_or_create", side_effect=IntegrityError
+        ):
+            CourseVisit.record(self.student.pk, self.course.pk, self.lessons[1].pk)
+        self.assertEqual(self.last_lesson(), self.lessons[1])
+
+    def test_a_lesson_deleted_while_its_page_renders(self):
+        self.client.get(self.lesson_url(0))
+        gone = self.lessons[2].pk
+        self.lessons[2].delete()
+        CourseVisit.record(self.student.pk, self.course.pk, gone)
+        self.assertEqual(self.last_lesson(), self.lessons[0])
+
+    def add_quiz(self, index, **fields):
+        quiz = Quiz.objects.create(code=f"resumequiz{index}", title=f"Quiz {index}")
+        return CourseLessonQuiz.objects.create(
+            lesson=self.lessons[index], quiz=quiz, points=10, **fields
+        )
+
+    def attempt(self, slot, **fields):
+        return QuizAttempt.objects.create(
+            user=self.student,
+            quiz=slot.quiz,
+            lesson_quiz=slot,
+            **{"is_submitted": True, "end_time": timezone.now(), **fields},
+        )
+
+    def test_quiz_without_attempts_left_does_not_hold_the_student(self):
+        slot = self.add_quiz(0, max_attempts=2)
+        self.client.get(self.lesson_url(0))
+        self.attempt(slot, score=0)
+        self.solve(0)
+        self.assert_continues_at(0)  # One attempt is left.
+        second = self.attempt(slot, is_submitted=False, end_time=None)
+        self.assert_continues_at(0)  # The last one is in progress.
+        QuizAttempt.objects.filter(pk=second.pk).update(is_submitted=True)
+        self.assert_continues_at(1)
+
+    def test_used_up_quiz_leaves_its_problems_to_solve(self):
+        slot = self.add_quiz(0, max_attempts=1)
+        self.client.get(self.lesson_url(0))
+        self.attempt(slot, score=0)
+        self.assert_continues_at(0)
+
+    def test_opening_a_quiz_counts_as_opening_its_lesson(self):
+        slot = self.add_quiz(1)
+        url = reverse(
+            "lesson_quiz_detail",
+            args=[self.course.slug, self.lessons[1].id, slot.quiz.code],
+        )
+        prerequisite = CourseLessonPrerequisite.objects.create(
+            course=self.course, source_order=1, target_order=2, required_percentage=100
+        )
+        self.client.get(self.lesson_url(0))
+        self.client.get(url)
+        self.assertEqual(self.last_lesson(), self.lessons[0])
+        prerequisite.delete()
+        self.assertEqual(self.client.get(url).status_code, 200)
+        self.assertEqual(self.last_lesson(), self.lessons[1])
+
+    def test_settled_quizzes_cost_the_same_however_many(self):
+        self.add_quiz(0, max_attempts=1)
+
+        def cost():
+            slots = CourseLessonQuiz.objects.filter(
+                lesson__course=self.course
+            ).select_related("paper_delivery")
+            with CaptureQueriesContext(connection) as queries:
+                settled_lesson_quizzes(self.student, slots)
+            return len(queries)
+
+        first = cost()
+        for index in (1, 2):
+            self.add_quiz(index, max_attempts=1)
+        self.assertEqual(cost(), first)
 
     def test_returning_from_another_course_keeps_the_lesson(self):
         other = self.make_course("resume-other")
@@ -289,3 +420,78 @@ class CourseContinueTests(TestCase):
             course = self.make_course(f"resume-many-{i}")
             CourseRole.objects.create(course=course, user=self.student, role="ST")
         self.assertEqual((first, visits()), (1, 1))
+
+
+class PaperResumeTests(AfterAssignCase):
+    """Lessons whose work is an exam paper (a sectioned Quiz)."""
+
+    def setUp(self):
+        super().setUp()
+        self.next_lesson = CourseLesson.objects.create(
+            course=self.course, title="Bài sau", content="", points=10, order=2
+        )
+        CourseLesson.objects.filter(pk=self.lesson.pk).update(order=1)
+
+    def resume(self):
+        self.client.force_login(self.student)
+        return self.client.get(reverse("course_detail", args=[self.course.slug]))
+
+    def assert_resumes_at(self, lesson):
+        self.assertEqual(self.resume().context["resume"]["lesson"], lesson)
+
+    def open_paper(self, delivery):
+        self.client.force_login(self.student)
+        return self.client.get(
+            reverse("paper_delivery", args=[self.quiz.code, delivery.pk])
+        )
+
+    def test_opening_a_paper_counts_as_opening_its_lesson(self):
+        delivery = self.assign()
+        self.assertEqual(self.open_paper(delivery).status_code, 200)
+        visit = CourseVisit.objects.get(profile=self.student.profile)
+        self.assertEqual(visit.last_lesson, self.lesson)
+
+    def test_hidden_result_shows_no_score_and_does_not_hold_the_student(self):
+        delivery = self.assign(max_attempts=1, hide_results="1")
+        self.open_paper(delivery)
+        session = self.start(delivery)
+        self.assert_resumes_at(self.lesson)
+        self.finish(session, {"A/A01": ["a"], "B/B01": "0,5"})
+        response = self.resume()
+        row = response.context["lesson_progress"][self.lesson.pk]
+        self.assertEqual((row["achieved_points"], row["percentage"]), (0, 0))
+        self.assertEqual(response.context["total_progress"]["achieved_points"], 0)
+        self.assertEqual(response.context["resume"]["lesson"], self.next_lesson)
+        CourseLessonQuiz.objects.update(is_result_hidden=False)
+        row = self.resume().context["lesson_progress"][self.lesson.pk]
+        self.assertEqual(row["percentage"], 100)
+
+    def test_hidden_full_marks_look_like_any_other_result(self):
+        delivery = self.assign(max_attempts=2, hide_results="1")
+        self.open_paper(delivery)
+        # Moving on here would tell the student that the paper got full marks.
+        self.finish(self.start(delivery), {"A/A01": ["a"], "B/B01": "0,5"})
+        self.assert_resumes_at(self.lesson)
+
+    def test_waiting_essay_does_not_hold_the_student(self):
+        delivery = self.assign(max_attempts=1)
+        self.open_paper(delivery)
+        session = self.finish(self.start(delivery))
+        QuizAttempt.objects.filter(pk=session.attempt_id).update(score=None)
+        self.assert_resumes_at(self.next_lesson)
+
+    def test_extra_attempts_and_a_later_end_reopen_the_lesson(self):
+        delivery = self.assign(max_attempts=1)
+        self.open_paper(delivery)
+        self.finish(self.start(delivery))
+        self.assert_resumes_at(self.next_lesson)
+        extension = QuizPaperExtension.objects.create(
+            delivery=delivery, user=self.student.profile, attempts=1
+        )
+        self.assert_resumes_at(self.lesson)
+        now = timezone.now()
+        QuizPaperDelivery.objects.update(close_at=now - timedelta(hours=1))
+        self.assert_resumes_at(self.next_lesson)
+        extension.close_at = now + timedelta(hours=1)
+        extension.save()
+        self.assert_resumes_at(self.lesson)

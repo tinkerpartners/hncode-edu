@@ -15012,6 +15012,21 @@ msgstr "Trả kết quả sau mỗi lần chấm"
 msgid "No matching mock exams."
 msgstr "Chưa có kỳ thi thử phù hợp."
 
+msgid "Log in to see the mock exams of your courses."
+msgstr "Đăng nhập để xem các đề thi thử trong khóa học của bạn."
+
+msgid "You are not taking a mock exam right now."
+msgstr "Bạn không có lượt thi thử nào đang chạy."
+
+msgid "No mock exams are open to you yet."
+msgstr "Bạn chưa có đề thi thử nào. Hãy tham gia khóa học có đề thi thử."
+
+msgid "Other papers"
+msgstr "Đề khác"
+
+msgid "%(year)s paper"
+msgstr "Đề %(year)s"
+
 msgid "Mock exam pages"
 msgstr "Phân trang kỳ thi thử"
 
@@ -15697,6 +15712,17 @@ msgstr "Được quản trị viên mở khóa"
 
 msgid "Violation counter reset by an administrator"
 msgstr "Quản trị viên đã đặt lại bộ đếm vi phạm"
+
+msgid "Proctored session reset by an administrator"
+msgstr "Quản trị viên đã đặt lại phiên giám sát"
+
+#, python-format
+msgid ""
+"Nothing was changed: %(user)s's status is different from what the page "
+"showed. Check it below, then try again."
+msgstr ""
+"Chưa thay đổi gì: trạng thái của %(user)s đã khác với lúc bạn mở trang. "
+"Hãy xem lại bên dưới rồi thao tác lại."
 
 #: judge/models/contest_strict.py:116
 msgid "detail"
@@ -16686,6 +16712,9 @@ msgstr "Học tiếp"
 
 msgid "Start learning"
 msgstr "Bắt đầu học"
+
+msgid "There is no lesson for you to continue with right now."
+msgstr "Hiện không có bài học nào để bạn học tiếp."
 
 msgid "Open %(course)s"
 msgstr "Vào khoá %(course)s"

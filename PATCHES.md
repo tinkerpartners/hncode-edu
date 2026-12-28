@@ -978,6 +978,29 @@ cohort, rather than restarting at rank one.
   No migration, dependency, scoring or permission changes. Actual iPhone Safari
   keyboard, pinch zoom and touch scrolling remain device acceptance checks.
 
+## 34a. Exam library: menu styles, mock exam tabs, marks in place
+
+**Files:** `judge/views/exam_library.py`, `judge/admin/exam_library.py`,
+`judge/utils/exam_library.py`, `templates/exam_library/`, `templates/contest/list.html`
+(`contest_list_tabs` block), `mock-list.html`, `resources/exam-library.css`,
+`resources/exam-library-marks.js`, `locale/vi/LC_MESSAGES/django.po`
+
+- `base.scss` makes every `<nav>` sticky above the page. `.exam-library nav` switches that
+  off for the whole library, so a new `<nav>` there needs nothing more.
+- Mock contests are created already over (`mock_configuration_error` insists on it). The
+  mock list therefore has no Ongoing / Upcoming / Past tabs; old `?tab=` links show all.
+- A mock exam closes when its source lesson or contest changes. The paper admin marks it
+  "Cần đồng bộ" and can filter by it.
+- Papers of a divided exam that match no division are listed under the division cards.
+- Under a year heading of a division, `short_paper_title` drops the exam, year and division
+  from the title. The paper page, search results and mock list keep the full title.
+  A section of several divisions keeps their names, and a title whose year does not stand
+  on its own, such as "(2024)", is kept whole.
+- Up to 600px the division, tab and filter rows are one line each; the first two scroll
+  sideways and `exam-library-filters.js` brings the current item into view.
+
+**Conflict risk:** low; `templates/contest/list.html` only gains a block around the tabs.
+
 ## 35. Course list: exam tag bar and the admins' arranged order
 
 **Files:** `judge/models/course.py` (`CourseTag.is_listed`, `Course.featured_order`,
@@ -999,13 +1022,18 @@ Changes what patches 11 and 12 built:
 - A student's card links to `course_continue`, which redirects to the lesson chosen by
   `pick_resume_lesson()` (`judge/utils/course_resume.py`); the course page shows the same lesson.
   `CourseMiddleware` stores it in `CourseVisit.last_lesson`: a view that opens a lesson, or
-  something in it, sets `request.course_lesson_id`.
+  something in it, sets `request.course_lesson_id`. The page of a sectioned Quiz is outside
+  `/course/` and records the visit itself (`quiz_paper.intro`).
+- A quiz the student can no longer take (attempts used, or closed) counts as done for that
+  choice only: `settled_lesson_quizzes()` in `judge/utils/quiz_rules.py`. It ignores the
+  score, so the button does not give away a hidden result. Keep passing `viewer` to
+  `bulk_calculate_lessons_progress` in `get_student_lessons_progress`.
 - Arrange mode (`?sort=1`, superuser or `judge.order_courses`, not `change_course`)
   lists up to `MAX_SORTED_COURSES` (500) on one page and warns when more exist.
   Saving renumbers in steps of 10; under a division filter `merge_order` only swaps the
   courses on screen.
 - My Courses has its own Arrange mode for every member, and a hide button. Both are stored on
-  the enrolment (`CourseRole.is_hidden_in_list`, `list_position`, migration `0311`) by
+  the enrolment (`CourseRole.is_hidden_in_list`, `list_position`, migration `0313`) by
   `judge/utils/course_my_list.py` and only change `?tab=my`; access, grades and other lists
   never read them. Leaving a course deletes them, so joining again shows it. Courses joined
   since the last save come first.

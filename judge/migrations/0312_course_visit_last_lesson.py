@@ -3,7 +3,7 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-    dependencies = [("judge", "0309_strict_counter_reset_event")]
+    dependencies = [("judge", "0311_strict_counter_reset_event")]
 
     operations = [
         migrations.AddField(
