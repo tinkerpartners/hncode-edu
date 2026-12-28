@@ -237,7 +237,12 @@ class CourseMiddleware(object):
             and response.status_code == 200
             and response.headers.get("Content-Type", "").startswith("text/html")
         ):
-            CourseVisit.record(request.profile.pk, request.course.pk)
+            CourseVisit.record(
+                request.profile.pk,
+                request.course.pk,
+                # Set by the views that open a lesson or one of its problems.
+                getattr(request, "course_lesson_id", None),
+            )
         return response
 
 

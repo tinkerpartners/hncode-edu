@@ -1,7 +1,7 @@
 {% extends "course/base.html" %}
 
 {% block two_col_media %}
-  <link rel="stylesheet" href="{{ static('course.css') }}?v=20261201a">
+  <link rel="stylesheet" href="{{ static('course.css') }}?v=20261228b">
 {% endblock %}
 
 {% block js_media %}
@@ -28,11 +28,23 @@
           {% endfor %}
         ];
 
-      // Update JSON textarea from current data
-        function updateJsonTextarea() {
-          var jsonData = currentPrereqs.map(function(p) {
+      // Lesson orders on this page. The JSON editor refers to lessons by order,
+      // so the server refuses its rows once the lessons have been rearranged.
+        var seenOrders = {
+          {% for lesson in lessons %}
+            "{{ lesson.id }}": {{ lesson.order }}{% if not loop.last %},{% endif %}
+          {% endfor %}
+        };
+
+        function currentRows() {
+          return currentPrereqs.map(function(p) {
             return [p.source, p.target, p.percentage];
           });
+        }
+
+      // Update JSON textarea from current data
+        function updateJsonTextarea() {
+          var jsonData = currentRows();
         // Format as compact single-line per item: [[0, 1, 70], [1, 2, 60]]
           var formatted = '[\n' + jsonData.map(function(item) {
             return '  ' + JSON.stringify(item);
@@ -100,6 +112,8 @@
           var formData = {
             'action': 'bulk_update_prereqs',
             'prerequisites_json': JSON.stringify(result.data),
+            'seen_orders': JSON.stringify(seenOrders),
+            'seen_prerequisites': JSON.stringify(currentRows()),
             'csrfmiddlewaretoken': $('input[name=csrfmiddlewaretoken]').val()
           };
 
@@ -225,13 +239,15 @@
           $('#save-all-btn').toggle(hasNewRows);
         }
 
+        function selectedOrder($row, selector) {
+          return parseInt($row.find(selector + ' option:selected').data('order'));
+        }
+
       // Validate all new rows
         function validateNewRows() {
           var hasError = false;
           $('.new-prereq-row').each(function() {
-            var source = parseInt($(this).find('.new-source-order').val());
-            var target = parseInt($(this).find('.new-target-order').val());
-            if (source >= target) {
+            if (selectedOrder($(this), '.new-source-lesson') >= selectedOrder($(this), '.new-target-lesson')) {
               hasError = true;
             }
           });
@@ -246,19 +262,20 @@
         }
 
       // Validate on select change
-        $(document).on('change', '.new-source-order, .new-target-order', validateNewRows);
+        $(document).on('change', '.new-source-lesson, .new-target-lesson', validateNewRows);
 
-      // Save all new rows
+      // Save the new rows only, by lesson ID: this page may be older than the
+      // current lesson order, or than prerequisites added by someone else.
         $('#save-all-btn').on('click', function() {
           var newPrereqs = [];
           var hasError = false;
 
           $('.new-prereq-row').each(function() {
-            var source = parseInt($(this).find('.new-source-order').val());
-            var target = parseInt($(this).find('.new-target-order').val());
+            var source = parseInt($(this).find('.new-source-lesson').val());
+            var target = parseInt($(this).find('.new-target-lesson').val());
             var pct = parseFloat($(this).find('.new-percentage').val());
 
-            if (source >= target) {
+            if (selectedOrder($(this), '.new-source-lesson') >= selectedOrder($(this), '.new-target-lesson')) {
               hasError = true;
               return;
             }
@@ -274,14 +291,9 @@
             return;
           }
 
-        // Get existing prerequisites and merge with new ones
-          var allPrereqs = currentPrereqs.map(function(p) {
-            return [p.source, p.target, p.percentage];
-          }).concat(newPrereqs);
-
           var formData = {
-            'action': 'bulk_update_prereqs',
-            'prerequisites_json': JSON.stringify(allPrereqs),
+            'action': 'add_prereqs',
+            'prerequisites_json': JSON.stringify(newPrereqs),
             'csrfmiddlewaretoken': $('input[name=csrfmiddlewaretoken]').val()
           };
 
@@ -308,13 +320,32 @@
 
         if ($list.length === 0) return;
 
+        var savedItems = $list.children('.sortable-item').toArray();
+        var fadeTimer;
+
+        function renumber() {
+          $list.find('.sortable-item').each(function(index) {
+            $(this).find('.item-order').text((index + 1) + '.');
+          });
+        }
+
+        // The server kept the old order, so the list goes back to it. The text
+        // can contain lesson titles: never insert it as HTML.
+        function showError(message) {
+          $list.append(savedItems);
+          renumber();
+          $status.html('<i class="fa fa-exclamation-triangle"></i> ')
+            .append(document.createTextNode(message)).addClass('error');
+        }
+
         $list.sortable({
           handle: '.drag-handle',
           update: function() {
-          // Update visual order numbers
-            $list.find('.sortable-item').each(function(index) {
-              $(this).find('.item-order').text((index + 1) + '.');
-            });
+            // One save at a time: a second drag could finish before the first.
+            $list.sortable('disable');
+            clearTimeout(fadeTimer);
+            renumber();
+            var newItems = $list.children('.sortable-item').toArray();
 
           // Collect new order
             var orderData = [];
@@ -323,7 +354,7 @@
             });
 
           // Save to server
-            $status.html('<i class="fa fa-spinner fa-spin"></i> {{ _("Saving...") }}').removeClass('success error').show();
+            $status.html('<i class="fa fa-spinner fa-spin"></i> {{ _("Saving...") }}').removeClass('success error').stop(true, true).show();
 
             $.post('', {
               'action': 'reorder_lessons',
@@ -331,15 +362,18 @@
               'csrfmiddlewaretoken': $('input[name=csrfmiddlewaretoken]').val()
             }, function(response) {
               if (response.success) {
+                savedItems = newItems;
                 $status.html('<i class="fa fa-check"></i> {{ _("Saved") }}').addClass('success');
-                setTimeout(function() {
+                fadeTimer = setTimeout(function() {
                   $status.fadeOut();
                 }, 2000);
               } else {
-                $status.html('<i class="fa fa-exclamation-triangle"></i> ' + response.error).addClass('error');
+                showError(response.error);
               }
             }).fail(function() {
-              $status.html('<i class="fa fa-exclamation-triangle"></i> {{ _("Error saving") }}').addClass('error');
+              showError({{ _("Error saving")|tojson }});
+            }).always(function() {
+              $list.sortable('enable');
             });
           }
         });
@@ -434,17 +468,17 @@
         <template id="new-row-template">
           <tr class="new-prereq-row add-row">
             <td>
-              <select class="new-source-order">
+              <select class="new-source-lesson">
                 {% for lesson in lessons %}
-                  <option value="{{ lesson.order }}">{{ lesson.order }}. {{ lesson.title }}</option>
+                  <option value="{{ lesson.id }}" data-order="{{ lesson.order }}">{{ lesson.order }}. {{ lesson.title }}</option>
                 {% endfor %}
               </select>
             </td>
             <td class="prereq-arrow"><i class="fa fa-arrow-right"></i></td>
             <td>
-              <select class="new-target-order">
+              <select class="new-target-lesson">
                 {% for lesson in lessons %}
-                  <option value="{{ lesson.order }}" {% if loop.index > 1 %}selected{% endif %}>{{ lesson.order }}. {{ lesson.title }}</option>
+                  <option value="{{ lesson.id }}" data-order="{{ lesson.order }}" {% if loop.index > 1 %}selected{% endif %}>{{ lesson.order }}. {{ lesson.title }}</option>
                 {% endfor %}
               </select>
             </td>

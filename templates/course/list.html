@@ -1,7 +1,7 @@
 {% extends "three-column-content.html" %}
 
 {% block three_col_media %}
-  <link rel="stylesheet" href="{{ static('course.css') }}?v=20261201a">
+  <link rel="stylesheet" href="{{ static('course.css') }}?v=20261228b">
   {% include "course/card-actions-style.html" %}
 {% endblock %}
 
@@ -43,21 +43,56 @@
 {% endblock %}
 
 {% block middle_content %}
-  <div class="course-list-page">
+  <div class="course-list-page{% if compact %} is-compact{% endif %}">
     {% include "messages.html" %}
+    {# One row on wide screens: exams on the left, list tools on the right. #}
+    <div class="course-list-head{% if not show_hidden %} is-one-row{% endif %}">
     {% include "course/tag_bar.html" %}
+    {% if courses or my_list %}
+      <div class="course-list-toolbar">
+        {% if show_hidden %}
+          <h3 class="course-list-toolbar-title">{{ _('Hidden courses') }}</h3>
+          <a href="{{ url('course_list') }}?tab=my" class="course-tool">
+            <i class="fa fa-arrow-left" aria-hidden="true"></i> {{ _('Back to My Courses') }}
+          </a>
+        {% elif my_list and not sorting %}
+          {% if hidden_count %}
+            <a href="{{ url('course_list') }}?tab=my&amp;hidden=1" class="course-tool">
+              <i class="far fa-eye-slash" aria-hidden="true"></i> {{ _('Hidden courses') }}
+              <span class="course-chip-count">{{ hidden_count }}</span>
+            </a>
+          {% endif %}
+          {% if can_sort %}
+            {# Wide screens have it in the Search box, which phones put below the list. #}
+            <a href="{{ sort_url }}" class="course-tool course-tool--narrow">
+              <i class="fa fa-sort-amount-down" aria-hidden="true"></i> {{ _('Arrange') }}
+            </a>
+          {% endif %}
+        {% endif %}
+        {% if courses %}
+          <button type="button" class="course-tool" data-course-compact data-reload="{{ compact_reload_url }}"
+                  aria-pressed="{{ 'true' if compact else 'false' }}" title="{{ _('Small cards without cover images. Remembered on this device.') }}">
+            <i class="fa fa-compress-alt" aria-hidden="true"></i> {{ _('Compact') }}
+          </button>
+        {% endif %}
+      </div>
+    {% endif %}
+    </div>
     {% if sorting and courses %}
-      <form class="course-sort-form" method="post" action="{{ url('course_list_order') }}" data-course-sort-form>
+      <form class="course-sort-form" method="post" action="{{ url('course_my_order') if my_list else url('course_list_order') }}" data-course-sort-form>
         {% csrf_token %}
         <input type="hidden" name="next" value="{{ url('course_list') }}{{ unsorted_url }}">
         {% if sort_exam %}<input type="hidden" name="exam" value="{{ sort_exam.slug }}">{% endif %}
         <p class="course-sort-hint">
-          {% if sort_exam %}
+          {% if my_list %}
+            {{ _('Arranging your own list. Only you see this order.') }}
+          {% elif sort_exam %}
             {{ _('Arranging the order inside %(exam)s.', exam=sort_exam.name) }}
           {% else %}
             {{ _('Arranging the shared order of the course lists.') }}
           {% endif %}
-          {{ _('Drag a card, type its position, or focus the handle and use the arrow keys.') }}
+          <span class="course-sort-hint-mouse">{{ _('Drag a card, type its position, or focus the handle and use the arrow keys.') }}</span>
+          <span class="course-sort-hint-touch">{{ _('Use the up and down buttons on a card, or type its position.') }}</span>
         </p>
         {% if sort_total %}
           <p class="course-sort-hint course-sort-limit" role="note">
@@ -67,6 +102,10 @@
         {% endif %}
         <div class="course-sort-actions">
           <button type="submit" class="action-btn">{{ _('Save order') }}</button>
+          {% if my_list %}
+            <button type="submit" name="action" value="reset" class="action-btn background-white"
+                    data-confirm="{{ _('Put your whole My Courses list back to newest first? This clears the order of all your courses, including hidden ones and ones not shown here.') }}">{{ _('Newest first') }}</button>
+          {% endif %}
           <a href="{{ unsorted_url }}" class="action-btn background-white">{{ _('Cancel') }}</a>
         </div>
         <p class="course-sort-status" aria-live="polite" data-course-sort-status></p>
@@ -80,11 +119,21 @@
           <div class="course-item" data-course-id="{{ course.id }}"{% if sorting %} draggable="true"{% endif %}>
             {% if sorting %}
               <div class="course-sort-controls">
-                <button type="button" class="course-sort-handle" data-course-sort-handle
-                        aria-label="{{ _('Move %(course)s: use the arrow keys', course=course.name) }}"
-                        title="{{ _('Drag, or use the arrow keys') }}">
-                  <i class="fa fa-grip-vertical" aria-hidden="true"></i>
-                </button>
+                <span class="course-sort-buttons">
+                  <button type="button" class="course-sort-handle" data-course-sort-handle
+                          aria-label="{{ _('Move %(course)s: use the arrow keys', course=course.name) }}"
+                          title="{{ _('Drag, or use the arrow keys') }}">
+                    <i class="fa fa-grip-vertical" aria-hidden="true"></i>
+                  </button>
+                  <button type="button" class="course-sort-move" data-course-sort-move="-1"
+                          aria-label="{{ _('Move %(course)s up', course=course.name) }}">
+                    <i class="fa fa-arrow-up" aria-hidden="true"></i>
+                  </button>
+                  <button type="button" class="course-sort-move" data-course-sort-move="1"
+                          aria-label="{{ _('Move %(course)s down', course=course.name) }}">
+                    <i class="fa fa-arrow-down" aria-hidden="true"></i>
+                  </button>
+                </span>
                 <label class="course-sort-position">
                   <span>{{ _('No.') }}</span>
                   <input type="number" min="1" max="{{ courses|length }}" value="{{ loop.index }}" data-course-sort-position>
@@ -157,9 +206,16 @@
                 {% else %}
                   {% include "course/card-status.html" %}
                 {% endif %}
-                <a href="{{ url('course_detail', course.slug) }}" class="course-card-open" aria-label="{{ _('Open %(course)s', course=course.name) }}">
-                  {{ _('Go to course') }} <i class="fa fa-arrow-right" aria-hidden="true"></i>
-                </a>
+                {% if progress and progress['percentage'] < 100 %}
+                  {% set resume_label = _('Continue learning') if progress['achieved_points'] or course.id in started_course_ids else _('Start learning') %}
+                  <a href="{{ url('course_continue', course.slug) }}" class="course-card-open" aria-label="{{ resume_label }}: {{ course.name }}">
+                    {{ resume_label }} <i class="fa fa-arrow-right" aria-hidden="true"></i>
+                  </a>
+                {% else %}
+                  <a href="{{ url('course_detail', course.slug) }}" class="course-card-open" aria-label="{{ _('Open %(course)s', course=course.name) }}">
+                    {{ _('Go to course') }} <i class="fa fa-arrow-right" aria-hidden="true"></i>
+                  </a>
+                {% endif %}
               </div>
             </div>
           </div>
@@ -180,6 +236,14 @@
           <h3>{{ _('No saved courses yet') }}</h3>
           <p>{{ _('Use the bookmark icon on a course to save it here.') }}</p>
           <a href="{{ url('course_list') }}?tab=all">{{ _('Explore courses') }}</a>
+        {% elif show_hidden and not (hidden_count and (search_query or role_filter or selected_tag_slugs)) %}
+          <h3>{{ _('No hidden courses') }}</h3>
+        {% elif my_list and (search_query or role_filter or selected_tag_slugs) %}
+          <h3>{{ _('No matching courses') }}</h3>
+          {% if hidden_count and not show_hidden %}<p>{{ _('Hidden courses are not searched here.') }}</p>{% endif %}
+        {% elif my_list and hidden_count %}
+          <h3>{{ _('All your courses are hidden') }}</h3>
+          <a href="{{ url('course_list') }}?tab=my&amp;hidden=1">{{ _('Hidden courses') }}</a>
         {% elif current_tab == 'my' %}
           <h3>{{ _('No courses enrolled') }}</h3>
           <p>{{ _('You are not enrolled in any courses yet. Browse available courses and join to start learning!') }}</p>
@@ -194,5 +258,5 @@
     {% endif %}
     </div>
   </div>
-  <script src="{{ static('course-list.js') }}?v=20261201a"></script>
+  <script src="{{ static('course-list.js') }}?v=20261228a"></script>
 {% endblock %}

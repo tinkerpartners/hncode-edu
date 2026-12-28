@@ -1,4 +1,6 @@
 const assert = require('node:assert/strict');
+const {readFileSync} = require('node:fs');
+const path = require('node:path');
 const {test} = require('node:test');
 const vm = require('node:vm');
 const {sourceFunction} = require('./helpers/source.cjs');
@@ -10,6 +12,113 @@ function deferred() {
     return {promise, resolve, reject};
 }
 const flush = () => new Promise(resolve => setImmediate(resolve));
+
+test('Run uses the current token for an account-bound IDE form', () => {
+    const input = {value: 'rendered-token', form: {elements: {ide_profile: {value: '3'}}}};
+    let cookie = 'renewed-token';
+    const context = vm.createContext({
+        document: {querySelector: () => input},
+        $: {cookie: () => cookie},
+    });
+    vm.runInContext(functionSource('csrfToken'), context);
+    assert.equal(context.csrfToken(), 'renewed-token');
+    cookie = undefined;
+    assert.equal(context.csrfToken(), 'rendered-token');
+    cookie = 'renewed-token';
+    delete input.form.elements.ide_profile;
+    assert.equal(context.csrfToken(), 'rendered-token');
+});
+
+test('submit forms renew their token only when bound to an account', () => {
+    let cookie = 'renewed-token';
+    const context = vm.createContext({$: {cookie: () => cookie}});
+    vm.runInContext(sourceFunction('templates/problem/submit-form-media-js.html', 'refreshSubmitToken'), context);
+    const form = bound => ({elements: {
+        csrfmiddlewaretoken: {value: 'rendered-token'}, ...(bound && {ide_profile: {value: '3'}}),
+    }});
+    const refreshed = target => {
+        context.refreshSubmitToken(target);
+        return target.elements.csrfmiddlewaretoken.value;
+    };
+    assert.equal(refreshed(form(true)), 'renewed-token');
+    assert.equal(refreshed(form(false)), 'rendered-token');
+    cookie = undefined;
+    assert.equal(refreshed(form(true)), 'rendered-token');
+});
+
+// The page's own submit handler, run against a stub page.
+function submitPage({isAsync = false, files = []} = {}) {
+    const file = 'templates/problem/submit-form-media-js.html';
+    const source = readFileSync(path.join(__dirname, '../..', file), 'utf8');
+    const body = source.match(/\$\('#problem_submit'\)\.submit\((function \(event\) \{[^]*?^ {6}\})\);/m)[1];
+    const token = {value: 'rendered-token'};
+    const form = {elements: {csrfmiddlewaretoken: token, ide_profile: {value: '3'}}};
+    const button = {disabled: false}, sent = [], requests = [], alerts = [];
+    const nodes = {
+        '#id_source': {val: () => 'code'},
+        '#id_source_file': [{files}],
+        '#problem_submit': {attr: () => isAsync ? '1' : undefined},
+        '#problem_submit input[name=csrfmiddlewaretoken]': {val: () => token.value},
+        '#problem_submit input[name=ide_profile]': {val: () => '3'},
+        '#submit-button': {
+            prop(_name, value) { button.disabled = value; return this; }, val() { return this; },
+        },
+    };
+    const $ = selector => nodes[selector];
+    $.cookie = () => 'renewed-token';
+    $.ajax = options => requests.push(options);
+    const context = vm.createContext({
+        $, window: {HNSubmit: {}}, alert: message => alerts.push(message),
+        isOutputLanguage: () => files.length > 0, hnSendForm: () => sent.push(token.value),
+    });
+    vm.runInContext(sourceFunction(file, 'refreshSubmitToken'), context);
+    const handler = vm.runInContext(`(${body})`, context);
+    let prevented = false;
+    handler.call(form, {preventDefault() { prevented = true; }});
+    return {token, button, sent, requests, alerts, prevented};
+}
+
+test('submitting either form renews its token first', () => {
+    const plain = submitPage();
+    assert.equal(plain.token.value, 'renewed-token');
+    assert.equal(plain.prevented, false);
+    const async = submitPage({isAsync: true});
+    assert.deepEqual(async.sent, ['renewed-token']);
+    assert.equal(async.prevented, true);
+});
+
+test('a direct upload names the account and a refusal leaves the form usable', async () => {
+    const page = submitPage({files: [{name: 'output.zip', size: 11 * 1024 * 1024}]});
+    await flush();
+    const [request] = page.requests;
+    assert.equal(request.url, '/submission/upload-config');
+    assert.equal(request.headers['X-CSRFToken'], 'renewed-token');
+    assert.equal(JSON.parse(request.data).ide_profile, '3');
+    assert.equal(page.button.disabled, true);
+    request.error({status: 409, responseJSON: {error: 'Another account'}});
+    assert.equal(page.button.disabled, false);
+    assert.deepEqual(page.alerts, ['Another account']);
+    assert.deepEqual(page.sent, []);
+});
+
+test('async Submit replaces an old token only on account-bound IDE forms', async () => {
+    const bodies = [];
+    const context = vm.createContext({
+        FormData: class extends Map { constructor(form) { super(form.fields); } },
+        window: {
+            jQuery: {cookie: () => 'renewed-token'},
+            fetch: async (_url, options) => { bodies.push(options.body); return {ok: false}; },
+        },
+        readJson: async () => ({error: 'refused'}),
+    });
+    vm.runInContext(sourceFunction('resources/submit-tracker.js', 'submit'), context);
+    const form = {action: '/submit', fields: [['csrfmiddlewaretoken', 'rendered-token']]};
+    await context.submit({...form, fields: [...form.fields, ['ide_profile', '3']]});
+    await context.submit(form);
+    assert.equal(bodies[0].get('csrfmiddlewaretoken'), 'renewed-token');
+    assert.equal(bodies[0].get('ide_profile'), '3');
+    assert.equal(bodies[1].get('csrfmiddlewaretoken'), 'rendered-token');
+});
 
 function ide() {
     const requests = [], renders = [], errors = [], timers = new Map();
@@ -56,7 +165,7 @@ function ide() {
         swapLanguages() {}, loadCases() {}, loadIo() {}, renderRecent() {},
     });
     for (const name of ['isCurrentRun', 'invalidateRun', 'pollRun', 'runCode', 'casesKey', 'ioKey',
-        'readProblemConfig', 'applyProblemConfig', 'replaceInner', 'closeSubmissionDetails', 'switchTo']) {
+        'readProblemConfig', 'applyProblemConfig', 'replaceInner', 'closeSubmissionDetails', 'isOtherAccount', 'showSubmitError', 'switchTo']) {
         vm.runInContext(functionSource(name), context);
     }
     function reply(request, payload) {
@@ -174,6 +283,77 @@ test('in-place IDE navigation applies only the latest requested problem', async 
     h.requests[0].resolve({ok: true, text: () => Promise.resolve(JSON.stringify({problem: 'first', draftScope: 'user:1:first'}))});
     assert.equal(await first, false);
     assert.equal(h.cfg.problem, 'second');
+});
+
+test('in-place IDE navigation refuses a page rendered for another account', async () => {
+    const h = ide();
+    const form = profile => ({elements: {ide_profile: {value: profile}}});
+    const notice = {textContent: '', nodes: [], appendChild(node) { this.nodes.push(node); }}, opened = [];
+    const page = profile => class {
+        parseFromString(html) {
+            return {
+                title: html, querySelector: () => null,
+                getElementById: id => id === 'hn-ide' ? {getAttribute: () => html}
+                    : id === 'problem_submit' ? {...form(profile), getAttribute: () => '/submit'} : null,
+            };
+        }
+    };
+    h.cfg.problem = 'first'; h.cfg.draftScope = 'user:1:first';
+    h.context.T.otherAccount = 'sign in again';
+    h.context.el = (tag, attrs) => ({tag, ...attrs});
+    h.context.showConsoleTab = tab => opened.push(tab);
+    h.context.$id = id => id === 'problem_submit' ? {...form('1'), setAttribute() {}}
+        : id === 'ide-submit-error' ? notice : null;
+
+    h.context.DOMParser = page('2');
+    const refused = h.context.switchTo('/second');
+    h.requests[0].resolve({ok: true, text: () => Promise.resolve(JSON.stringify({problem: 'second', draftScope: 'user:2:second'}))});
+    await assert.rejects(refused, {message: 'another account', notice: 'sign in again'});
+    assert.equal(h.cfg.problem, 'first');
+    assert.equal(h.cfg.draftScope, 'user:1:first');
+    // The element the shared submit JS empties before every submit.
+    assert.deepEqual(notice.nodes, [{
+        tag: 'div', id: 'submit-form-error', className: 'hn-form-error', role: 'alert', text: 'sign in again',
+    }]);
+    assert.deepEqual(opened, ['submit']);
+
+    h.context.DOMParser = page('1');
+    const allowed = h.context.switchTo('/second');
+    h.requests[1].resolve({ok: true, text: () => Promise.resolve(JSON.stringify({problem: 'second', draftScope: 'user:1:second'}))});
+    assert.equal(await allowed, true);
+    assert.equal(h.cfg.problem, 'second');
+});
+
+test('problem status is not refreshed from a page rendered for another account', async () => {
+    const chip = {
+        dataset: {problem: 'a', state: 'new'}, title: 'mine',
+        classList: {toggle() {}}, setAttribute() {},
+    };
+    const form = profile => ({elements: {ide_profile: {value: profile}}});
+    const theirs = {dataset: {problem: 'a', state: 'ok'}, title: 'fetched', getAttribute: () => ''};
+    let profile = '2';
+    const context = vm.createContext({
+        detailId: null, navigationResults: {}, navigationRefresh: 0,
+        $id: id => id === 'problem_submit' ? form('1') : {querySelectorAll: () => [chip]},
+        window: {location: {href: '/ide'}, fetch: async () => ({ok: true, text: async () => ''})},
+        DOMParser: class {
+            parseFromString() {
+                return {getElementById: () => form(profile), querySelectorAll: () => [theirs]};
+            }
+        },
+    });
+    for (const name of ['isOtherAccount', 'updateProblemNavigation']) {
+        vm.runInContext(functionSource(name), context);
+    }
+    context.updateProblemNavigation({graded: true, id: 1});
+    await flush();
+    assert.equal(chip.title, 'mine');
+    assert.equal(chip.dataset.state, 'new');
+    profile = '1';
+    context.updateProblemNavigation({graded: true, id: 2});
+    await flush();
+    assert.equal(chip.title, 'fetched');
+    assert.equal(chip.dataset.state, 'ok');
 });
 
 test('a stale IDE switch failure cannot trigger fallback navigation over a newer switch', async () => {

@@ -942,9 +942,25 @@ cohort, rather than restarting at rank one.
   proctored-session gate. This deliberately expands the old strict-only IDE route.
 - Submit uses Any judge by default, including for editors; the selector is hidden while
   server validation remains for existing callers.
+- The IDE form carries `ide_profile`, the account it was rendered for. Run and Submit use
+  the current CSRF cookie, so signing in again in another tab does not break an open IDE;
+  the server answers 409 when `ide_profile` is not the signed-in account. The in-place
+  switch and the problem-status refresh ignore pages rendered for another account. Never
+  use the renewed token without sending `ide_profile`.
+- The submit forms on the problem page and the separate submit page carry the same
+  `ide_profile` field and also renew their token when submitting, including before a
+  direct upload asks for its address. That request names the account too, so a mismatch is
+  refused before the upload. The separate page gets the refusal as a normal page
+  (`submit-refused.html`) that says where the draft is and links back to the problem, in the
+  contest the form was rendered in (`submit_contest`).
 - In-place switches invalidate pending Run creation/polls. Only the latest problem switch
   may update the page or URL. Custom cases and I/O preferences include the user's draft
   scope; old unscoped keys are not imported on shared computers.
+- The Strict event and heartbeat requests carry the same account as `profile` (from the
+  strict config). For another account the server records nothing and answers
+  `other_account`; the page stays armed and keeps beating. The submit gate still needs a
+  recent fullscreen beat from the participant's own account. A request without `profile`
+  is handled as before.
 - Keep the original menu. The compact left rail, logo alignment and dark page/editor styles
   are global to both deployed sites using this branch; QA both sites before deployment.
 - Ordinal styles belong to the shared table stylesheet, including contest problem tables.
@@ -1013,16 +1029,39 @@ cohort, rather than restarting at rank one.
 Changes what patches 11 and 12 built:
 - `CourseList.get_queryset` filters by every `?tag=` and orders the Featured / All /
   Join tabs by `featured_order` (0 = unnumbered, last, by name), or by the chosen
-  exam's `CourseTagOrder` rows. My Courses stays newest first. Upstream ordered by
+  exam's `CourseTagOrder` rows. My Courses uses each member's own order. Upstream ordered by
   `-id`; do not put it back for those three tabs.
 - Cards no longer show `about` or tags. The bar shows only exam chips; other chosen
   tags (divisions, old `region-` links) appear as removable filter chips under it.
   Featured with nothing chosen rotates through the exams every 5 s
   (`FEATURED_AUTOPLAY_MS`, swaps `[data-course-results]` in place).
+- A student's card links to `course_continue`, which redirects to the lesson chosen by
+  `pick_resume_lesson()` (`judge/utils/course_resume.py`); the course page shows the same lesson.
+  `CourseMiddleware` stores it in `CourseVisit.last_lesson`: a view that opens a lesson, or
+  something in it, sets `request.course_lesson_id`. The page of a sectioned Quiz is outside
+  `/course/` and records the visit itself (`quiz_paper.intro`).
+- A quiz the student can no longer take (attempts used, or closed) counts as done for that
+  choice only: `settled_lesson_quizzes()` in `judge/utils/quiz_rules.py`. It ignores the
+  score, so the button does not give away a hidden result. Keep passing `viewer` to
+  `bulk_calculate_lessons_progress` in `get_student_lessons_progress`.
 - Arrange mode (`?sort=1`, superuser or `judge.order_courses`, not `change_course`)
   lists up to `MAX_SORTED_COURSES` (500) on one page and warns when more exist.
-  Saving renumbers in steps of 10; under a division filter `_merge` only swaps the
+  Saving renumbers in steps of 10; under a division filter `merge_order` only swaps the
   courses on screen.
+- My Courses has its own Arrange mode for every member, and a hide button. Both are stored on
+  the enrolment (`CourseRole.is_hidden_in_list`, `list_position`, migration `0313`) by
+  `judge/utils/course_my_list.py` and only change `?tab=my`; access, grades and other lists
+  never read them. Leaving a course deletes them, so joining again shows it. Courses joined
+  since the last save come first. Code that changes a role saves only `role`, so it cannot
+  put back an older arrangement.
+- Arrange mode has up and down buttons on each card, because touch screens cannot drag.
+- Hiding is separate from the bookmark: students bookmark courses they are studying, and those
+  must not disappear.
+- Small cards are a cookie (`course_list_compact`), not `localStorage`: the server needs it to
+  put 24 instead of 9 courses on a page. A page past the end shows the last page.
+- The Search box is beside the list from 800px up and below it on narrower screens, so My
+  Courses has two Arrange links and shows one: an icon there, or a button above the list.
+- The group course list skips `CourseList.get()`, so none of these three apply there.
 
 **Traps:**
 - `CourseTagOrder` is a plain model, not a `through` for `Course.tags`: admin
@@ -1034,6 +1073,34 @@ Changes what patches 11 and 12 built:
   `course.scss` must have `CHIP_COLORS` entries.
 
 **Conflict risk:** medium in `judge/views/course.py` (`CourseList`) and `course.scss`.
+
+## 36. Lesson order and the lesson editor
+
+**Files:** `judge/utils/course_prerequisites.py` (`reorder_lessons`), `judge/signals/course.py`,
+`judge/views/course.py` (`EditCourseLessonsView`, `EditCourseLessonsViewNewWindow`),
+`templates/course/edit_lesson.html`, `edit_lesson_new_window.html`,
+`resources/widgets/sortable_formset.js`
+
+- `CourseLessonPrerequisite` refers to lessons by `order`. Upstream renumbers lessons without
+  touching it, so a prerequisite jumps to whichever lesson takes the number. Renumber only
+  through `reorder_lessons()`: it moves prerequisites with their lessons in one transaction,
+  drops ones that point at deleted lessons, and refuses an order that puts a lesson before one
+  it requires. Deleting a lesson deletes its prerequisites (`judge/signals/course.py`), since a
+  new lesson can take its order. The lesson editor ignores its hidden `order` field, because
+  the lessons may have been rearranged since the page was opened.
+- The Prerequisites tab adds rows by lesson ID (`add_prereqs`) and sends only the new ones.
+  The JSON editor still works with orders and replaces everything, so it also posts the lesson
+  orders and prerequisites its page was showing, and `replace_prerequisites()` refuses the save
+  if either has changed. Upstream posts the whole table by order, then deletes and recreates it
+  outside a transaction. Every action that changes prerequisites takes the course lock first.
+  Upstream's unused `add_prereq` action is removed.
+- `CourseDetail` clears `needs_progress_recalculation` before computing the unlock states, and
+  sets it again if that fails. Upstream clears it afterwards, losing a change made meanwhile.
+- The lesson editor validates the lesson, its problems and its quizzes before writing any of
+  them. Upstream saved the lesson, skipped an invalid problem or quiz formset and redirected
+  as if all was saved. An invalid page now comes back with the typed values and the errors.
+
+**Conflict risk:** medium in `judge/views/course.py`.
 
 ## Not patches (recorded so they are not "fixed" again)
 

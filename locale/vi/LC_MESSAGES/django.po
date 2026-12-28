@@ -9565,6 +9565,37 @@ msgstr "Đã lưu"
 msgid "Error saving"
 msgstr "Lỗi lưu dữ liệu"
 
+msgid "The lesson list has changed. Reload the page and try again."
+msgstr "Danh sách bài học đã thay đổi. Hãy tải lại trang rồi thử lại."
+
+#, python-format
+msgid ""
+"Not saved: \"%(target)s\" requires \"%(source)s\", so it must come after it. "
+"Change that prerequisite first."
+msgstr ""
+"Chưa lưu: bài \"%(target)s\" yêu cầu học \"%(source)s\" trước nên phải đứng sau "
+"bài đó. Hãy sửa điều kiện mở khóa trước."
+
+msgid "The prerequisites have changed. Reload the page and try again."
+msgstr "Điều kiện mở khóa đã thay đổi. Hãy tải lại trang rồi thử lại."
+
+#, python-format
+msgid "Item %(num)s: this course has no lesson with order %(lesson)s."
+msgstr "Mục %(num)s: khóa học không có bài nào ở thứ tự %(lesson)s."
+
+#, python-format
+msgid ""
+"Not saved: \"%(target)s\" already requires \"%(source)s\" (item %(num)s). "
+"Remove that row and save again. To change the percentage, reload the page and "
+"edit it in the table."
+msgstr ""
+"Chưa lưu: bài \"%(target)s\" đã yêu cầu học \"%(source)s\" trước (mục "
+"%(num)s). Hãy xóa dòng đó rồi lưu lại. Muốn đổi phần trăm, hãy tải lại trang "
+"rồi sửa trong bảng."
+
+msgid "Nothing was saved. Please fix the errors below."
+msgstr "Chưa lưu thay đổi nào. Vui lòng sửa các lỗi bên dưới."
+
 #: templates/course/contest_list.html:143 templates/course/edit_lesson.html:511
 msgid "p"
 msgstr "p"
@@ -16098,6 +16129,21 @@ msgstr "Mất kết nối. Kiểm tra mạng rồi thử lại."
 msgid "Your session has expired. Log in again (your code is kept here)."
 msgstr "Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại (mã của bạn vẫn được giữ ở đây)."
 
+msgid "This page was opened with another account. Sign in again with the original account; your code is kept."
+msgstr "Trang này được mở bằng tài khoản khác. Hãy đăng nhập lại bằng tài khoản ban đầu; mã của bạn vẫn được giữ."
+
+msgid "Not submitted"
+msgstr "Chưa nộp bài"
+
+msgid "If you changed the code, your changes are kept in this browser as a draft for the original account. The draft opens on the problem page, under the language you chose, not on the resubmit page."
+msgstr "Nếu bạn đã sửa mã, phần sửa được giữ trong trình duyệt này dưới dạng bản nháp của tài khoản ban đầu. Bản nháp mở ở trang đề bài, với ngôn ngữ bạn đã chọn, không mở ở trang nộp lại."
+
+msgid "Code you typed is kept in this browser as a draft for the original account, under the language you chose."
+msgstr "Mã bạn đã gõ được giữ trong trình duyệt này dưới dạng bản nháp của tài khoản ban đầu, với ngôn ngữ bạn đã chọn."
+
+msgid "Files you chose must be picked again."
+msgstr "Các tệp đã chọn phải được chọn lại."
+
 msgid "Test cases were filled in from the statement's examples."
 msgstr "Đã lấy test từ ví dụ trong đề bài."
 
@@ -16707,6 +16753,15 @@ msgstr "Kéo, hoặc dùng phím mũi tên"
 msgid "Go to course"
 msgstr "Vào học"
 
+msgid "Continue learning"
+msgstr "Học tiếp"
+
+msgid "Start learning"
+msgstr "Bắt đầu học"
+
+msgid "There is no lesson for you to continue with right now."
+msgstr "Hiện không có bài học nào để bạn học tiếp."
+
 msgid "Open %(course)s"
 msgstr "Vào khoá %(course)s"
 
@@ -17132,3 +17187,66 @@ msgid ""
 msgstr ""
 "Một số username bị trùng (chữ hoa/thường và dấu không làm chúng khác nhau): "
 "%(users)s. Hãy đặt cho mỗi học sinh một username khác rồi tải lên lại."
+
+msgid "Your courses are listed newest first again."
+msgstr "Các khoá học của bạn lại xếp theo thứ tự mới nhất trước."
+
+#, python-format
+msgid "%(course)s is hidden from My Courses. You are still in the course."
+msgstr "Đã ẩn %(course)s khỏi Khóa học của tôi. Bạn vẫn là thành viên của khoá."
+
+#, python-format
+msgid "%(course)s is back in My Courses."
+msgstr "Đã hiện lại %(course)s trong Khóa học của tôi."
+
+msgid "Show in My Courses again"
+msgstr "Hiện lại trong Khóa học của tôi"
+
+msgid "Hide from My Courses"
+msgstr "Ẩn khỏi Khóa học của tôi"
+
+msgid "Hidden courses"
+msgstr "Khoá học đã ẩn"
+
+msgid "Back to My Courses"
+msgstr "Về Khóa học của tôi"
+
+msgid "Small cards without cover images. Remembered on this device."
+msgstr "Thẻ nhỏ, không có ảnh bìa. Được ghi nhớ trên máy này."
+
+msgid "Compact"
+msgstr "Thu gọn"
+
+msgid "Arranging your own list. Only you see this order."
+msgstr "Đang sắp xếp danh sách của riêng bạn. Chỉ bạn thấy thứ tự này."
+
+msgid "Newest first"
+msgstr "Mới nhất trước"
+
+msgid "No hidden courses"
+msgstr "Không có khoá học nào đang ẩn"
+
+msgid "No matching courses"
+msgstr "Không có khoá học nào phù hợp"
+
+msgid "Hidden courses are not searched here."
+msgstr "Khoá học đã ẩn không được tìm ở đây."
+
+msgid "All your courses are hidden"
+msgstr "Mọi khoá học của bạn đều đang ẩn"
+
+msgid "Use the up and down buttons on a card, or type its position."
+msgstr "Dùng nút lên và xuống trên thẻ, hoặc gõ số thứ tự."
+
+msgid "Move %(course)s up"
+msgstr "Chuyển %(course)s lên"
+
+msgid "Move %(course)s down"
+msgstr "Chuyển %(course)s xuống"
+
+msgid ""
+"Put your whole My Courses list back to newest first? This clears the order of "
+"all your courses, including hidden ones and ones not shown here."
+msgstr ""
+"Đưa toàn bộ danh sách Khóa học của tôi về thứ tự mới nhất trước? Thứ tự của "
+"mọi khoá học sẽ bị xoá, kể cả khoá đã ẩn và khoá không hiện ở đây."

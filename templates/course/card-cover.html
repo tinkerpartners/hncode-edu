@@ -7,8 +7,21 @@
     {% endif %}
   </div>
   {% if request.user.is_authenticated %}
-    {% with interested=course.id in interested_course_ids %}
-      {% include "course/interest-button.html" %}
-    {% endwith %}
+    <div class="course-cover-actions">
+      {% if my_list and not sorting %}
+        <form method="post" action="{{ url('course_my_list', course.slug) }}" class="course-interest-form">
+          {% csrf_token %}
+          <input type="hidden" name="next" value="{{ request.get_full_path() }}">
+          {% set hide_label = _('Show in My Courses again') if show_hidden else _('Hide from My Courses') %}
+          <button type="submit" name="action" value="{{ 'show' if show_hidden else 'hide' }}"
+                  class="course-interest-button" title="{{ hide_label }}" aria-label="{{ hide_label }}: {{ course.name }}">
+            <i class="far {{ 'fa-eye' if show_hidden else 'fa-eye-slash' }}" aria-hidden="true"></i>
+          </button>
+        </form>
+      {% endif %}
+      {% with interested=course.id in interested_course_ids %}
+        {% include "course/interest-button.html" %}
+      {% endwith %}
+    </div>
   {% endif %}
 </div>

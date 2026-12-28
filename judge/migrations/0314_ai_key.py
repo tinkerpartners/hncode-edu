@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("judge", "0311_strict_counter_reset_event"),
+        ("judge", "0313_courserole_my_list"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 

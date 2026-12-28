@@ -457,6 +457,10 @@
   function submit(form, opts) {
     opts = opts || {};
     var data = new FormData(form);
+    // Another tab may have signed in since this form was rendered.
+    var jquery = window.jQuery;
+    var token = jquery && jquery.cookie && jquery.cookie('csrftoken');
+    if (token && data.has('ide_profile')) data.set('csrfmiddlewaretoken', token);
     function fail(message, errors) {
       if (opts.onError) opts.onError(message, errors || null);
     }

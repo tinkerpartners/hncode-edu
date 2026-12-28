@@ -61,10 +61,23 @@ from judge.models import (
     Problem,
     Submission,
 )
-from judge.models.course import CourseJoinRequest, RoleInCourse, EDITABLE_ROLES
+from judge.models.course import (
+    CourseJoinRequest,
+    CourseVisit,
+    RoleInCourse,
+    EDITABLE_ROLES,
+)
 from judge.models.submission import (
     BEST_SUBMISSION_ORDER,
     best_submission_order_annotations,
+)
+from judge.utils.course_resume import pick_resume_lesson
+from judge.utils.course_my_list import (
+    filter_my_courses,
+    order_my_courses,
+    reset_my_course_order,
+    save_my_course_order,
+    set_course_hidden,
 )
 from judge.utils.course_order import (
     MAX_SORTED_COURSES,
@@ -76,9 +89,17 @@ from judge.utils.course_order import (
 from judge.utils.grades_version import cached_grades_version
 from judge.utils.quiz_delivery import copied_dates_notice, copy_delivery
 from judge.utils.quiz_paper_sessions import close_due_soon
+from judge.utils.quiz_rules import settled_lesson_quizzes
 from judge.utils.quiz_workspace import can_open_attempt
 from judge.utils.grades_export import grades_workbook
-from judge.utils.course_prerequisites import get_lesson_lock_status
+from judge.utils.course_prerequisites import (
+    LessonOrderError,
+    PrerequisiteError,
+    add_prerequisites,
+    get_lesson_lock_status,
+    reorder_lessons,
+    replace_prerequisites,
+)
 from judge.utils.hidden_results import (
     exclude_hidden_result_submissions,
     hidden_result_submission_ids,
@@ -263,7 +284,7 @@ def _best_quiz_results(user_ids, lesson_quizzes, viewer=None):
 
 
 def bulk_calculate_lessons_progress(
-    students, lessons, bulk_problem_points, viewer=None
+    students, lessons, bulk_problem_points, viewer=None, settled_quizzes=None
 ):
     """
     Calculate progress for all students and lessons using pre-fetched data.
@@ -275,6 +296,9 @@ def bulk_calculate_lessons_progress(
         bulk_problem_points: Dict from bulk_max_case_points_per_problem()
         viewer: User the numbers are shown to. Leave it out for unlocking, which
             counts every result.
+        settled_quizzes: Ids of the lesson quizzes the student can no longer take.
+            When given, each lesson also gets "resume_percentage", which counts
+            them as done whatever their score.
 
     Returns:
         Dict: {student: lesson_progress_dict}
@@ -311,7 +335,7 @@ def bulk_calculate_lessons_progress(
         total_achieved_points = total_lesson_points = 0
 
         for lesson in lessons:
-            achieved_points = total_points = 0
+            achieved_points = total_points = settled_loss = 0
 
             # Calculate problem points
             student_points = bulk_problem_points.get(student.id, {})
@@ -334,8 +358,10 @@ def bulk_calculate_lessons_progress(
                 score, max_score = best_quizzes.get(
                     (student.id, quiz_data["id"]), (0, 0)
                 )
-                if max_score > 0:
-                    achieved_points += score / max_score * quiz_points
+                quiz_achieved = score / max_score * quiz_points if max_score > 0 else 0
+                achieved_points += quiz_achieved
+                if settled_quizzes and quiz_data["id"] in settled_quizzes:
+                    settled_loss += quiz_points - quiz_achieved
 
             student_results[lesson.id] = {
                 "achieved_points": achieved_points,
@@ -344,6 +370,13 @@ def bulk_calculate_lessons_progress(
                     achieved_points / total_points * 100 if total_points else 0
                 ),
             }
+
+            if settled_quizzes is not None:
+                student_results[lesson.id]["resume_percentage"] = (
+                    (achieved_points + settled_loss) / total_points * 100
+                    if total_points
+                    else 0
+                )
 
             if not lesson.exclude_from_grades:
                 if total_points:
@@ -571,6 +604,9 @@ class CoursePermissionMixin:
 CHIP_COLORS = 10
 # How long the Featured tab shows each exam before moving to the next.
 FEATURED_AUTOPLAY_MS = 5000
+# Set by course-list.js on the viewer's device; the server reads it to fit more
+# of the smaller cards on a page.
+COMPACT_COOKIE = "course_list_compact"
 
 
 class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
@@ -578,12 +614,17 @@ class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
     template_name = "course/list.html"
     # 9 = a full 3x3 grid at the desktop breakpoint
     paginate_by = 9
+    # Without covers, eight rows take about the height of three.
+    compact_paginate_by = 24
     context_object_name = "courses"
     # Views built on this list that pick their own courses turn the tag filter off.
     tag_filtering = True
     selected_tags = ()
     exam = None
     sorting = False
+    my_list = False
+    show_hidden = False
+    compact = False
 
     def get(self, request, *args, **kwargs):
         default_tab = "my" if request.user.is_authenticated else "joinable"
@@ -598,20 +639,44 @@ class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
         )[:8]
         self.selected_tags = list(CourseTag.objects.filter(slug__in=self.tag_slugs))
         self.exam = exam_tag(self.selected_tags)
-        self.sorting = (
-            request.GET.get("sort") == "1"
-            and self.tag_filtering
-            and self.current_tab in self.ORDERED_TABS
-            and can_order_courses(request.user)
-        )
+        self.compact = request.COOKIES.get(COMPACT_COOKIE) == "1"
+        self.my_list = self.current_tab == "my" and request.user.is_authenticated
+        self.show_hidden = self.my_list and request.GET.get("hidden") == "1"
+        self.sorting = request.GET.get("sort") == "1" and self.can_arrange()
         return super().get(request, *args, **kwargs)
 
-    # Tabs listed in the admins' order; My Courses keeps newest first.
+    # Tabs listed in the admins' order; My Courses has each member's own.
     ORDERED_TABS = ("featured", "all", "joinable")
+
+    def can_arrange(self):
+        if self.my_list:
+            return not self.show_hidden
+        return (
+            self.tag_filtering
+            and self.current_tab in self.ORDERED_TABS
+            and can_order_courses(self.request.user)
+        )
 
     def get_paginate_by(self, queryset):
         # Arranging needs every course of the list on one page.
-        return MAX_SORTED_COURSES if self.sorting else self.paginate_by
+        if self.sorting:
+            return MAX_SORTED_COURSES
+        return self.compact_paginate_by if self.compact else self.paginate_by
+
+    def paginate_queryset(self, queryset, page_size):
+        try:
+            return super().paginate_queryset(queryset, page_size)
+        except Http404:
+            # The list got shorter than an open page or a shared link: a course
+            # was hidden, or this device fits more cards on a page.
+            page = str(
+                self.kwargs.get(self.page_kwarg)
+                or self.request.GET.get(self.page_kwarg)
+            )
+            if not page.isdecimal() or int(page) < 1:
+                raise
+            self.kwargs[self.page_kwarg] = "last"
+            return super().paginate_queryset(queryset, page_size)
 
     def get_queryset(self):
         queryset = self.base_queryset()
@@ -619,6 +684,8 @@ class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
             queryset = queryset.filter(tags=tag)
         if self.current_tab in self.ORDERED_TABS:
             queryset = order_courses(queryset, self.exam)
+        elif self.my_list:
+            queryset = order_my_courses(queryset, self.request.profile)
         else:
             queryset = queryset.order_by("-id")
         return queryset.prefetch_related("organizations")
@@ -630,7 +697,9 @@ class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
         if self.current_tab == "my":
             if not profile:
                 return Course.objects.none()
-            queryset = Course.get_user_courses(profile)
+            queryset = filter_my_courses(
+                Course.get_user_courses(profile), profile, hidden=self.show_hidden
+            )
 
             # Apply role filter only for "my" courses tab
             if self.role_filter:
@@ -675,6 +744,8 @@ class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
             params["search"] = self.search_query
         if self.role_filter:
             params["role_filter"] = self.role_filter
+        if self.show_hidden:
+            params["hidden"] = "1"
         if tag_slugs:
             params["tag"] = list(tag_slugs)
         params.update(extra)
@@ -762,11 +833,28 @@ class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
         tag_slugs = [tag.slug for tag in self.selected_tags]
         context["tag_query"] = urlencode({"tag": tag_slugs}, doseq=True)
         context["sorting"] = self.sorting
+        context["compact"] = self.compact
+        context["my_list"] = self.my_list
+        context["show_hidden"] = self.show_hidden
+        if self.my_list:
+            context["hidden_count"] = filter_my_courses(
+                Course.get_user_courses(self.request.profile),
+                self.request.profile,
+                hidden=True,
+            ).count()
+        paginator = context.get("paginator")
+        # Page sizes differ, so switching reloads the list when it has more
+        # courses than the smaller page holds.
+        context["compact_reload_url"] = (
+            self.list_url(*tag_slugs)
+            if not self.sorting and paginator and paginator.count > self.paginate_by
+            else ""
+        )
         context["can_sort"] = (
             not self.sorting
-            and self.tag_filtering
-            and self.current_tab in self.ORDERED_TABS
-            and can_order_courses(self.request.user)
+            and self.can_arrange()
+            # A member with one course has nothing to arrange.
+            and not (self.my_list and paginator and paginator.count < 2)
         )
         if context["can_sort"] or self.sorting:
             context["sort_url"] = self.list_url(*tag_slugs, sort="1")
@@ -801,6 +889,19 @@ class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
             else {}
         )
 
+        # Of those, the courses where the viewer has opened a lesson.
+        context["started_course_ids"] = (
+            set(
+                CourseVisit.objects.filter(
+                    profile=self.request.profile,
+                    course_id__in=list(context["course_progress"]),
+                    last_lesson__isnull=False,
+                ).values_list("course_id", flat=True)
+            )
+            if context["course_progress"]
+            else set()
+        )
+
         # Build URL parameters for pagination
         url_params = {}
         if self.current_tab:
@@ -809,6 +910,8 @@ class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
             url_params["search"] = self.search_query
         if self.role_filter:
             url_params["role_filter"] = self.role_filter
+        if self.show_hidden:
+            url_params["hidden"] = "1"
         if self.selected_tags:
             url_params["tag"] = [tag.slug for tag in self.selected_tags]
 
@@ -829,6 +932,76 @@ class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
         return context
 
 
+def course_list_target(request):
+    """Address of the list the form came from."""
+    target = request.POST.get("next", "")
+    if not url_has_allowed_host_and_scheme(
+        target,
+        allowed_hosts={request.get_host()},
+        require_https=request.is_secure(),
+    ):
+        target = reverse("course_list")
+    return target
+
+
+def redirect_to_course_list(request):
+    return HttpResponseRedirect(course_list_target(request))
+
+
+def posted_course_ids(request):
+    """The arranged course ids, or None when the form is not usable."""
+    try:
+        course_ids = [int(raw) for raw in request.POST.getlist("course")]
+    except ValueError:
+        return None
+    if not course_ids or len(course_ids) > MAX_SORTED_COURSES:
+        return None
+    return course_ids
+
+
+class MyCoursesPostView(LoginRequiredMixin, View):
+    http_method_names = ["post"]
+
+    def handle_no_permission(self):
+        # This address only takes POST, so after the login go to the list.
+        return redirect_to_login(course_list_target(self.request))
+
+
+class MyCourseOrderSave(MyCoursesPostView):
+    """Save, or clear, the order a member arranged on their My Courses list."""
+
+    def post(self, request):
+        if request.POST.get("action") == "reset":
+            reset_my_course_order(request.profile)
+            messages.success(request, _("Your courses are listed newest first again."))
+            return redirect_to_course_list(request)
+        course_ids = posted_course_ids(request)
+        if course_ids is None:
+            return HttpResponseBadRequest()
+        save_my_course_order(request.profile, course_ids)
+        messages.success(request, _("The course order has been saved."))
+        return redirect_to_course_list(request)
+
+
+class CourseMyList(MyCoursesPostView):
+    """Hide a course from the member's My Courses list, or show it again."""
+
+    def post(self, request, slug):
+        action = request.POST.get("action")
+        if action not in ("hide", "show"):
+            return HttpResponseBadRequest()
+        course = get_object_or_404(Course, slug=slug)
+        if not set_course_hidden(request.profile, course, action == "hide"):
+            raise Http404()
+        message = (
+            _("%(course)s is hidden from My Courses. You are still in the course.")
+            if action == "hide"
+            else _("%(course)s is back in My Courses.")
+        )
+        messages.success(request, message % {"course": course.name})
+        return redirect_to_course_list(request)
+
+
 class CourseOrderSave(View):
     """Save the order an admin arranged on the course list, in one go."""
 
@@ -837,11 +1010,8 @@ class CourseOrderSave(View):
     def post(self, request):
         if not can_order_courses(request.user):
             raise PermissionDenied()
-        try:
-            course_ids = [int(raw) for raw in request.POST.getlist("course")]
-        except ValueError:
-            return HttpResponseBadRequest()
-        if not course_ids or len(course_ids) > MAX_SORTED_COURSES:
+        course_ids = posted_course_ids(request)
+        if course_ids is None:
             return HttpResponseBadRequest()
         exam = None
         if request.POST.get("exam"):
@@ -850,15 +1020,7 @@ class CourseOrderSave(View):
             )
         save_course_order(course_ids, exam)
         messages.success(request, _("The course order has been saved."))
-
-        target = request.POST.get("next", "")
-        if not url_has_allowed_host_and_scheme(
-            target,
-            allowed_hosts={request.get_host()},
-            require_https=request.is_secure(),
-        ):
-            target = reverse("course_list")
-        return HttpResponseRedirect(target)
+        return redirect_to_course_list(request)
 
 
 class CourseAdd(CoursePermissionMixin, LoginRequiredMixin, TitleMixin, CreateView):
@@ -1106,6 +1268,95 @@ class CourseAdminMixin(CourseDetailMixin):
         return False
 
 
+def get_student_lessons_progress(lessons, profile, viewer):
+    """One student's progress in each lesson, as listed on the course page."""
+    all_problems = []
+    for lesson in lessons:
+        all_problems.extend(lesson.get_problems())
+
+    # Use bulk functions for single user (still more efficient due to better queries)
+    bulk_problem_points = bulk_max_case_points_per_problem(
+        [profile], all_problems, viewer=viewer
+    )
+    settled_quizzes = settled_lesson_quizzes(
+        profile,
+        CourseLessonQuiz.objects.filter(
+            lesson_id__in=[lesson.id for lesson in lessons], is_visible=True
+        ).select_related("paper_delivery"),
+    )
+    return bulk_calculate_lessons_progress(
+        [profile], lessons, bulk_problem_points, viewer, settled_quizzes
+    )[profile]
+
+
+def refresh_lesson_unlocks(course, course_role):
+    """Lazy recalculation: if the user needs progress recalculation, do it now."""
+    if course_role and course_role.needs_progress_recalculation:
+        from judge.utils.course_prerequisites import update_lesson_unlock_states
+
+        # Cleared first: a change made while computing sets it again.
+        flag = CourseRole.objects.filter(pk=course_role.pk)
+        flag.update(needs_progress_recalculation=False)
+        try:
+            update_lesson_unlock_states(course_role.user, course)
+        except BaseException:
+            flag.update(needs_progress_recalculation=True)
+            raise
+
+
+def get_course_resume(course, profile, lessons, lesson_progress, lock_status):
+    """The lesson a student should go on with, or None.
+
+    Returns: {"lesson": CourseLesson, "is_started": bool}
+    """
+    last_lesson_id = (
+        CourseVisit.objects.filter(profile=profile, course=course)
+        .values_list("last_lesson_id", flat=True)
+        .first()
+    )
+    lesson = pick_resume_lesson(lessons, lesson_progress, lock_status, last_lesson_id)
+    if lesson is None:
+        return None
+    return {
+        "lesson": lesson,
+        "is_started": last_lesson_id is not None
+        or any(lesson_progress[row.id]["achieved_points"] > 0 for row in lessons),
+    }
+
+
+class CourseContinue(CourseDetailMixin, View):
+    """Send a student to the lesson they should go on with.
+
+    Course cards link here, so the course list does not have to work out the
+    lesson of every course on it. Without a lesson to open, and for everyone who
+    is not a student, the course page says what can be done.
+    """
+
+    def get(self, request, *args, **kwargs):
+        if self.is_accessible and not self.is_editable:
+            profile = request.profile
+            refresh_lesson_unlocks(
+                self.course,
+                CourseRole.objects.filter(course=self.course, user=profile).first(),
+            )
+            lessons = list(self.course.get_lessons())
+            resume = get_course_resume(
+                self.course,
+                profile,
+                lessons,
+                get_student_lessons_progress(lessons, profile, request.user),
+                get_lesson_lock_status(profile, self.course),
+            )
+            if resume:
+                return redirect(
+                    "course_lesson_detail", self.course.slug, resume["lesson"].id
+                )
+            messages.info(
+                request, _("There is no lesson for you to continue with right now.")
+            )
+        return redirect("course_detail", self.course.slug)
+
+
 class CourseDetail(CourseDetailMixin, DetailView):
     model = Course
     template_name = "course/course.html"
@@ -1160,19 +1411,12 @@ class CourseDetail(CourseDetailMixin, DetailView):
         lessons = self.course.get_lessons()
         contests = self.course.get_contests()
 
-        # Use bulk functions for single user (still more efficient due to better queries)
-        students = [self.request.profile]
-        all_problems = []
-        for lesson in lessons:
-            all_problems.extend(lesson.get_problems())
-
-        bulk_problem_points = bulk_max_case_points_per_problem(
-            students, all_problems, viewer=self.request.user
+        lesson_progress = get_student_lessons_progress(
+            lessons, self.request.profile, self.request.user
         )
-        lesson_progress_bulk = bulk_calculate_lessons_progress(
-            students, lessons, bulk_problem_points, self.request.user
+        contest_progress_bulk = bulk_calculate_contests_progress(
+            [self.request.profile], contests
         )
-        contest_progress_bulk = bulk_calculate_contests_progress(students, contests)
 
         # Get user's role in the course
         user_role = None
@@ -1186,18 +1430,12 @@ class CourseDetail(CourseDetailMixin, DetailView):
             except CourseRole.DoesNotExist:
                 pass
 
-        # Lazy recalculation: if user needs progress recalculation, do it now
-        if course_role and course_role.needs_progress_recalculation:
-            from judge.utils.course_prerequisites import update_lesson_unlock_states
-
-            update_lesson_unlock_states(self.request.profile, self.course)
-            course_role.needs_progress_recalculation = False
-            course_role.save(update_fields=["needs_progress_recalculation"])
+        refresh_lesson_unlocks(self.course, course_role)
 
         context["title"] = self.course.name
         context["page_type"] = "home"
         context["lessons"] = lessons
-        context["lesson_progress"] = lesson_progress_bulk[self.request.profile]
+        context["lesson_progress"] = lesson_progress
         context["course_contests"] = contests
         context["contest_progress"] = contest_progress_bulk[self.request.profile]
         context["user_role"] = user_role
@@ -1232,6 +1470,13 @@ class CourseDetail(CourseDetailMixin, DetailView):
                         lesson.order
                     ]
             context["lesson_prerequisites_info"] = lesson_prerequisites_info
+            context["resume"] = get_course_resume(
+                self.course,
+                self.request.profile,
+                lessons,
+                lesson_progress,
+                context["lesson_lock_status"],
+            )
 
         return context
 
@@ -1309,6 +1554,7 @@ class CourseLessonDetail(CourseDetailMixin, DetailView):
                     _("This lesson is locked. Complete prerequisites first.")
                 )
 
+            self.request.course_lesson_id = self.lesson.id
             return self.lesson
         except ObjectDoesNotExist:
             raise Http404()
@@ -1444,6 +1690,7 @@ class CourseLessonProblemDetail(ProblemDetail):
                     _("This lesson is locked. Complete prerequisites first.")
                 )
 
+        request.course_lesson_id = self.lesson.id
         return super().dispatch(request, *args, **kwargs)
 
     def get_object(self, queryset=None):
@@ -1785,10 +2032,13 @@ class EditCourseLessonsViewNewWindow(CourseEditableMixin, FormView):
         )
         # Create problem formset only for the current lesson
         context["problem_formsets"] = {
-            self.lesson.id: self.get_problem_formset(post=False, lesson=self.lesson)
+            self.lesson.id: kwargs.get("problem_formset")
+            or self.get_problem_formset(post=False, lesson=self.lesson)
         }
         # Create quiz formset for the current lesson
-        context["quiz_formset"] = self.get_quiz_formset(post=False, lesson=self.lesson)
+        context["quiz_formset"] = kwargs.get("quiz_formset") or self.get_quiz_formset(
+            post=False, lesson=self.lesson
+        )
 
         context["title"] = _("Edit lessons for %(course_name)s") % {
             "course_name": self.course.name
@@ -1818,8 +2068,19 @@ class EditCourseLessonsViewNewWindow(CourseEditableMixin, FormView):
         # Set course_id and pk BEFORE validation so clean() can check for duplicates
         form.instance.course_id = self.course.id
         form.instance.pk = self.lesson.id
-        if form.is_valid():
-            with revisions.create_revision():
+        problem_formset = quiz_formset = None
+        if "delete_lesson" not in request.POST:
+            problem_formset = self.get_problem_formset(post=True, lesson=self.lesson)
+            quiz_formset = self.get_quiz_formset(post=True, lesson=self.lesson)
+
+        # Check all three parts before writing any of them, so that a rejected
+        # problem or quiz row is reported instead of being dropped silently.
+        parts = [form, problem_formset, quiz_formset]
+        if not all([part.is_valid() for part in parts if part is not None]):
+            return self.form_invalid(form, problem_formset, quiz_formset)
+
+        try:
+            with revisions.create_revision(atomic=True):
                 if "delete_lesson" in request.POST:
                     # Check if user has permission to delete lessons
                     current_role = self.get_user_role_in_course()
@@ -1853,9 +2114,18 @@ class EditCourseLessonsViewNewWindow(CourseEditableMixin, FormView):
                         )
                     )
                 else:
-                    form.instance.course_id = self.course.id
-                    form.instance.id = self.lesson.id
-                    self.lesson = form.save()
+                    # The hidden order is the one this page was opened with. The
+                    # lessons may have been rearranged since, and prerequisites
+                    # refer to the order, so only the lesson list changes it.
+                    form.instance.order = (
+                        CourseLesson.objects.select_for_update()
+                        .filter(pk=self.lesson.pk)
+                        .values_list("order", flat=True)
+                        .first()
+                    )
+                    if form.instance.order is None:
+                        raise Http404("The lesson was deleted meanwhile")
+                    lesson = form.save()
 
                     # Add revision tracking details for lesson editing
                     revisions.set_comment(
@@ -1865,28 +2135,22 @@ class EditCourseLessonsViewNewWindow(CourseEditableMixin, FormView):
                     )
                     revisions.set_user(request.user)
 
-                    problem_formsets = self.get_problem_formset(
-                        post=True, lesson=self.lesson
+                    save_semantic_formset(
+                        problem_formset,
+                        parent_field="lesson",
+                        parent=lesson,
+                        identity_fields=("problem",),
                     )
-                    if problem_formsets.is_valid():
-                        save_semantic_formset(
-                            problem_formsets,
-                            parent_field="lesson",
-                            parent=self.lesson,
-                            identity_fields=("problem",),
-                        )
-
-                    quiz_formsets = self.get_quiz_formset(post=True, lesson=self.lesson)
-                    if quiz_formsets.is_valid():
-                        save_semantic_formset(
-                            quiz_formsets,
-                            parent_field="lesson",
-                            parent=self.lesson,
-                            identity_fields=("quiz",),
-                        )
-            return self.form_valid(form)
-        else:
-            return self.form_invalid(form)
+                    save_semantic_formset(
+                        quiz_formset,
+                        parent_field="lesson",
+                        parent=lesson,
+                        identity_fields=("quiz",),
+                    )
+        except ValidationError as e:
+            # Someone else changed the same rows meanwhile; all of it was undone.
+            return self.form_invalid(form, problem_formset, quiz_formset, e.messages)
+        return self.form_valid(form)
 
     def form_valid(self, form):
         if "delete_lesson" in self.request.POST:
@@ -1894,12 +2158,40 @@ class EditCourseLessonsViewNewWindow(CourseEditableMixin, FormView):
         else:
             return super().form_valid(form)
 
-    def form_invalid(self, form):
-        # Create a fresh form from the original instance with original values
-        # but carry over the errors from the invalid form
-        fresh_form = CourseLessonForm(instance=self.lesson)
-        fresh_form._errors = form._errors
-        return self.render_to_response(self.get_context_data(form=fresh_form))
+    def form_invalid(
+        self, form, problem_formset=None, quiz_formset=None, save_errors=()
+    ):
+        # Render the bound forms: the page keeps everything that was typed and
+        # shows each error next to its field.
+        form_errors = list(save_errors)
+        for formset in (problem_formset, quiz_formset):
+            if formset is None:
+                continue
+            form_errors += formset.non_form_errors()
+            for row in formset.forms:
+                if formset._should_delete_form(row):
+                    continue
+                # These columns are never visible, so their errors go on top.
+                for name in ("id", "lesson", "order"):
+                    form_errors += row.errors.get(name, [])
+            # Rows come back in the order they were dragged to.
+            formset.forms.sort(key=self._submitted_order)
+        return self.render_to_response(
+            self.get_context_data(
+                form=form,
+                problem_formset=problem_formset,
+                quiz_formset=quiz_formset,
+                form_errors=form_errors,
+                has_form_errors=True,
+            )
+        )
+
+    @staticmethod
+    def _submitted_order(row):
+        try:
+            return int(row["order"].value())
+        except (TypeError, ValueError):
+            return 0
 
     def get_success_url(self):
         return reverse(
@@ -1983,72 +2275,12 @@ class EditCourseLessonsView(CourseEditableMixin, FormView):
         action = request.POST.get("action")
 
         # Handle prerequisite AJAX actions
-        if action == "add_prereq":
-            source_order = request.POST.get("source_order")
-            target_order = request.POST.get("target_order")
-            required_percentage = request.POST.get("required_percentage", 0)
-
-            try:
-                source_order = int(source_order)
-                target_order = int(target_order)
-                required_percentage = float(required_percentage)
-
-                if source_order >= target_order:
-                    return JsonResponse(
-                        {
-                            "success": False,
-                            "error": str(
-                                _(
-                                    "Source lesson order must be less than target lesson order."
-                                )
-                            ),
-                        }
-                    )
-
-                if required_percentage < 0 or required_percentage > 100:
-                    return JsonResponse(
-                        {
-                            "success": False,
-                            "error": str(_("Percentage must be between 0 and 100.")),
-                        }
-                    )
-
-                prereq, created = CourseLessonPrerequisite.objects.get_or_create(
-                    course=self.course,
-                    source_order=source_order,
-                    target_order=target_order,
-                    defaults={"required_percentage": required_percentage},
-                )
-
-                if not created:
-                    prereq.required_percentage = required_percentage
-                    prereq.save()
-
-                # Mark course for lazy recalculation for all enrolled users
-                from judge.utils.course_prerequisites import (
-                    mark_course_for_recalculation,
-                )
-
-                mark_course_for_recalculation(self.course)
-
-                return JsonResponse(
-                    {"success": True, "id": prereq.id, "created": created}
-                )
-
-            except (ValueError, TypeError):
-                return JsonResponse(
-                    {"success": False, "error": str(_("Invalid input."))}
-                )
-
-        elif action == "update_prereq_percentage":
+        if action == "update_prereq_percentage":
             prereq_id = request.POST.get("prerequisite_id")
             try:
-                prereq = CourseLessonPrerequisite.objects.get(
-                    id=prereq_id, course=self.course
-                )
                 new_percentage = float(request.POST.get("required_percentage", 0))
 
-                if new_percentage < 0 or new_percentage > 100:
+                if not 0 <= new_percentage <= 100:
                     return JsonResponse(
                         {
                             "success": False,
@@ -2056,15 +2288,16 @@ class EditCourseLessonsView(CourseEditableMixin, FormView):
                         }
                     )
 
-                prereq.required_percentage = new_percentage
-                prereq.save()
-
-                # Mark course for lazy recalculation for all enrolled users
-                from judge.utils.course_prerequisites import (
-                    mark_course_for_recalculation,
-                )
-
-                mark_course_for_recalculation(self.course)
+                with transaction.atomic():
+                    # Same lock as reorder_lessons(), which reads the rows and
+                    # then replaces them: a change in between would be undone.
+                    Course.objects.select_for_update().get(pk=self.course.pk)
+                    prereq = CourseLessonPrerequisite.objects.get(
+                        id=prereq_id, course=self.course
+                    )
+                    prereq.required_percentage = new_percentage
+                    # save() marks the course for recalculation.
+                    prereq.save(update_fields=["required_percentage"])
 
                 return JsonResponse({"success": True})
             except CourseLessonPrerequisite.DoesNotExist:
@@ -2079,17 +2312,15 @@ class EditCourseLessonsView(CourseEditableMixin, FormView):
         elif action == "remove_prereq":
             prereq_id = request.POST.get("prerequisite_id")
             try:
-                prereq = CourseLessonPrerequisite.objects.get(
-                    id=prereq_id, course=self.course
-                )
-                prereq.delete()
-
-                # Mark course for lazy recalculation for all enrolled users
-                from judge.utils.course_prerequisites import (
-                    mark_course_for_recalculation,
-                )
-
-                mark_course_for_recalculation(self.course)
+                with transaction.atomic():
+                    # Read under the lock: once a reorder has replaced the row,
+                    # this ID is gone and deleting it would do nothing.
+                    Course.objects.select_for_update().get(pk=self.course.pk)
+                    prereq = CourseLessonPrerequisite.objects.get(
+                        id=prereq_id, course=self.course
+                    )
+                    # delete() marks the course for recalculation.
+                    prereq.delete()
 
                 return JsonResponse({"success": True})
             except CourseLessonPrerequisite.DoesNotExist:
@@ -2097,109 +2328,26 @@ class EditCourseLessonsView(CourseEditableMixin, FormView):
                     {"success": False, "error": str(_("Prerequisite not found."))}
                 )
 
-        elif action == "bulk_update_prereqs":
+        elif action in ("add_prereqs", "bulk_update_prereqs"):
             import json
 
-            prerequisites_json = request.POST.get("prerequisites_json", "[]")
             try:
-                prereqs_data = json.loads(prerequisites_json)
-                if not isinstance(prereqs_data, list):
-                    return JsonResponse(
-                        {"success": False, "error": str(_("Invalid JSON format."))}
+                rows = json.loads(request.POST.get("prerequisites_json", "[]"))
+                if action == "add_prereqs":
+                    count = add_prerequisites(self.course, rows)
+                else:
+                    count = replace_prerequisites(
+                        self.course,
+                        rows,
+                        json.loads(request.POST.get("seen_orders", "null")),
+                        json.loads(request.POST.get("seen_prerequisites", "null")),
                     )
-
-                # Validate all entries first
-                validated_prereqs = []
-                for i, item in enumerate(prereqs_data):
-                    if not isinstance(item, list) or len(item) != 3:
-                        return JsonResponse(
-                            {
-                                "success": False,
-                                "error": str(
-                                    _("Invalid format in item %(num)s") % {"num": i + 1}
-                                ),
-                            }
-                        )
-
-                    source_order = int(item[0])
-                    target_order = int(item[1])
-                    required_percentage = float(item[2])
-
-                    if source_order >= target_order:
-                        return JsonResponse(
-                            {
-                                "success": False,
-                                "error": str(
-                                    _("Source must be less than target in item %(num)s")
-                                    % {"num": i + 1}
-                                ),
-                            }
-                        )
-
-                    if required_percentage < 0 or required_percentage > 100:
-                        return JsonResponse(
-                            {
-                                "success": False,
-                                "error": str(
-                                    _("Percentage must be 0-100 in item %(num)s")
-                                    % {"num": i + 1}
-                                ),
-                            }
-                        )
-
-                    # Check for duplicate pairs
-                    pair_key = (source_order, target_order)
-                    for j, (prev_source, prev_target, prev_pct) in enumerate(
-                        validated_prereqs
-                    ):
-                        if (prev_source, prev_target) == pair_key:
-                            return JsonResponse(
-                                {
-                                    "success": False,
-                                    "error": str(
-                                        _(
-                                            "Duplicate pair [%(source)s, %(target)s] found in items %(first)s and %(second)s"
-                                        )
-                                        % {
-                                            "source": source_order,
-                                            "target": target_order,
-                                            "first": j + 1,
-                                            "second": i + 1,
-                                        }
-                                    ),
-                                }
-                            )
-
-                    validated_prereqs.append(
-                        (source_order, target_order, required_percentage)
-                    )
-
-                # Delete all existing prerequisites for this course
-                CourseLessonPrerequisite.objects.filter(course=self.course).delete()
-
-                # Create new prerequisites
-                for (
-                    source_order,
-                    target_order,
-                    required_percentage,
-                ) in validated_prereqs:
-                    CourseLessonPrerequisite.objects.create(
-                        course=self.course,
-                        source_order=source_order,
-                        target_order=target_order,
-                        required_percentage=required_percentage,
-                    )
-
-                # Mark course for lazy recalculation for all enrolled users
-                from judge.utils.course_prerequisites import (
-                    mark_course_for_recalculation,
-                )
-
-                mark_course_for_recalculation(self.course)
-
-                return JsonResponse({"success": True, "count": len(validated_prereqs)})
-
-            except (ValueError, TypeError, json.JSONDecodeError) as e:
+                return JsonResponse({"success": True, "count": count})
+            except PrerequisiteError as e:
+                return JsonResponse({"success": False, "error": str(e)})
+            except (ValueError, RecursionError) as e:
+                # json.loads() raises more than JSONDecodeError, e.g. for a huge
+                # number or very deep nesting.
                 return JsonResponse(
                     {
                         "success": False,
@@ -2218,13 +2366,12 @@ class EditCourseLessonsView(CourseEditableMixin, FormView):
                     )
 
                 # order_data is a list of lesson IDs in the new order
-                for new_order, lesson_id in enumerate(order_data, start=1):
-                    CourseLesson.objects.filter(
-                        id=lesson_id, course=self.course
-                    ).update(order=new_order)
+                reorder_lessons(self.course, [int(pk) for pk in order_data])
 
                 return JsonResponse({"success": True})
 
+            except LessonOrderError as e:
+                return JsonResponse({"success": False, "error": str(e)})
             except (ValueError, TypeError, json.JSONDecodeError) as e:
                 return JsonResponse(
                     {
@@ -3606,7 +3753,8 @@ class CourseUpdateMemberRole(CourseAdminMixin, View):
             with revisions.create_revision():
                 old_role_display = course_role.get_role_display()
                 course_role.role = new_role
-                course_role.save()
+                # The row also holds the member's own My Courses arrangement.
+                course_role.save(update_fields=["role"])
 
                 # Add revision tracking details
                 revisions.set_comment(

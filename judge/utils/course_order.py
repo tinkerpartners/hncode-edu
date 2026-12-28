@@ -38,7 +38,7 @@ def order_courses(queryset, exam=None):
     ).order_by("unnumbered", "featured_order", "name", "-id")
 
 
-def _merge(current, picked):
+def merge_order(current, picked):
     """Put `picked` in its new order into the places it holds in `current`.
 
     Courses that were not picked keep their places, so sorting a filtered
@@ -91,7 +91,7 @@ def save_course_order(course_ids, exam=None):
     if not picked:
         return 0
     names = {cid: info[cid].name for cid in info}
-    final = _merge(_current_order(numbered, picked, names), picked)
+    final = merge_order(_current_order(numbered, picked, names), picked)
     wanted = {cid: (index + 1) * STEP for index, cid in enumerate(final)}
 
     if exam is None:
