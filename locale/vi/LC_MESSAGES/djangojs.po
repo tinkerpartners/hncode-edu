@@ -280,5 +280,14 @@ msgstr "Đã ghi nhận vi phạm"
 msgid "Could not confirm the proctored session. Try again."
 msgstr "Không xác nhận được phiên giám sát. Hãy thử lại."
 
+msgid "Your proctored session was reset. Start it again here to continue."
+msgstr "Phiên giám sát đã được đặt lại. Hãy bắt đầu lại ngay tại đây để tiếp tục làm bài."
+
+msgid "Sign in again"
+msgstr "Đăng nhập lại"
+
+msgid "You are no longer signed in. Sign in again to continue the contest."
+msgstr "Phiên đăng nhập đã kết thúc. Hãy đăng nhập lại để tiếp tục làm bài."
+
 msgid "Could not open that contest screen. Try again."
 msgstr "Không mở được trang này trong kỳ thi. Hãy thử lại."

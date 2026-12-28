@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("judge", "0310_quiz_paper_answer_files"),
+        ("judge", "0311_strict_counter_reset_event"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 

@@ -28,6 +28,7 @@ from judge.models import QuizPaperAnswerFile, QuizPaperSession, QuizPaperVersion
 from judge.utils.quiz_paper import PaperError, points, questions, text
 from judge.utils.quiz_paper_sessions import (
     GRACE,
+    finalize_due_sessions,
     finalize_locked,
     mark_essays,
     takes_files,
@@ -218,6 +219,7 @@ def by_question(request, code, delivery_id):
     """One essay question for the whole class, instead of one paper at a time."""
     quiz = get_paper(code)
     delivery = _delivery(request, quiz, delivery_id)
+    finalize_due_sessions(delivery=delivery)
     sessions, essays, photos = _essay_rows(delivery)
     tabs = {}
     for session in sessions:

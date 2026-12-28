@@ -75,6 +75,7 @@ from judge.utils.course_order import (
 )
 from judge.utils.grades_version import cached_grades_version
 from judge.utils.quiz_delivery import copied_dates_notice, copy_delivery
+from judge.utils.quiz_paper_sessions import close_due_soon
 from judge.utils.quiz_workspace import can_open_attempt
 from judge.utils.grades_export import grades_workbook
 from judge.utils.course_prerequisites import get_lesson_lock_status
@@ -2608,6 +2609,7 @@ class CourseStudentResultsLesson(
         )
 
     def get_lesson_grades(self, paginate=True):
+        close_due_soon()
         self.focus_id = None
         self.my_page = None
         self.org_query = _parse_org_filter(self.request)

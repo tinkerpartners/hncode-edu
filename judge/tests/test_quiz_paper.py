@@ -1,9 +1,11 @@
 from decimal import Decimal
 from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import uuid4
 
 from bs4 import BeautifulSoup
 from django.contrib.auth.models import Permission, User
+from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
 from django.test import SimpleTestCase, TestCase
@@ -13,6 +15,9 @@ from django.utils import timezone
 from openpyxl import load_workbook
 
 from io import BytesIO
+from zipfile import ZipFile
+
+from PIL import Image
 
 from judge.models import (
     Contest,
@@ -28,6 +33,7 @@ from judge.models import (
     QuizPaperBankItem,
     QuizPaperDelivery,
     QuizPaperDraft,
+    QuizPaperJob,
     QuizPaperSession,
     QuizQuestion,
     Profile,
@@ -49,7 +55,16 @@ from judge.utils.quiz_paper_examples import (
     word_document,
 )
 from judge.utils.quiz_paper_import import apply_key, parse_markdown, read_source
-from judge.utils.quiz_paper_sessions import finalize_due_sessions
+from judge.utils.quiz_latex_import import shrink_image
+from judge.utils.contest import maybe_trigger_contest_rescore
+from judge.utils.quiz_paper_sessions import close_due_soon, finalize_due_sessions
+from judge.views.quiz_paper import (
+    JOBS,
+    _ordinary_group,
+    _pack,
+    _save_image,
+    run_job,
+)
 
 
 class PaperFormatTest(SimpleTestCase):
@@ -739,6 +754,153 @@ class PaperContestTest(TestCase):
         ContestParticipation.objects.update(is_disqualified=True)
         late(2, {**body, "base": {"A/A01": ["b"], "B/B01": "0,5"}})
         self.assertEqual(session.answers["A/A01"], ["b"])
+
+    def test_reloading_just_after_the_bell_does_not_close_the_paper(self):
+        session = self.start()
+
+        def reload(seconds):
+            end = timezone.now() - timezone.timedelta(seconds=seconds)
+            QuizPaperSession.objects.update(deadline=end)
+            Contest.objects.filter(pk=self.contest.pk).update(end_time=end)
+            return self.client.get(self.route("take", session.pk))
+
+        self.assertEqual(reload(2).status_code, 200)
+        body = {"revision": 0, "answers": {"A/A01": ["a"]}, "base": {"A/A01": None}}
+        self.assertTrue(self.post_json("work", body, session.pk).json()["expired"])
+        session.refresh_from_db()
+        self.assertEqual(session.answers, {"A/A01": ["a"]})
+        QuizPaperSession.objects.update(finished_at=None)
+        self.assertEqual(reload(30).status_code, 302)
+
+    def test_a_result_too_large_to_store_ends_the_job(self):
+        job = QuizPaperJob.objects.create(
+            owner=self.author.profile, quiz=self.quiz, action="big", payload=_pack({})
+        )
+        with patch.dict(JOBS, {"big": lambda *_: {"pdf": "x" * 99}}), patch(
+            "judge.views.quiz_paper.MAX_JOB_RESULT", 10
+        ), self.assertLogs("judge.views.quiz_paper", "ERROR"):
+            run_job(job.pk)
+        job.refresh_from_db()
+        self.assertEqual(job.state, "error")
+
+    def test_bank_questions_keep_how_they_are_marked(self):
+        def taken(kind, strategy, key):
+            question = QuizQuestion(
+                pk=1, question_type=kind, content="?", grading_strategy=strategy
+            )
+            question.choices = [{"id": c, "text": c} for c in "abc"]
+            question.correct_answers = key
+            return _ordinary_group(question)["questions"][0]
+
+        many = {"answers": ["a", "b"]}
+        self.assertEqual(taken("MA", "partial_credit", many)["rule"], "partial_credit")
+        self.assertNotIn("rule", taken("MA", "all_or_nothing", many))
+        blanks = {"blanks": [{"answers": ["x"]}, {"answers": ["y"]}]}
+        self.assertFalse(taken("FB", "all_or_nothing", blanks)["partial"])
+        self.assertTrue(taken("FB", "partial_credit", blanks)["partial"])
+
+    def test_one_bad_picture_does_not_stop_a_word_import(self):
+        raw, drawing = BytesIO(), (
+            '<w:p><w:r><w:drawing><a:blip r:embed="rId9"/></w:drawing></w:r></w:p>'
+        )
+        ns = (
+            'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+            'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r='
+            '"http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+        )
+        rel = "http://schemas.openxmlformats.org/package/2006/relationships"
+        with ZipFile(raw, "w") as archive:
+            archive.writestr(
+                "word/document.xml",
+                f"<w:document {ns}><w:body><w:p><w:r><w:t>Câu 1. Xem hình</w:t>"
+                f"</w:r></w:p>{drawing}</w:body></w:document>",
+            )
+            archive.writestr(
+                "word/_rels/document.xml.rels",
+                f'<Relationships xmlns="{rel}"><Relationship Id="rId9" '
+                'Type="image" Target="media/image1.emf"/></Relationships>',
+            )
+            archive.writestr("word/media/image1.emf", b"not a picture")
+        source, warnings = read_source(
+            "de.docx", raw.getvalue(), lambda data: _save_image(self.quiz, data)
+        )
+        self.assertIn("Xem hình", source)
+        self.assertIn("[ẢNH WORD CẦN SỬA]", source)
+        self.assertTrue(any("chèn lại" in w for w in warnings))
+
+    def test_a_large_phone_photo_is_turned_before_it_shrinks(self):
+        raw, exif = BytesIO(), Image.Exif()
+        exif[0x0112] = 6
+        Image.effect_noise((3000, 2000), 90).convert("RGB").save(
+            raw, "JPEG", quality=95, exif=exif
+        )
+        with Image.open(BytesIO(shrink_image(raw.getvalue()))) as picture:
+            self.assertGreater(picture.height, picture.width)
+
+    def _change_end(self, minutes):
+        """Save a new end as the contest edit page and the admin site do."""
+        self.contest.end_time = timezone.now() + timezone.timedelta(minutes=minutes)
+        self.contest.save(update_fields=["end_time"])
+        form = SimpleNamespace(changed_data=["end_time"])
+        maybe_trigger_contest_rescore(form, self.contest)
+
+    def test_papers_in_progress_follow_a_changed_contest_end(self):
+        session = self.start()
+        self._change_end(90)
+        session.refresh_from_db()
+        self.assertEqual(session.deadline, self.contest.end_time)
+        response = self.post_json(
+            "work", {"revision": 0, "answers": {"A/A01": ["a"]}}, session.pk
+        )
+        self.assertGreater(response.json()["seconds"], 80 * 60)
+        self._change_end(5)
+        session.refresh_from_db()
+        self.assertEqual(session.deadline, self.contest.end_time)
+        self.assertEqual(session.answers, {"A/A01": ["a"]})
+        # The paper's own time limit still ends it first.
+        limit = QuizPaperDelivery.objects.filter(contest__contest=self.contest)
+        limit.update(time_limit=3)
+        self._change_end(90)
+        session.refresh_from_db()
+        self.assertEqual(
+            session.deadline,
+            session.attempt.start_time + timezone.timedelta(minutes=3),
+        )
+        # A paper already handed in is left alone.
+        QuizPaperSession.objects.update(finished_at=timezone.now())
+        limit.update(time_limit=0)
+        self._change_end(120)
+        self.assertEqual(QuizPaperSession.objects.get().deadline, session.deadline)
+
+    def test_scores_come_without_celery_beat(self):
+        session = self.start()
+        self.post_json("work", {"revision": 0, "answers": {"A/A01": ["a"]}}, session.pk)
+        past = timezone.now() - timezone.timedelta(minutes=1)
+
+        def expire():
+            QuizPaperSession.objects.update(deadline=past, finished_at=None)
+            cache.delete("quiz-paper-close-due")
+
+        expire()
+        self.client.force_login(self.author)
+        response = self.client.get(self.route("report", self.contest.pk))
+        self.assertNotContains(response, "Đang làm")
+        session.refresh_from_db()
+        self.assertEqual(session.finished_at, session.deadline)
+        # Pages open to everybody only ask a worker, and not all at once.
+        task = "judge.tasks.quiz_paper.close_expired_quiz_papers.delay"
+        with patch(task) as queued:
+            close_due_soon()
+            queued.assert_not_called()
+            expire()
+            close_due_soon()
+            close_due_soon()
+            queued.assert_called_once_with()
+        cache.delete("quiz-paper-close-due")
+        with patch(task, side_effect=OSError), self.assertLogs(
+            "judge.utils.quiz_paper_sessions", "ERROR"
+        ):
+            close_due_soon()
 
     def test_server_discards_late_payload_and_closes_abandoned_tabs(self):
         session = self.start()

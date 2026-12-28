@@ -6,14 +6,22 @@ browser does or does not report.
 """
 
 from datetime import timedelta
+from unittest import mock
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from judge.models import ContestParticipation, Language, ProblemData, Submission
+from judge.models import (
+    ContestParticipation,
+    ContestViolationLog,
+    Language,
+    ProblemData,
+    Submission,
+)
 from judge.tests.strict_helpers import StrictContestMixin, make_online_judge
+from judge.utils.contest_strict import record_violation
 
 
 @override_settings(LANGUAGE_CODE="en")
@@ -81,6 +89,34 @@ class StrictSubmitGateTest(StrictContestMixin, TestCase):
                 user=self.participant, problem=self.problem
             ).exists()
         )
+
+    @mock.patch("judge.judgeapi.judge_request")
+    def test_teacher_resetting_the_counter_keeps_ide_submission_available(self, judge):
+        judge.side_effect = lambda packet, reply=True: {
+            "name": "submission-received",
+            "submission-id": packet["submission-id"],
+        }
+        participation = self.join()
+        record_violation(participation, ContestViolationLog.FOCUS_LOST)
+        self.login(self.author)
+        reset = self.client.post(
+            reverse("contest_strict_unban", args=(self.contest.key,)),
+            {"participation": participation.id, "operation": "reset_counter"},
+        )
+        self.assertEqual(reset.status_code, 302)
+
+        self.login()
+        response = self.client.post(
+            "%s?ide=%s" % (self.url, self.contest.key),
+            {"source": "print(1)", "language": self.language.id, "judge": ""},
+            HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        submission = Submission.objects.get(pk=response.json()["id"])
+        self.assertEqual(submission.user, self.participant)
+        self.assertEqual(submission.problem, self.problem)
+        judge.assert_called_once()
 
     def test_a_non_strict_contest_is_unaffected(self):
         self.contest.is_strict = False

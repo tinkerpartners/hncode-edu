@@ -38,6 +38,10 @@ class PaperError(ValueError):
     pass
 
 
+class PictureError(PaperError):
+    """One picture is unusable; the rest of a document may still be read."""
+
+
 def number(value):
     raw = str(value).strip().replace("−", "-")
     if not NUMBER.fullmatch(raw):

@@ -41,8 +41,9 @@ from judge.tasks.llm import (
 )
 from judge.utils.permissions import can_use_ai_features
 from judge.utils.contest_quizzes import quiz_listing
-from judge.utils.quiz_submission import finish_regular_attempt
+from judge.utils.quiz_submission import finish_regular_attempt, late_form
 from judge.utils.quiz_filters import QuizFilters
+from judge.utils.quiz_paper_sessions import close_due_soon
 from judge.utils.quiz_workspace import (
     can_grade_paper,
     can_open_attempt,
@@ -2472,7 +2473,12 @@ class QuizSubmit(LoginRequiredMixin, View):
                 )
 
         finish_regular_attempt(
-            attempt, None if time_expired or contest_expired else request.POST
+            attempt,
+            (
+                late_form(attempt, request.POST)
+                if time_expired or contest_expired
+                else request.POST
+            ),
         )
 
         session_key = f"quiz_attempt_{attempt.quiz.code}"
@@ -2992,6 +2998,7 @@ class GradingDashboard(
         )
 
     def get_queryset(self):
+        close_due_soon()
         queryset = (
             with_grading_state(
                 grading_scope(
@@ -4233,7 +4240,10 @@ class LessonQuizSubmit(LessonQuizMixin, LoginRequiredMixin, View):
         # Reuse the core submission logic from QuizSubmit
         time_expired = attempt.is_expired()
 
-        finish_regular_attempt(attempt, None if time_expired else request.POST)
+        finish_regular_attempt(
+            attempt,
+            late_form(attempt, request.POST) if time_expired else request.POST,
+        )
 
         session_key = f"quiz_attempt_{attempt.quiz.code}"
         if session_key in request.session:

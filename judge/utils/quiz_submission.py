@@ -1,11 +1,29 @@
 """Finalize a regular QuizAttempt using only answers for its own questions."""
 
 import json
+from datetime import timedelta
 
 from django.utils import timezone
 
 from judge.models import QuizAnswer, QuizQuestionAssignment
 from judge.utils.quiz_grading import auto_grade_quiz_attempt, notify_graders_for_essay
+
+# The page submits itself at zero, so the form always arrives a moment later.
+GRACE = timedelta(seconds=10)
+
+
+def late_form(attempt, data):
+    """The form of an expired attempt, if it was on its way at the bell."""
+    now = timezone.now()
+    ends = []
+    if attempt.time_limit_minutes:
+        ends.append(attempt.start_time + timedelta(minutes=attempt.time_limit_minutes))
+    participation = attempt.contest_participation
+    if participation:
+        if participation.is_disqualified or participation.strict_locked_at:
+            return None
+        ends.append(participation.end_time)
+    return data if ends and now <= min(ends) + GRACE else None
 
 
 def finish_regular_attempt(attempt, submitted=None):

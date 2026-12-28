@@ -33,9 +33,10 @@ class StrictEventEndpointTest(StrictContestMixin, TestCase):
             content_type="application/json",
         )
 
-    def test_anonymous_is_redirected_to_login(self):
+    def test_anonymous_gets_a_login_required_response(self):
         response = self.post(ContestViolationLog.FOCUS_LOST)
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json(), {"ok": False, "state": "login_required"})
 
     def test_get_is_rejected(self):
         self.join()
@@ -162,6 +163,34 @@ class StrictEventEndpointTest(StrictContestMixin, TestCase):
 
         self.assertFalse(data["locked"])
 
+    def test_leaving_again_right_after_a_return_is_a_new_exit(self):
+        # Both exits inside the coalescing window: the second used to vanish,
+        # leaving "returned" as the last word, so its grace period never locked.
+        participation = self.join()
+        self.login()
+
+        self.post(ContestViolationLog.FULLSCREEN_EXIT, nonce="q1")
+        self.post(ContestViolationLog.RETURNED)
+        data = self.post(ContestViolationLog.FULLSCREEN_EXIT, nonce="q2").json()
+
+        self.assertEqual(data["violations"], 2)
+        self.assertFalse(data["locked"])
+        participation.violations.update(created=timezone.now() - timedelta(seconds=60))
+        data = self.post(ContestViolationLog.GRACE_EXPIRED, nonce="q3").json()
+        self.assertTrue(data["locked"])
+
+    def test_the_response_says_whether_this_event_was_counted(self):
+        self.join()
+        self.login()
+
+        first = self.post(ContestViolationLog.FOCUS_LOST, nonce="c1").json()
+        same_exit = self.post(ContestViolationLog.FULLSCREEN_EXIT, nonce="c2").json()
+        paste = self.post(ContestViolationLog.PASTE, nonce="c3").json()
+
+        self.assertTrue(first["counted"])
+        self.assertFalse(same_exit.get("counted", False))
+        self.assertFalse(paste["counted"])
+
     def test_session_start_arms_without_counting(self):
         participation = self.join(armed=False)
         self.login()
@@ -227,6 +256,28 @@ class StrictHeartbeatTest(StrictContestMixin, TestCase):
             timezone.now() - participation.strict_last_seen, timedelta(seconds=30)
         )
 
+    def test_heartbeat_after_reset_reports_unarmed_without_keeping_it_alive(self):
+        participation = self.join()
+        self.login()
+        participation.reset_strict_session()
+
+        response = self.beat()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()["armed"])
+        participation.refresh_from_db()
+        self.assertIsNone(participation.strict_last_seen)
+
+    def test_heartbeat_after_logout_reports_login_required(self):
+        self.join()
+        self.login()
+        self.client.logout()
+
+        response = self.beat()
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json(), {"ok": False, "state": "login_required"})
+
     def test_heartbeat_carries_the_current_end_time(self):
         # An open strict tab cannot be reloaded to pick up an extension, so the
         # header clock takes the end time from every beat.
@@ -258,6 +309,25 @@ class StrictHeartbeatTest(StrictContestMixin, TestCase):
         participation.refresh_from_db()
         # Recorded for a human to read, never counted: flaky wifi produces it.
         self.assertEqual(participation.strict_violations, 0)
+
+    def test_a_page_left_open_outside_fullscreen_logs_a_gap_only_twice(self):
+        # It beats every 15 seconds without ending the gap; each beat past the
+        # limit used to add a row.
+        participation = self.join()
+        ContestParticipation.objects.filter(pk=participation.pk).update(
+            strict_last_seen=timezone.now() - timedelta(seconds=120)
+        )
+        self.login()
+        gaps = participation.violations.filter(action=ContestViolationLog.STRICT_GAP)
+
+        for _ in range(4):
+            self.beat(fullscreen=False)
+        self.assertEqual(gaps.count(), 1)
+
+        # The end of the gap is logged with its full length, then no more.
+        self.beat()
+        self.beat()
+        self.assertEqual(gaps.count(), 2)
 
     def test_a_changed_address_is_recorded(self):
         participation = self.join()

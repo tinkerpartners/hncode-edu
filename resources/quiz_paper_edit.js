@@ -1992,7 +1992,7 @@
         if (desk && mode !== 'preview') return storeDesk();
         if (autoBusy) return false;
         clearTimeout(autosave);
-        if (textPending && mode !== 'save') {
+        if (textPending && !(mode === 'save' && quiet)) {
             clearTimeout(textTimer);
             if (!await applyText()) { message('Văn bản chưa được nhận. Xem thông báo dưới khung sửa.', true); return false; }
         }
@@ -2026,7 +2026,7 @@
                     const base = byId('paper-delivery-list') ? 'Đã giao' : 'Sẵn sàng';
                     byId('paper-version').textContent = base + (response.version > 1 ? ' · bản ' + response.version : '');
                 }
-                message('Đã lưu');
+                message(textPending ? 'Đã lưu, trừ phần văn bản chưa nhận.' : 'Đã lưu', textPending);
                 if (dirty) autosave = setTimeout(() => save('save', true), 1000);
                 if (response.version && !dirty && mode === 'publish') window.location.reload();
                 if (response.version_id) {
@@ -2522,7 +2522,7 @@
     });
     byId('paper-bank-search').addEventListener('submit', event => { event.preventDefault(); fetchBank(); });
     window.addEventListener('beforeunload', event => {
-        if (dirty || autoBusy) {
+        if (dirty || autoBusy || textPending) {
             event.preventDefault();
             event.returnValue = '';
         }
@@ -2833,6 +2833,8 @@
     };
     window.addEventListener('hashchange', openFromHash);
     openFromHash();
+    byId('paper-draw-run').addEventListener('click', () => draw(pendingDrawings()));
+    showPane(window.matchMedia('(max-width:900px)').matches ? 'edit' : 'both', true);
     const target = new URLSearchParams(window.location.search).get('question');
     if (target && /^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(target)) {
         const [si, gi, qi] = target.split('.').map(Number);
@@ -2847,8 +2849,6 @@
             return;
         }
     }
-    byId('paper-draw-run').addEventListener('click', () => draw(pendingDrawings()));
-    showPane(window.matchMedia('(max-width:900px)').matches ? 'edit' : 'both', true);
     selected = editing = data.sections.flatMap(s => s.groups.flatMap(g => g.questions))[0] || null;
     render();
     if (new URLSearchParams(window.location.search).get('review') === '1') setScope('r');

@@ -154,19 +154,46 @@ def corrected(data, choices, fresh):
                 elif field == "rule":
                     question.pop(field, None)
             question.pop("free", None)
-            if mode == "both" and old_key != question["key"]:
-                keys = question.get("alt_keys", []) + [old_key]
-                question["alt_keys"] = [
-                    k for i, k in enumerate(keys) if k not in keys[:i]
-                ][-8:]
-            else:
-                question.pop("alt_keys", None)
+            keys = question.pop("alt_keys", []) + [old_key] if mode == "both" else []
+            question.pop("alt_keys", None)
+            keys = [
+                k
+                for i, k in enumerate(keys)
+                if k not in keys[:i] and k != question["key"]
+            ]
+            if keys:
+                question["alt_keys"] = keys[-8:]
             if new.get("explanation"):
                 question["explanation"] = new["explanation"]
         log.append(
             {"qid": qid, "mode": mode, "before": before, "after": _label(question)}
         )
     return data, log
+
+
+def choices_by_version(versions, choices, fresh):
+    """The chosen corrections each version can take.
+
+    A question reworded in the draft no longer matches an older version. It is
+    left out there, unless no version takes it: then ``corrected`` says why.
+    """
+    fits = {}
+    for version in versions:
+        shapes = {row["qid"]: row for row in differences(version, fresh)}
+        fits[version.pk] = {
+            qid
+            for qid, mode in choices.items()
+            if mode == "free" or not shapes.get(qid, {"moved": True})["moved"]
+        }
+    taken = set().union(*fits.values())
+    return {
+        pk: {
+            qid: mode
+            for qid, mode in choices.items()
+            if qid in found or qid not in taken
+        }
+        for pk, found in fits.items()
+    }
 
 
 def _scores(session, data):
@@ -178,8 +205,9 @@ def _scores(session, data):
 def preview(versions, choices, fresh, limit=200):
     """What regrading would do, without saving anything."""
     rows, total, changed, up, down = [], 0, 0, 0, 0
+    chosen = choices_by_version(versions, choices, fresh)
     for version in versions:
-        data, _ = corrected(version.data, choices, fresh)
+        data, _ = corrected(version.data, chosen[version.pk], fresh)
         for session in (
             QuizPaperSession.objects.filter(version=version, finished_at__isnull=False)
             .select_related("attempt__user__user")
@@ -223,10 +251,14 @@ def apply(quiz, version_ids, choices, fresh, profile, reason):
     now = timezone.now()
     changes, total, changed = [], 0, 0
     participations, attempts = set(), []
-    for version in QuizPaperVersion.objects.select_for_update().filter(
-        quiz=quiz, pk__in=version_ids
-    ):
-        data, log = corrected(version.data, choices, fresh)
+    versions = list(
+        QuizPaperVersion.objects.select_for_update().filter(
+            quiz=quiz, pk__in=version_ids
+        )
+    )
+    chosen = choices_by_version(versions, choices, fresh)
+    for version in versions:
+        data, log = corrected(version.data, chosen[version.pk], fresh)
         if not log:
             continue
         version.data = data

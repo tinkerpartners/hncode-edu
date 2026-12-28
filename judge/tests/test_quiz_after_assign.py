@@ -388,6 +388,67 @@ class AfterAssignTest(AfterAssignCase):
         self.regrade(**{"B/B01": "new"})
         self.assertEqual(marks(), [0, 5])
 
+    def test_accepting_both_again_keeps_the_older_answer(self):
+        delivery = self.assign()
+        one = self.finish(self.start(delivery), {"A/A01": ["a"]})
+        self.set_key("A/A01", key=["b"])
+        for _ in range(2):
+            self.regrade(**{"A/A01": "both"})
+            one.attempt.refresh_from_db()
+            self.assertEqual(one.attempt.score, 5)
+        found = {
+            qid: q
+            for qid, _, q in questions(
+                QuizPaperDelivery.objects.get(pk=delivery.pk).version.data
+            )
+        }
+        self.assertEqual(found["A/A01"]["alt_keys"], [["a"]])
+
+    def test_a_reworded_question_does_not_block_the_others(self):
+        old = self.assign()
+        first = self.finish(self.start(old), {"A/A01": ["b"], "B/B01": "0,7"})
+        # A second version words B01 differently; both versions stay in use.
+        self.set_key("B/B01", body="Tính lại giá trị của biểu thức.")
+        draft = self.quiz.paper_draft
+        draft.refresh_from_db()
+        self.post_json(
+            "save",
+            {
+                "title": self.quiz.title,
+                "action": "publish",
+                "paper": draft.data,
+                "revision": draft.revision,
+            },
+        )
+        latest = self.quiz.paper_versions.first()
+        self.assertNotEqual(latest.pk, old.version_id)
+        practice = QuizPaperDelivery.objects.create(practice=self.quiz, version=latest)
+        second = self.finish(self.start(practice), {"A/A01": ["b"], "B/B01": "0,7"})
+        self.set_key("A/A01", key=["b"])
+        self.set_key("B/B01", key="0,7")
+        self.regrade(**{"A/A01": "new", "B/B01": "new"})
+        for session, score in ((first, 5), (second, 10)):
+            session.attempt.refresh_from_db()
+            self.assertEqual(session.attempt.score, score)
+
+    def test_assigning_again_does_not_change_the_clock_of_a_place_in_use(self):
+        delivery = self.assign()
+        self.start(delivery)
+        close = timezone.localtime(timezone.now() + timedelta(hours=2))
+        self.assign(close_at=close.strftime("%Y-%m-%dT%H:%M"))
+        delivery.refresh_from_db()
+        self.assertIsNone(delivery.close_at)
+
+    def test_admin_can_delete_a_lesson_that_has_a_paper(self):
+        delivery = self.assign()
+        slot = delivery.lesson
+        url = reverse("admin:judge_courselessonquiz_delete", args=[slot.pk])
+        self.assertContains(self.client.get(url), 'name="post"')
+        own = reverse("admin:judge_quizpaperdelivery_delete", args=[delivery.pk])
+        self.assertEqual(self.client.get(own).status_code, 403)
+        self.client.post(url, {"post": "yes"})
+        self.assertFalse(QuizPaperDelivery.objects.filter(pk=delivery.pk).exists())
+
     def test_changed_shape_or_unknown_question_is_refused(self):
         delivery = self.assign()
         self.finish(self.start(delivery), {"A/A01": ["b"]})

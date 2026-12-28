@@ -254,9 +254,13 @@ window.quizLatex = ctx => {
             const fd = new FormData();
             fd.append('image', picked);
             const result = await api(root.dataset.import, fd);
+            keepRead();
             project().images = {...project().images, [name]: /asset:[0-9a-f-]{36}/.exec(result.image)[0]};
             mark();
             drawFiles();
+            refreshState();
+            clearTimeout(readTimer);
+            readTimer = setTimeout(autoRead, 300);
             message('Đã thêm ' + name + '. Bấm tên ảnh để chèn.');
         } catch (err) { message(err.message, true); }
     }

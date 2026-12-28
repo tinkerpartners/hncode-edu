@@ -26,6 +26,7 @@
 {% endblock %}
 
 {% block middle_content %}
+  {% include "messages.html" %}
   {% if not contest.is_strict %}
     <p class="strict-empty">
       {{ _('Strict mode is currently off for this contest. Past violations are still listed below.') }}
@@ -90,6 +91,7 @@
                 <form action="{{ url('contest_strict_unban', contest.key) }}" method="post">
                   {% csrf_token %}
                   <input type="hidden" name="participation" value="{{ row.participation.id }}">
+                  <input type="hidden" name="operation" value="{{ row.participation.strict_operation }}">
                   {% if row.participation.strict_locked_at and not row.participation.is_disqualified %}
                     <input type="text" name="reason" maxlength="200"
                            placeholder="{{ _('Reason (logged)') }}" style="width: 10em;">

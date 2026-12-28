@@ -43,7 +43,7 @@ def shrink_image(content, limit=1_500_000, side=1800):
     """Scale down a large picture so that a long exam stays light to open."""
     if len(content) <= limit:
         return content
-    from PIL import Image
+    from PIL import Image, ImageOps
 
     try:
         with Image.open(io.BytesIO(content)) as picture:
@@ -52,6 +52,8 @@ def shrink_image(content, limit=1_500_000, side=1800):
             fmt = picture.format
             if fmt not in {"PNG", "JPEG", "WEBP"}:
                 return content
+            # Saving drops the orientation tag of a phone photo: turn it first.
+            picture = ImageOps.exif_transpose(picture)
             picture.thumbnail((side, side))
             for kind in (fmt, "WEBP"):
                 out = io.BytesIO()
