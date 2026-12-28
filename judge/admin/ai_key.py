@@ -1,4 +1,5 @@
 import re
+import time
 
 from django import forms
 from django.conf import settings
@@ -12,6 +13,8 @@ from django.views.decorators.debug import sensitive_post_parameters
 from judge.models import AIKey
 from llm_service import keys
 
+# Seconds for one check of several keys: a web worker is stopped after 60.
+CHECK_SECONDS = 30
 PREFIXES = (("sk-or-", AIKey.OPENROUTER), ("sk-ant-", AIKey.ANTHROPIC))
 
 
@@ -177,25 +180,41 @@ class AIKeyAdmin(admin.ModelAdmin):
         if text:
             transaction.on_commit(lambda: self._test(request, obj))
 
-    def _test(self, request, obj):
+    def _test(self, request, obj, timeout=10):
         text = obj.reveal()
         if text is None:
             state, message = "credentials", "Không đọc được, cần nhập lại khóa."
         else:
-            state, message = keys.check(obj.provider, text)
-            if state == "credentials":
+            state, message = keys.check(obj.provider, text, timeout)
+            if state in ("credentials", "billing"):
                 keys.note(obj.pk, state)
             elif state == "ok":
                 AIKey.objects.filter(pk=obj.pk).update(last_error="", rest_until=None)
-        level = {"ok": messages.SUCCESS, "credentials": messages.ERROR}
+        level = {
+            "ok": messages.SUCCESS,
+            "credentials": messages.ERROR,
+            "billing": messages.ERROR,
+        }
         self.message_user(
             request, f"{obj.name}: {message}", level.get(state, messages.WARNING)
         )
 
     @admin.action(description="Kiểm tra khóa đã chọn")
     def test_keys(self, request, queryset):
-        for obj in queryset[:10]:
-            self._test(request, obj)
+        deadline = time.monotonic() + CHECK_SECONDS
+        skipped = []
+        for obj in queryset:
+            left = deadline - time.monotonic()
+            if left < 2:
+                skipped.append(obj.name)
+            else:
+                self._test(request, obj, min(10, left))
+        if skipped:
+            self.message_user(
+                request,
+                "Hết thời gian, chưa kiểm tra: " + ", ".join(skipped) + ".",
+                messages.WARNING,
+            )
 
     def changelist_view(self, request, extra_context=None):
         return super().changelist_view(

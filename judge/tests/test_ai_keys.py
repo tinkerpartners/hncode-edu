@@ -3,19 +3,24 @@
 import copy
 import json
 import os
+import tempfile
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import fastapi_poe as fp
 import httpx
+import requests
 from django.contrib.admin.models import LogEntry
 from django.contrib.auth.models import Permission
 from django.core import serializers
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from fastapi_poe.client import AttachmentUploadError
 
 from judge.admin.ai_key import AIKeyAdmin, AIKeyForm
-from judge.models import AIKey, LLMUsageLedger
+from judge.models import AIKey, LLMUsageLedger, Problem, ProblemGroup
+from judge.tasks.quiz_import import quiz_import_task
 from judge.tests.test_grades_live_refresh import make_profile
 from judge.utils import quiz_ai
 from llm_service import keys, openrouter_chat
@@ -30,7 +35,7 @@ REQUEST = LLMRequest(system="s", user="u")
 
 
 def add(text, name="Khóa", **values):
-    key = AIKey(name=name, **values)
+    key = AIKey(name=name, **{"for_quiz": True, "for_other": True, **values})
     key.seal(text)
     key.save()
     return key
@@ -133,6 +138,16 @@ class StoredKeyTest(KeyCase):
         self.assertIsNone(keys.saved("quiz", ["openrouter"]))
         self.assertEqual(keys.saved("other", ["openrouter"]), ONE)
 
+    def test_new_key_moves_no_other_work(self):
+        key = AIKey(name="a")
+        key.seal(ONE)
+        key.save()
+        self.assertIsNone(keys.saved("quiz", ["openrouter"]))
+        self.assertIsNone(keys.saved("other", ["openrouter"]))
+        self.assertEqual(keys.saved("standardization", ["openrouter"]), ONE)
+        form = AIKeyForm()
+        self.assertFalse(form["for_quiz"].value() or form["for_other"].value())
+
     def test_order_then_failed_keys_last(self):
         first, second = add(ONE, order=2), add(TWO, order=1)
         chain = keys.saved("quiz", ["openrouter"])
@@ -167,6 +182,51 @@ class ProviderTest(KeyCase):
         key.refresh_from_db()
         self.assertEqual((len(session.keys), key.last_error), (1, ""))
 
+    def test_error_inside_a_good_status(self):
+        first = add(ONE)
+        add(TWO)
+        body = {"error": {"code": 402, "message": "no"}}
+        session = Session(Reply(body=body), Reply(body=ANSWER))
+        with session.patch():
+            get_provider("openrouter", use="quiz").complete(REQUEST)
+        self.assertEqual(session.keys, [ONE, TWO])
+        first.refresh_from_db()
+        self.assertEqual((first.last_error, first.last_used_at), ("billing", None))
+
+    def test_paid_error_is_reported_and_not_bought_again(self):
+        add(ONE)
+        add(TWO)
+        usage = {"prompt_tokens": 5, "completion_tokens": 2, "cost": 0.01}
+        body = {"error": {"code": 429, "message": "no"}, "usage": usage}
+        session = Session(Reply(body=body))
+        with session.patch(), self.assertRaises(LLMProviderError) as caught:
+            get_provider("openrouter", use="quiz").complete(REQUEST)
+        self.assertEqual(session.keys, [ONE])
+        self.assertEqual(caught.exception.usage_response.cost_usd, Decimal("0.01"))
+
+    def test_keys_share_one_deadline(self):
+        add(ONE)
+        add(TWO)
+        now, waits = [0.0], []
+
+        def post(url, *, timeout, **_):
+            waits.append(timeout)
+            now[0] += timeout
+            if len(waits) == 3:
+                return refused(429)
+            raise requests.Timeout
+
+        clock = SimpleNamespace(monotonic=lambda: now[0], sleep=lambda _: None)
+        provider = get_provider("openrouter", use="quiz")
+        provider.timeout = 90
+        provider._session = SimpleNamespace(post=post)
+        with patch("llm_service.providers.openrouter.time", clock), patch(
+            "llm_service.providers.openrouter._sleep"
+        ), self.assertRaises(LLMProviderError):
+            provider.complete(REQUEST)
+        # What one key may take: three tries and two waits of 30 seconds.
+        self.assertEqual(waits, [90, 90, 90, 60])
+
     def test_all_keys_refused(self):
         add(ONE)
         add(TWO)
@@ -195,7 +255,9 @@ class ProviderTest(KeyCase):
                 return SimpleNamespace(processing_status="ended", request_counts=None)
 
             batches = SimpleNamespace(retrieve=retrieve)
-            return SimpleNamespace(messages=SimpleNamespace(batches=batches))
+            made = SimpleNamespace(messages=SimpleNamespace(batches=batches))
+            made.with_options = lambda **_: made
+            return made
 
         with patch(
             "llm_service.providers.anthropic_api._sdk",
@@ -254,6 +316,50 @@ class OtherTasksTest(KeyCase):
         with patch("fastapi_poe.get_bot_response_sync", side_effect=respond):
             self.assertEqual(self.service(timeout=0).call_llm("hỏi"), "xong")
         self.assertEqual(used, ["1", "2"])
+
+    def test_poe_upload_moves_to_the_next_key(self):
+        first = add(POE + "1", provider="poe")
+        add(POE + "2", provider="poe")
+        done = fp.Attachment(url="https://x", content_type="image/png", name="a.png")
+
+        def upload(api_key, **_):
+            if api_key[-1] == "1":
+                raise AttachmentUploadError("402 Payment Required: no")
+            return done
+
+        with patch("fastapi_poe.upload_file_sync", side_effect=upload):
+            self.assertEqual(self.service().attach(b"x", "a.png"), done)
+        first.refresh_from_db()
+        self.assertEqual(first.last_error, "billing")
+
+    def test_daily_cap_does_not_blame_the_key(self):
+        key = add(ONE)
+        add(TWO)
+        LLMUsageLedger.objects.create(
+            provider="openrouter", model="m", step="site_ai", cost_usd=Decimal("2")
+        )
+        with override_settings(SITE_AI_USD_PER_DAY=2), Session().patch():
+            with self.assertRaises(PoeRequestError) as caught:
+                self.service(raise_provider_errors=True).call_llm("hỏi")
+        self.assertEqual(caught.exception.code, "budget")
+        key.refresh_from_db()
+        self.assertEqual(key.last_error, "")
+        with override_settings(SITE_AI_USD_PER_DAY=None):
+            with Session(Reply(events=[said("được")])).patch():
+                self.assertEqual(self.service().call_llm("hỏi"), "được")
+
+    def test_word_file_with_pictures_is_refused(self):
+        add(ONE)
+
+        def read(raw, save_image):
+            return f"Câu 1 ![Hình]({save_image(b'x')})", []
+
+        with tempfile.NamedTemporaryFile(suffix=".docx", delete=False) as file:
+            file.write(b"PK")
+        with patch("judge.tasks.quiz_import.read_docx", side_effect=read):
+            result = quiz_import_task.run(file.name, 1)
+        self.assertFalse(result["success"])
+        self.assertIn("PDF", result["error"])
 
     def test_text_and_picture_over_openrouter(self):
         add(ONE)
@@ -442,8 +548,13 @@ class AdminPageTest(KeyCase):
         for url in (self.list, self.new, edit):
             self.assertEqual(self.client.get(url).status_code, 403)
 
+    @override_settings(QUIZ_AI_ENABLED=None)
     def test_page_says_what_each_task_runs_on(self):
         self.assertContains(self.client.get(self.list), "chưa có khóa", count=3)
+        with override_settings(QUIZ_AI_ENABLED=False):
+            key = add(TWO)
+            self.assertContains(self.client.get(self.list), "đang tắt trong cấu hình")
+            key.delete()
         add(ONE, for_other=False)
         page = self.client.get(self.list)
         self.assertContains(page, "1 khóa OpenRouter", count=2)
@@ -460,6 +571,41 @@ class AdminPageTest(KeyCase):
         key.refresh_from_db()
         self.assertEqual(key.last_error, "")
 
+    def test_check_stops_in_time_and_names_the_rest(self):
+        chosen = [add(ONE, name="Một").pk, add(TWO, name="Hai").pk]
+        now = [0.0]
+
+        def slow(*_):
+            now[0] += 29
+            return "billing", "Khóa đã hết hạn mức chi tiêu."
+
+        self.check.side_effect = slow
+        clock = SimpleNamespace(monotonic=lambda: now[0])
+        with patch("judge.admin.ai_key.time", clock):
+            page = self.client.post(
+                self.list,
+                {"action": "test_keys", "_selected_action": chosen},
+                follow=True,
+            )
+        self.check.assert_called_once()
+        self.assertContains(page, "chưa kiểm tra: Hai.")
+        self.assertEqual(AIKey.objects.get(name="Một").last_error, "billing")
+
+    def test_solution_codes_offer_the_model_in_use(self):
+        add(ONE)
+        Problem.objects.create(
+            code="aikeycodes",
+            name="Codes",
+            description="x",
+            group=ProblemGroup.objects.create(name="aikey", full_name="aikey"),
+            points=1,
+            time_limit=1,
+            memory_limit=65536,
+        )
+        page = self.client.get(reverse("problem_solution_codes", args=["aikeycodes"]))
+        self.assertContains(page, f'<option value="{openrouter_chat.model_name()}"')
+        self.assertNotContains(page, '<option value="Gemini-3-Flash"')
+
 
 class CheckTest(KeyCase):
     def test_answers(self):
@@ -467,6 +613,7 @@ class CheckTest(KeyCase):
         for status, body, state, words in (
             (200, left, "ok", "còn 2,80 USD"),
             (200, {"data": {"limit_remaining": None}}, "ok", "Khóa dùng được."),
+            (200, {"data": {"limit_remaining": 0}}, "billing", "hết hạn mức"),
             (401, {}, "credentials", "từ chối"),
             (500, {}, "unknown", "500"),
         ):
@@ -476,3 +623,9 @@ class CheckTest(KeyCase):
                 found, message = keys.check("openrouter", ONE)
                 self.assertEqual(found, state)
                 self.assertIn(words, message)
+
+    @override_settings(STANDARDIZATION_OPENROUTER_BASE_URL="https://proxy/v1/")
+    def test_asks_the_address_in_use(self):
+        with patch("requests.get", return_value=Reply(200, {})) as get:
+            keys.check("openrouter", ONE)
+        self.assertEqual(get.call_args.args, ("https://proxy/v1/key",))

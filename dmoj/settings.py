@@ -683,9 +683,9 @@ STANDARDIZATION_GUIDED_POLL_MAX_ATTEMPTS = 120
 STANDARDIZATION_OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 # Quiz authoring help. The fast model solves without the key; the second model
 # only judges disagreements. Cost is kept in LLMUsageLedger (step "quiz_*").
-# None: on once the admin site has a key ticked for Quiz ("Khóa AI").
-# True: also with OPENROUTER_API_KEY. False: always off.
-QUIZ_AI_ENABLED = None
+# False: always off. None: on once the admin site has a key ticked for Quiz
+# ("Khóa AI"). True: also with OPENROUTER_API_KEY.
+QUIZ_AI_ENABLED = False
 # Run `manage.py quiz_ai_check` on the server first: OpenRouter refuses some
 # models by region. Both models must read images and return structured output.
 QUIZ_AI_MODEL = os.environ.get("QUIZ_AI_MODEL") or "openai/gpt-6-luna"
@@ -694,6 +694,13 @@ QUIZ_AI_USD_PER_DAY = 5
 # Model for the other AI tasks when their key is an OpenRouter key.
 # None = QUIZ_AI_MODEL.
 SITE_AI_OPENROUTER_MODEL = os.environ.get("SITE_AI_OPENROUTER_MODEL")
+# Longest answer of that model, its thinking included.
+SITE_AI_OPENROUTER_MAX_TOKENS = 16000
+# Their cost over OpenRouter in 24 hours (step "site_ai"). None = no cap.
+SITE_AI_USD_PER_DAY = 5
+# Encrypts the keys entered in the admin site. None = SECRET_KEY. After a change
+# the keys have to be entered again.
+AI_KEY_SECRET = None
 # TeX and AI run in Celery so that they never hold a web process. Without a
 # worker, set False: they then run inside the request, a few at a time.
 QUIZ_JOBS_ASYNC = True
@@ -715,7 +722,8 @@ STANDARDIZATION_BOT_USERNAME = "standardization_bot"
 STANDARDIZATION_JUDGE_ID = None
 STANDARDIZATION_VERIFY_LANGUAGE = "CPP17"
 STANDARDIZATION_KEEP_VERIFICATION_SUBMISSIONS = False
-# Spend caps (USD, summed from LLMUsageLedger; None = no cap). Hitting one
+# Spend caps (USD, summed from LLMUsageLedger without the Quiz and "site_ai"
+# rows, which have their own caps; None = no cap). Hitting one
 # pauses the batch and skips the step — there is no automatic model downgrade.
 STANDARDIZATION_BUDGET_USD_PER_PROBLEM = 2.0
 STANDARDIZATION_BUDGET_USD_PER_BATCH = None

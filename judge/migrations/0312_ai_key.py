@@ -44,16 +44,27 @@ class Migration(migrations.Migration):
                     "fingerprint",
                     models.CharField(editable=False, max_length=64, unique=True),
                 ),
-                ("for_quiz", models.BooleanField(default=True, verbose_name="Quiz")),
+                (
+                    "for_quiz",
+                    models.BooleanField(
+                        default=False,
+                        help_text="Đánh dấu là phần Quiz cũ (nhập đề, trợ giúp câu hỏi) dùng khóa này ngay. AI của Quiz nhiều phần còn cần QUIZ_AI_ENABLED = None hoặc True trên máy chủ.",
+                        verbose_name="Quiz",
+                    ),
+                ),
                 (
                     "for_standardization",
-                    models.BooleanField(default=True, verbose_name="Chuẩn hóa bài tập"),
+                    models.BooleanField(
+                        default=True,
+                        help_text="Đánh dấu là chuẩn hóa bài tập dùng khóa này thay cho khóa cùng loại trong cấu hình máy chủ.",
+                        verbose_name="Chuẩn hóa bài tập",
+                    ),
                 ),
                 (
                     "for_other",
                     models.BooleanField(
-                        default=True,
-                        help_text="Sửa đề Markdown, gắn thẻ, lời giải, trợ lý ra đề, rà soát bài.",
+                        default=False,
+                        help_text="Sửa đề Markdown, gắn thẻ, lời giải, trợ lý ra đề, rà soát bài. Đánh dấu là các việc này dùng khóa này thay cho POE_API_KEY; với khóa OpenRouter thì đổi cả mô hình (SITE_AI_OPENROUTER_MODEL).",
                         verbose_name="Tác vụ AI khác",
                     ),
                 ),
@@ -61,7 +72,7 @@ class Migration(migrations.Migration):
                     "order",
                     models.PositiveSmallIntegerField(
                         default=1,
-                        help_text="Số nhỏ dùng trước. Khóa lỗi hoặc hết hạn mức thì chuyển sang khóa sau.",
+                        help_text="Số nhỏ dùng trước. Khóa bị từ chối hoặc hết hạn mức thì chuyển sang khóa sau của cùng nhà cung cấp ngay trong lượt đó; khóa của nhà cung cấp khác được dùng từ lượt sau.",
                         verbose_name="thứ tự",
                     ),
                 ),

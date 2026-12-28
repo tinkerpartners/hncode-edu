@@ -242,11 +242,12 @@ vẫn có thể giải được dù chứa các từ listen/hear.
 
 
 def enabled():
-    """On when QUIZ_AI_ENABLED is set, or when the admin site has a key for Quiz.
+    """Off until a site opts in; see QUIZ_AI_ENABLED in the settings.
 
-    QUIZ_AI_ENABLED = False keeps it off whatever keys there are.
+    True needs a key for Quiz in the admin site or OPENROUTER_API_KEY. None needs
+    the one in the admin site. False keeps it off whatever keys there are.
     """
-    wanted = getattr(settings, "QUIZ_AI_ENABLED", None)
+    wanted = getattr(settings, "QUIZ_AI_ENABLED", False)
     if os.environ.get("QUIZ_AI_ENABLED") == "1":
         wanted = True
     if wanted and getattr(settings, "OPENROUTER_API_KEY", None):

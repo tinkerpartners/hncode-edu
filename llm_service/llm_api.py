@@ -12,6 +12,8 @@ import os
 from typing import Optional, List
 import logging
 
+from fastapi_poe.client import AttachmentUploadError
+
 from llm_service import keys
 
 logger = logging.getLogger(__name__)
@@ -20,21 +22,33 @@ logger = logging.getLogger(__name__)
 class PoeRequestError(Exception):
     """A provider failure identified without returning its raw response."""
 
-    def __init__(self, code):
+    def __init__(self, code, detail=""):
         self.code = code
+        self.detail = detail
         super().__init__(code)
 
 
-def _poe_error_code(exc):
+def _poe_status(exc):
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    if status is None and isinstance(exc, AttachmentUploadError):
+        # An upload keeps the status only at the start of its message.
+        found = re.match(r"(\d{3})\b", str(exc))
+        status = int(found[1]) if found else None
+    return status
+
+
+def _poe_error(exc):
     current = exc
     while current is not None:
-        status = getattr(getattr(current, "response", None), "status_code", None)
+        status = _poe_status(current)
         if status in (401, 403):
-            return "credentials"
-        if status in (402, 429):
-            return "quota"
+            return PoeRequestError("credentials")
+        if status == 402:
+            return PoeRequestError("quota", "billing")
+        if status == 429:
+            return PoeRequestError("quota")
         if isinstance(current, (TimeoutError, httpx.TimeoutException)):
-            return "timeout"
+            return PoeRequestError("timeout")
         current = current.__cause__
     # Poe can report errors inside the streaming response instead of HTTP.
     if isinstance(exc, fp.BotError):
@@ -43,13 +57,12 @@ def _poe_error_code(exc):
             s in message
             for s in ("invalid api key", "unauthorized", "authentication failed")
         ):
-            return "credentials"
-        if any(
-            s in message
-            for s in ("insufficient points", "compute points", "rate limit", "quota")
-        ):
-            return "quota"
-    return "provider"
+            return PoeRequestError("credentials")
+        if any(s in message for s in ("insufficient points", "compute points")):
+            return PoeRequestError("quota", "billing")
+        if any(s in message for s in ("rate limit", "quota")):
+            return PoeRequestError("quota")
+    return PoeRequestError("provider")
 
 
 class LLMService:
@@ -78,19 +91,23 @@ class LLMService:
 
             self.bot_name = model_name()
 
-    def _ask_openrouter(self, messages, **options):
+    def _ask_openrouter(self, messages, timeout, **options):
         from llm_service import openrouter_chat
         from llm_service.providers.base import LLMProviderError
 
+        # Spare keys share the time one key would have had.
+        deadline = time.monotonic() + (timeout or 900)
         while True:
             try:
-                text = openrouter_chat.answer(self.api_key, messages, **options)
+                text = openrouter_chat.answer(
+                    self.api_key, messages, deadline=deadline, **options
+                )
                 keys.worked(self.api_key)
                 return text
             except LLMProviderError as error:
                 logger.warning("OpenRouter request failed (%s)", error.code)
                 spare = keys.failed(self.api_key, error)
-                if spare is not None:
+                if spare is not None and time.monotonic() < deadline:
                     self.api_key = spare
                     continue
                 if self.raise_provider_errors:
@@ -110,7 +127,7 @@ class LLMService:
                     file=raw, file_name=name, api_key=self.api_key
                 )
             except Exception as error:
-                spare = keys.failed(self.api_key, _poe_error_code(error))
+                spare = keys.failed(self.api_key, _poe_error(error))
                 if spare is None:
                     raise
                 self.api_key = spare
@@ -145,6 +162,7 @@ class LLMService:
                 on_partial=on_partial,
             )
         response = ""
+        started = time.monotonic()
 
         def _timeout_handler(signum, frame):
             raise TimeoutError(f"LLM streaming timed out after {stream_timeout}s")
@@ -194,21 +212,26 @@ class LLMService:
             return response.strip()
 
         except Exception as e:
-            code = _poe_error_code(e)
-            logger.warning("Poe request failed (%s)", code)
-            spare = keys.failed(self.api_key, code)
-            if spare is not None and not response:
+            error = _poe_error(e)
+            logger.warning("Poe request failed (%s)", error.code)
+            spare = keys.failed(self.api_key, error)
+            left = stream_timeout
+            if stream_timeout > 0:
+                # Spare keys share the time one key would have had.
+                left = int(stream_timeout - (time.monotonic() - started))
+            in_time = stream_timeout <= 0 or left > 0
+            if spare is not None and not response and in_time:
                 self.api_key = spare
                 return self._get_response(
                     messages,
                     tools=tools,
                     tool_executables=tool_executables,
                     strip_thinking=strip_thinking,
-                    timeout=timeout,
+                    timeout=left,
                     on_partial=on_partial,
                 )
             if self.raise_provider_errors:
-                raise PoeRequestError(code) from None
+                raise error from None
             return None
 
     def _remove_thinking_content(self, text: str) -> str:

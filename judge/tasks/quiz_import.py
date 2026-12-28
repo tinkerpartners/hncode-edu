@@ -76,7 +76,14 @@ def quiz_import_task(self, file_path, user_id):
         )
         if service.on_openrouter and filename.lower().endswith(".docx"):
             # Models there read pictures and PDF, not Word.
-            text = read_docx(file_bytes, lambda *_: "")[0]
+            pictures = []
+            text = read_docx(file_bytes, lambda raw: pictures.append(1) or "")[0]
+            if pictures or "WORD CẦN SỬA]" in text:
+                return {
+                    "success": False,
+                    "error": "Tệp Word này có hình hoặc công thức mà AI không nhận "
+                    "được. Lưu lại thành PDF rồi thử lại.",
+                }
             file_bytes, filename = text.encode(), filename[:-5] + ".md"
         attachment = service.attach(file_bytes, filename)
         if attachment is None:

@@ -10,6 +10,8 @@ import logging
 import mimetypes
 import re
 import time
+from datetime import timedelta
+from decimal import Decimal
 
 import fastapi_poe as fp
 import requests
@@ -29,7 +31,7 @@ from llm_service.providers.openrouter import (
 
 logger = logging.getLogger(__name__)
 
-MAX_TOKENS = 16000
+MAX_TOKENS = 16000  # thinking included; see SITE_AI_OPENROUTER_MAX_TOKENS
 MAX_TOOL_ROUNDS = 6
 MAX_FILE = 20 * 1024 * 1024
 STEP = "site_ai"
@@ -95,6 +97,22 @@ def _record(model, data):
         )
     except Exception as exc:  # noqa: BLE001
         logger.warning("AI usage was not recorded (%s)", type(exc).__name__)
+
+
+def _over_budget():
+    """Whether these tasks have used up SITE_AI_USD_PER_DAY (None: no cap)."""
+    cap = getattr(settings, "SITE_AI_USD_PER_DAY", 5)
+    if cap is None:
+        return False
+    from django.db.models import Sum
+    from django.utils import timezone
+
+    from judge.models import LLMUsageLedger
+
+    spent = LLMUsageLedger.objects.filter(
+        step=STEP, created_at__gte=timezone.now() - timedelta(days=1)
+    ).aggregate(total=Sum("cost_usd"))["total"]
+    return (spent or 0) >= Decimal(str(cap))
 
 
 def _open(provider, body, deadline):
@@ -194,13 +212,15 @@ def _run_tool(executables, call):
         return "The tool failed."
 
 
-def answer(api_key, messages, *, tools, executables, timeout, on_partial):
+def answer(api_key, messages, *, tools, executables, deadline, on_partial):
+    if _over_budget():
+        # Not "quota": no key is at fault, and another one would not help.
+        raise LLMProviderError("budget")
     provider = OpenRouterProvider(api_key=api_key)
-    deadline = time.monotonic() + (timeout or 900)
     body = {
         "model": model_name(),
         "messages": [_message(m) for m in messages],
-        "max_tokens": MAX_TOKENS,
+        "max_tokens": getattr(settings, "SITE_AI_OPENROUTER_MAX_TOKENS", MAX_TOKENS),
         "reasoning": {"effort": "medium", "exclude": True},
         "stream": True,
         "usage": {"include": True},

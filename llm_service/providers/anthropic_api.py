@@ -17,6 +17,7 @@ Design notes (see docs/PROBLEM_STANDARDIZATION.md):
 """
 
 import logging
+import time
 
 from django.conf import settings
 
@@ -35,6 +36,7 @@ from llm_service.providers.base import (
 logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "claude-opus-5-5"
+MAX_RETRIES = 2  # done by the SDK
 
 
 def _sdk():
@@ -113,7 +115,7 @@ class AnthropicProvider(LLMProvider):
                 raise LLMProviderError("config", "ANTHROPIC_API_KEY is not set")
             anthropic = _sdk()
             self._client = anthropic.Anthropic(
-                api_key=self.api_key, timeout=self.timeout, max_retries=2
+                api_key=self.api_key, timeout=self.timeout, max_retries=MAX_RETRIES
             )
         return self._client
 
@@ -123,9 +125,13 @@ class AnthropicProvider(LLMProvider):
         ``pass_on`` adds error codes after which another key may still work: a
         batch can only be read with a key of the account that sent it.
         """
+        # Spare keys share the time one key may take with all its retries.
+        tries = MAX_RETRIES + 1
+        deadline = time.monotonic() + tries * self.timeout
+        client = self.client
         while True:
             try:
-                result = run(self.client)
+                result = run(client)
                 break
             except LLMProviderError:
                 raise
@@ -134,9 +140,11 @@ class AnthropicProvider(LLMProvider):
                 spare = keys.failed(self.api_key, err)
                 if spare is None and err.code in pass_on:
                     spare = next(iter(getattr(self.api_key, "rest", ())), None)
-                if spare is None:
+                left = deadline - time.monotonic()
+                if spare is None or left <= 0:
                     raise err from None
                 self.api_key, self._client = spare, None
+                client = self.client.with_options(timeout=left / tries)
         keys.worked(self.api_key)
         return result
 

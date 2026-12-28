@@ -365,11 +365,15 @@ LOGGING = {
 # OPENROUTER_API_KEY = ""
 # STANDARDIZATION_OPENROUTER_MODEL = "openai/gpt-6-luna"
 # Quiz authoring help; check the models with `manage.py quiz_ai_check`.
-# AI keys can be entered in the admin site ("Khóa AI") instead of here.
-# QUIZ_AI_ENABLED = True
+# AI keys can be entered in the admin site ("Khóa AI") instead of here. They are
+# encrypted with SECRET_KEY, or with this value if set. Set it before entering
+# keys: after a change they have to be entered again. Never commit it.
+# AI_KEY_SECRET = ""
+# QUIZ_AI_ENABLED = True  # None: only with a key ticked for Quiz in the admin site
 # QUIZ_AI_MODEL = "deepseek/deepseek-v4.1-flash"
 # QUIZ_AI_CHECK_MODEL = "mistralai/mistral-5-flash"
 # QUIZ_AI_USD_PER_DAY = 5
+# SITE_AI_USD_PER_DAY = 5  # the other AI tasks over OpenRouter
 # USE_ML = True  # Enables vector/embedding features after running the relevant judge/ml setup.
 # GEMINI_API_KEY = ""  # Required for semantic search embeddings; can also use environment variable.
 # SEMANTIC_SEARCH_MODEL = "gemini-embedding-2"

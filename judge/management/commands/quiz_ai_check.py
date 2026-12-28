@@ -27,8 +27,8 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         if not quiz_ai.enabled():
             raise CommandError(
-                "Chưa có khóa: thêm ở mục Khóa AI trong admin, "
-                "hoặc đặt QUIZ_AI_ENABLED và OPENROUTER_API_KEY."
+                "AI của Quiz đang tắt. Đặt QUIZ_AI_ENABLED = True, rồi thêm khóa cho "
+                "Quiz ở mục Khóa AI trong admin hoặc đặt OPENROUTER_API_KEY."
             )
         token = "00000000-0000-0000-0000-000000000000"
         question, _ = quiz_ai._draft_question(

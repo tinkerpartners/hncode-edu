@@ -130,6 +130,13 @@ class BudgetTest(TestCase):
         with self.assertRaises(budget.BudgetExceeded) as ctx:
             budget.check_budget(problem=other)
         self.assertEqual(ctx.exception.scope, "day")
+        # Quiz and the other AI tasks have their own caps
+        LLMUsageLedger.objects.all().delete()
+        for step in ("quiz_review", "site_ai"):
+            LLMUsageLedger.objects.create(
+                provider="x", model="m", step=step, cost_usd=Decimal("9")
+            )
+        self.assertEqual(budget.check_budget(problem=other).day, Decimal("0"))
         # unknown-cost rows do not count
         LLMUsageLedger.objects.create(
             provider="poe", model="m", step="s", cost_usd=None

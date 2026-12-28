@@ -25,6 +25,7 @@ MARKDOWN_ERRORS = {
     ),
     "credentials": _("Khóa AI bị từ chối. Quản trị viên cần kiểm tra mục Khóa AI."),
     "quota": _("AI đã hết hạn mức hoặc đang giới hạn yêu cầu. Vui lòng thử lại sau."),
+    "budget": _("AI đã dùng hết hạn mức chi phí trong ngày. Vui lòng thử lại sau."),
     "timeout": _("AI phản hồi quá lâu. Vui lòng thử lại."),
     "model": _(
         "Mô hình AI không dùng được ở khu vực đặt máy chủ. "

@@ -205,7 +205,7 @@ proposal. Banner *Hoàn tất* khi cả năm nhóm đã áp dụng và lời gi�
 ## Chạy lô bằng Message Batches và trần chi phí (PR-F)
 
 **Trần chi phí** (`budget.py`): tổng `cost_usd` trong `LLMUsageLedger` theo bài / batch / ngày / toàn
-bộ so với `STANDARDIZATION_BUDGET_USD_PER_{PROBLEM,BATCH,DAY,TOTAL}` (`None` = không giới hạn). Chạm
+bộ (không kể dòng `quiz_*` và `site_ai`, có trần riêng) so với `STANDARDIZATION_BUDGET_USD_PER_{PROBLEM,BATCH,DAY,TOTAL}` (`None` = không giới hạn). Chạm
 trần → batch chuyển `PAUSED` (lý do trong `counters_json.paused_reason`), bước bị bỏ qua, **không
 hạ model**. Dòng sổ không có giá (Poe) tính là 0; dòng `openrouter` mang giá API trả về nên trần
 vẫn có tác dụng. Mở lại bằng admin (*Resume*) sau khi nâng trần.

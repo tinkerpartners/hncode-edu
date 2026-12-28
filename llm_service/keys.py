@@ -114,16 +114,25 @@ def worked(secret):
     ).update(last_error="", rest_until=None, last_used_at=now)
 
 
-def check(provider, text):
+def check(provider, text, timeout=10):
     """Ask the provider about a key without running a model.
 
-    Returns ``(state, message)``; state is "ok", "credentials" or "unknown".
+    Returns ``(state, message)``; state is "ok", "credentials", "billing" or
+    "unknown". Connecting and reading get half of ``timeout`` each.
     """
     import requests
+    from django.conf import settings
 
+    from llm_service.providers.openrouter import DEFAULT_BASE_URL
+
+    # The address the requests go to: a proxy has its own keys.
+    openrouter = (
+        getattr(settings, "STANDARDIZATION_OPENROUTER_BASE_URL", None)
+        or DEFAULT_BASE_URL
+    ).rstrip("/")
     url, headers = {
         "openrouter": (
-            "https://openrouter.ai/api/v1/key",
+            f"{openrouter}/key",
             {"Authorization": f"Bearer {text}"},
         ),
         "poe": (
@@ -136,7 +145,12 @@ def check(provider, text):
         ),
     }[provider]
     try:
-        reply = requests.get(url, headers=headers, timeout=8, allow_redirects=False)
+        reply = requests.get(
+            url,
+            headers=headers,
+            timeout=(timeout / 2, timeout / 2),
+            allow_redirects=False,
+        )
         body = reply.json()
     except (requests.RequestException, ValueError):
         return "unknown", "Chưa kiểm được khóa: nhà cung cấp chưa trả lời."
@@ -147,11 +161,15 @@ def check(provider, text):
     if provider == "openrouter":
         left = (body.get("data") or {}).get("limit_remaining")
         if isinstance(left, (int, float)):
+            if left <= 0:
+                return "billing", "Khóa đã hết hạn mức chi tiêu."
             amount = f"{left:.2f}".replace(".", ",")
             return "ok", f"Khóa dùng được, còn {amount} USD trong hạn mức của khóa."
     if provider == "poe" and isinstance(
         body.get("current_point_balance"), (int, float)
     ):
+        if body["current_point_balance"] <= 0:
+            return "billing", "Khóa đã hết điểm."
         points = f"{body['current_point_balance']:,.0f}".replace(",", ".")
         return "ok", f"Khóa dùng được, còn {points} điểm."
     return "ok", "Khóa dùng được."

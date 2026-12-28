@@ -22,13 +22,13 @@ from django.db.models import Count, Sum
 from django.utils import timezone
 
 from judge.models.standardization import (
-    LLMUsageLedger,
     StandardizationAuditSample,
     StandardizationBatch,
     StandardizationDecision,
     StandardizationDisposition,
     StandardizationProposal,
 )
+from judge.standardization.budget import standardization_ledger
 from judge.standardization.enums import (
     ActorKind,
     DecisionAction,
@@ -186,7 +186,7 @@ def collect(days=30):
         ] += 1
     funnel, failures, by_model = solution_funnel(since)
     groups, notes = human_reviews(since)
-    ledger = LLMUsageLedger.objects.filter(created_at__gte=since)
+    ledger = standardization_ledger().filter(created_at__gte=since)
     cost_by_model = {
         model: str(total or 0)
         for model, total in ledger.values_list("model")

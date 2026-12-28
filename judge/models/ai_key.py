@@ -48,17 +48,26 @@ class AIKey(models.Model):
     head = models.CharField(max_length=3, editable=False)
     tail = models.CharField(max_length=3, editable=False)
     fingerprint = models.CharField(max_length=64, unique=True, editable=False)
-    for_quiz = models.BooleanField("Quiz", default=True)
-    for_standardization = models.BooleanField("Chuẩn hóa bài tập", default=True)
+    # Off by default: saving a key must not switch on or move other work.
+    for_quiz = models.BooleanField(
+        "Quiz",
+        default=False,
+        help_text="Đánh dấu là phần Quiz cũ (nhập đề, trợ giúp câu hỏi) dùng khóa này ngay. AI của Quiz nhiều phần còn cần QUIZ_AI_ENABLED = None hoặc True trên máy chủ.",
+    )
+    for_standardization = models.BooleanField(
+        "Chuẩn hóa bài tập",
+        default=True,
+        help_text="Đánh dấu là chuẩn hóa bài tập dùng khóa này thay cho khóa cùng loại trong cấu hình máy chủ.",
+    )
     for_other = models.BooleanField(
         "Tác vụ AI khác",
-        default=True,
-        help_text="Sửa đề Markdown, gắn thẻ, lời giải, trợ lý ra đề, rà soát bài.",
+        default=False,
+        help_text="Sửa đề Markdown, gắn thẻ, lời giải, trợ lý ra đề, rà soát bài. Đánh dấu là các việc này dùng khóa này thay cho POE_API_KEY; với khóa OpenRouter thì đổi cả mô hình (SITE_AI_OPENROUTER_MODEL).",
     )
     order = models.PositiveSmallIntegerField(
         "thứ tự",
         default=1,
-        help_text="Số nhỏ dùng trước. Khóa lỗi hoặc hết hạn mức thì chuyển sang khóa sau.",
+        help_text="Số nhỏ dùng trước. Khóa bị từ chối hoặc hết hạn mức thì chuyển sang khóa sau của cùng nhà cung cấp ngay trong lượt đó; khóa của nhà cung cấp khác được dùng từ lượt sau.",
     )
     is_active = models.BooleanField("đang bật", default=True)
     last_error = models.CharField(max_length=20, blank=True, editable=False)
