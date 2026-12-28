@@ -8,6 +8,13 @@ user grades and prerequisite requirements.
 
 from collections import defaultdict, deque
 
+from django.db import transaction
+from django.utils.translation import gettext as _
+
+
+class LessonOrderError(ValueError):
+    """The requested lesson order cannot be saved; the message is for the user."""
+
 
 def get_lesson_prerequisites_graph(course, valid_orders=None):
     """
@@ -55,6 +62,84 @@ def get_lessons_by_order(course):
     """
     lessons = course.lessons.all()
     return {lesson.order: lesson for lesson in lessons}
+
+
+@transaction.atomic
+def reorder_lessons(course, lesson_ids):
+    """
+    Renumber a course's lessons 1..n in the order of `lesson_ids`.
+
+    Prerequisites are stored by lesson order, so they are rewritten here to stay
+    with the lessons they were set on. An order that puts a lesson before one it
+    requires is refused, and nothing is saved.
+
+    Args:
+        course: Course object
+        lesson_ids: every lesson ID of the course, in the new order
+
+    Raises:
+        LessonOrderError: the list is not exactly the course's lessons, or the
+            order contradicts a prerequisite
+    """
+    from judge.models import Course, CourseLesson, CourseLessonPrerequisite
+
+    # Two reorders renumbering the same lessons must not interleave.
+    Course.objects.select_for_update().get(pk=course.pk)
+    lessons = list(course.lessons.all())
+    if sorted(lesson_ids) != sorted(lesson.id for lesson in lessons):
+        raise LessonOrderError(
+            _("The lesson list has changed. Reload the page and try again.")
+        )
+
+    # Old data can hold two lessons with one order. The unlock algorithm then
+    # applies a prerequisite to both as targets and reads the last one's grade
+    # as the source; keep that meaning.
+    lessons_by_order = defaultdict(list)
+    for lesson in lessons:
+        lessons_by_order[lesson.order].append(lesson)
+    new_order = {lesson_id: i for i, lesson_id in enumerate(lesson_ids, start=1)}
+
+    prerequisites = CourseLessonPrerequisite.objects.filter(course=course)
+    moved = []
+    has_prerequisites = False
+    for prereq in prerequisites:
+        has_prerequisites = True
+        if (
+            prereq.source_order not in lessons_by_order
+            or prereq.target_order not in lessons_by_order
+        ):
+            # Refers to a deleted lesson and has no effect today. Renumbering
+            # could give its order to an unrelated lesson, so drop it.
+            continue
+        source = lessons_by_order[prereq.source_order][-1]
+        for target in lessons_by_order[prereq.target_order]:
+            if new_order[source.id] >= new_order[target.id]:
+                raise LessonOrderError(
+                    _(
+                        'Not saved: "%(target)s" requires "%(source)s", so it must '
+                        "come after it. Change that prerequisite first."
+                    )
+                    % {"target": target.title, "source": source.title}
+                )
+            moved.append(
+                CourseLessonPrerequisite(
+                    course=course,
+                    source_order=new_order[source.id],
+                    target_order=new_order[target.id],
+                    required_percentage=prereq.required_percentage,
+                )
+            )
+
+    for lesson in lessons:
+        if lesson.order != new_order[lesson.id]:
+            CourseLesson.objects.filter(pk=lesson.pk).update(order=new_order[lesson.id])
+
+    if has_prerequisites:
+        # Replaced as a set: updating row by row can hit the unique constraint
+        # on (course, source, target) halfway through a swap.
+        prerequisites.delete()
+        CourseLessonPrerequisite.objects.bulk_create(moved)
+        mark_course_for_recalculation(course)
 
 
 def calculate_user_lesson_grades(user_profile, lessons):

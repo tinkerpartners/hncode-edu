@@ -9565,6 +9565,20 @@ msgstr "Đã lưu"
 msgid "Error saving"
 msgstr "Lỗi lưu dữ liệu"
 
+msgid "The lesson list has changed. Reload the page and try again."
+msgstr "Danh sách bài học đã thay đổi. Hãy tải lại trang rồi thử lại."
+
+#, python-format
+msgid ""
+"Not saved: \"%(target)s\" requires \"%(source)s\", so it must come after it. "
+"Change that prerequisite first."
+msgstr ""
+"Chưa lưu: bài \"%(target)s\" yêu cầu học \"%(source)s\" trước nên phải đứng sau "
+"bài đó. Hãy sửa điều kiện mở khóa trước."
+
+msgid "Nothing was saved. Please fix the errors below."
+msgstr "Chưa lưu thay đổi nào. Vui lòng sửa các lỗi bên dưới."
+
 #: templates/course/contest_list.html:143 templates/course/edit_lesson.html:511
 msgid "p"
 msgstr "p"
