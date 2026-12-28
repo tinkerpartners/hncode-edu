@@ -947,6 +947,12 @@ cohort, rather than restarting at rank one.
   the server answers 409 when `ide_profile` is not the signed-in account. The in-place
   switch and the problem-status refresh ignore pages rendered for another account. Never
   use the renewed token without sending `ide_profile`.
+- The submit forms on the problem page and the separate submit page carry the same
+  `ide_profile` field and also renew their token when submitting, including before a
+  direct upload asks for its address. That request names the account too, so a mismatch is
+  refused before the upload. The separate page gets the refusal as a normal page
+  (`submit-refused.html`) that says where the draft is and links back to the problem, in the
+  contest the form was rendered in (`submit_contest`).
 - In-place switches invalidate pending Run creation/polls. Only the latest problem switch
   may update the page or URL. Custom cases and I/O preferences include the user's draft
   scope; old unscoped keys are not imported on shared computers.
