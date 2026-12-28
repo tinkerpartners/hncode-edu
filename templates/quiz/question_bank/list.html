@@ -1,146 +1,48 @@
-{% extends "three-column-content.html" %}
-
-{% block three_col_media %}
-{# Styles are in resources/quiz.scss - .question-bank-list-page #}
+{% extends "quiz/workspace.html" %}
+{% block workspace_title %}{{ _("Ngân hàng câu hỏi") }}{% endblock %}
+{% block workspace_actions %}
+  {% if not in_contest %}<div class="paper-inline">
+    {% if can_import %}<a class="paper-button" href="{{ url('paper_bank_import') }}"><i class="fa fa-upload" aria-hidden="true"></i> {{ _("Nhập câu hỏi") }}</a>
+    <a class="paper-button paper-primary" href="{{ url('paper_bank_new') }}"><i class="fa fa-pencil" aria-hidden="true"></i> {{ _("Viết câu hỏi") }}</a>{% endif %}
+  </div>{% endif %}
 {% endblock %}
-
-{% block js_media %}
-  <script>
-    $(function () {
-      var $form = $('form#filter-form');
-
-      function clean_submit() {
-        $form.submit();
-      }
-
-      $('#search-question').keypress(function (e) {
-        if (e.keyCode === 13) {
-          $('#go').click();
-        }
-      });
-
-      $('#go').click(clean_submit);
-      $('#question-type').select2().change(clean_submit);
-      $('#question-public').select2().change(clean_submit);
-    });
-  </script>
-{% endblock %}
-
-{% block left_sidebar %}
-  {% include "quiz/quiz-list-tabs.html" %}
-{% endblock %}
-
-{% block right_sidebar %}
-  <div class="right-sidebar">
-    <div class="sidebox">
-      <h3 class="colored-text"><i class="fa fa-search"></i>{{ _('Search') }}</h3>
-      <div class="sidebox-content">
-        <form id="filter-form" method="GET">
-          <div>
-            <input id="search-question" type="text" name="search" value="{{ search or '' }}"
-                   placeholder="{{ _('Search questions...') }}">
-          </div>
-          <div class="filter-form-group">
-            <label class="bold-text margin-label" for="question-type"><i class="non-italics">{{ _('Question Type') }}</i></label>
-            <select id="question-type" name="type" style="width: 100%;">
-              <option value="">{{ _('All') }}</option>
-              {% for value, label in question_types %}
-                <option value="{{ value }}" {% if selected_type == value %}selected{% endif %}>{{ label }}</option>
-              {% endfor %}
-            </select>
-          </div>
-          <div class="filter-form-group">
-            <label class="bold-text margin-label" for="question-public"><i class="non-italics">{{ _('Visibility') }}</i></label>
-            <select id="question-public" name="public" style="width: 100%;">
-              <option value="">{{ _('All') }}</option>
-              <option value="true" {% if request.GET.get('public') == 'true' %}selected{% endif %}>{{ _('Public') }}</option>
-              <option value="false" {% if request.GET.get('public') == 'false' %}selected{% endif %}>{{ _('Private') }}</option>
-            </select>
-          </div>
-          <div class="form-submit-group">
-            <div id="go" class="action-btn">{{ _('Go') }}</div>
-            {% if can_create %}
-              <a href="{{ url('question_bank_create') }}" class="action-btn">
-                {{ _('Create') }}
-              </a>
-            {% endif %}
-          </div>
-        </form>
-      </div>
-    </div>
-  </div>
-{% endblock %}
-
-{% block middle_content %}
-  <div class="question-bank-list-page">
-    {% if questions %}
-      <table id="question-table" class="table striped question-table">
-        <thead>
-          <tr>
-            <th class="question-visibility"></th>
-            <th class="question-title">{{ _('Question') }}</th>
-            <th class="question-type">{{ _('Question Type') }}</th>
-            <th class="question-tags">{{ _('Tags') }}</th>
-            <th class="question-actions"></th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for question in questions %}
-            <tr>
-              <td class="question-visibility">
-                {% if question.is_public %}
-                  <i class="fa fa-globe solved-problem-color" title="{{ _('Public') }}"></i>
-                {% else %}
-                  <i class="fa fa-lock announcement_red" title="{{ _('Private') }}"></i>
-                {% endif %}
-              </td>
-              <td class="question-title">
-                <a href="{{ url('question_bank_detail', question.pk) }}">{{ question.title }}</a>
-              </td>
-              <td class="question-type">
-                <span class="badge">{{ question.get_question_type_display() }}</span>
-              </td>
-              <td class="question-tags">
-                {% for tag in question.get_tags_list()[:3] %}
-                  <span class="tag">{{ tag }}</span>
-                {% else %}
-                  <span class="text-muted">-</span>
-                {% endfor %}
-                {% if question.get_tags_list()|length > 3 %}
-                  <span class="text-muted">+{{ question.get_tags_list()|length - 3 }}</span>
-                {% endif %}
-              </td>
-              <td class="question-actions">
-                {% if question.is_editable_by(request.user) %}
-                  <a href="{{ url('question_bank_edit', question.pk) }}" class="btn btn-sm btn-default" title="{{ _('Edit') }}">
-                    <i class="fa fa-pencil"></i>
-                  </a>
-                {% endif %}
-                <a href="{{ url('question_bank_detail', question.pk) }}" class="btn btn-sm btn-default" title="{{ _('View') }}">
-                  <i class="fa fa-eye"></i>
-                </a>
-              </td>
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-
-      {% if page_obj and page_obj.paginator.num_pages > 1 %}
-        <div class="pagination-wrapper">
-          {% include "list-pages.html" %}
-        </div>
+{% block workspace_content %}
+  <section class="paper-card quiz-workspace-panel">
+    <form class="quiz-workspace-filters quiz-compact-filters" id="filter-form" method="get">
+      <label>{{ _("Tìm câu hoặc cụm") }}<input type="search" id="search-question" name="search" value="{{ search or '' }}" placeholder="Tên, kiến thức hoặc thẻ"></label>
+      <label>{{ _("Lĩnh vực") }}<input name="subject" value="{{ selected_subject }}" maxlength="100" placeholder="Ví dụ Toán"></label>
+      {% if show_groups %}<input type="hidden" name="kind" value="groups">{% endif %}
+      <label>{{ _("Dạng câu hỏi") }}<select name="type" id="question-type">
+        <option value="">{{ _("Tất cả dạng") }}</option>
+        {% for value, label in question_types %}<option value="{{ value }}"{% if selected_type == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select></label>
+      {% if not show_groups %}
+        {% if selected_author %}<input type="hidden" name="author" value="{{ selected_author }}">{% endif %}
       {% endif %}
-    {% else %}
-      <div class="no-questions">
-        <i class="fa fa-inbox fa-3x empty-icon"></i>
-        <h3>{{ _('No questions found') }}</h3>
-        <p>{{ _('There are no questions matching your search criteria.') }}</p>
-        {% if can_create %}
-          <a href="{{ url('question_bank_create') }}" class="action-btn">
-            {{ _('Create Question') }}
-          </a>
+      <details class="quiz-filter-more"{% if request.GET.get('public') %} open{% endif %}><summary>{{ _("Lọc thêm") }}</summary><div class="paper-form-grid paper-expand">
+        {% if not show_groups %}
+          <label>{{ _("Hiển thị") }}<select name="public" id="question-public">
+            <option value="">{{ _("Tất cả") }}</option>
+            <option value="true"{% if request.GET.get('public') == 'true' %} selected{% endif %}>Công khai</option>
+            <option value="false"{% if request.GET.get('public') == 'false' %} selected{% endif %}>Riêng tư</option>
+          </select></label>
         {% endif %}
-      </div>
-    {% endif %}
-  </div>
+      </div></details>
+      <div class="quiz-filter-actions"><button type="submit" class="paper-primary">{{ _("Lọc") }}</button>{% if search or selected_type or selected_subject or selected_author or request.GET.get('public') %}<a class="paper-button" href="{{ url('question_bank_list') }}{{ '?kind=groups' if show_groups }}">{{ _("Xóa lọc") }}</a>{% endif %}</div>
+    </form>
+    <div class="quiz-table-wrap" role="region" aria-label="{{ _("Ngân hàng câu hỏi") }}" tabindex="0">
+      <table class="quiz-management-table">
+        <thead><tr><th scope="col">{{ _("STT") }}</th><th scope="col">{{ _("Câu hoặc cụm") }}</th><th scope="col">{{ _("Phân loại") }}</th><th scope="col">{{ _("Dạng") }}</th><th scope="col">{{ _("Hiển thị") }}</th><th scope="col">{{ _("Thao tác") }}</th></tr></thead>
+        <tbody>{% for item in questions %}<tr>
+          <td class="quiz-table-index" data-label="{{ _("STT") }}">{{ loop.index + page_obj.start_index() - 1 }}</td>
+          <td class="quiz-table-title" data-label="{{ _("Câu hoặc cụm") }}"><a class="quiz-workspace-name" href="{{ url('paper_saved_group', item.pk) if item.saved else url('question_bank_detail', item.pk) }}">{{ item.title }}</a></td>
+          <td data-label="{{ _("Phân loại") }}">{{ item.subject or '—' }}{% if item.topic %}<small class="quiz-table-meta">{{ item.topic }}</small>{% endif %}{% if item.tags %}<small class="quiz-table-meta">{{ item.tags }}</small>{% endif %}</td>
+          <td data-label="{{ _("Dạng") }}">{{ paper_kinds.get(item.kind, _('Cụm ngữ liệu')) if item.saved else paper_kinds.get(item.question_type, item.get_question_type_display()) }}</td>
+          <td data-label="{{ _("Hiển thị") }}">{{ _('Cá nhân') if item.saved else (_('Công khai') if item.is_public else _('Riêng tư')) }}</td>
+          <td class="quiz-table-actions" data-label="{{ _("Thao tác") }}">{% if item.saved %}<a class="paper-button" href="{{ url('paper_saved_group', item.pk) }}">{{ _("Sửa câu") }}</a>{% elif item.may_edit %}<a class="paper-button" href="{{ url('question_bank_edit', item.pk) }}">{{ _("Sửa câu") }}</a>{% else %}<a class="paper-button" href="{{ url('question_bank_detail', item.pk) }}">{{ _("Xem câu") }}</a>{% endif %}</td>
+        </tr>{% else %}<tr><td colspan="6" class="quiz-empty">Không có câu hoặc cụm phù hợp.</td></tr>{% endfor %}</tbody>
+      </table>
+    </div>
+    {% include "quiz/workspace-pagination.html" %}
+  </section>
 {% endblock %}

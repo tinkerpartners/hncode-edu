@@ -1,0 +1,78 @@
+{% macro file_list(files, quiz_code, removable=False, turnable=False) %}
+  <ul class="paper-files-list">{% for f in files %}<li data-token="{{ f.token }}"><a href="{{ url('paper_answer_file', quiz_code, f.token) }}" target="_blank" rel="noopener">{% if f.mime.startswith('image/') %}<img src="{{ url('paper_answer_file', quiz_code, f.token) }}" alt="{{ f.name }}" loading="lazy">{% else %}<i class="fa fa-file" aria-hidden="true"></i> {{ f.name }}{% endif %}</a>{% if removable %}<button type="button" class="paper-quiet" data-file-remove aria-label="Bỏ tệp {{ f.name }}">×</button>{% elif turnable and f.mime.startswith('image/') %}<button type="button" class="paper-quiet" data-file-turn aria-label="Xoay ảnh {{ f.name }}"><i class="fa fa-repeat" aria-hidden="true"></i> Xoay</button>{% endif %}</li>{% endfor %}</ul>
+{% endmacro %}
+{% macro blocks(section, interactive=True) %}
+  {% if section.instructions_html %}<div class="paper-instructions">{{ section.instructions_html|safe }}</div>{% endif %}
+  {% for block in section.blocks %}
+    <div class="paper-group{{ ' has-side' if block.prompt_html|length > 600 or '<img' in block.prompt_html }}">
+      {% if block.title or block.prompt_html or block.audio %}<div class="paper-side">
+        {% if block.title or block.prompt_html %}
+          <div class="paper-prompt">{% if block['items']|length > 1 %}<p class="paper-shared">Dùng chung cho câu {{ block['items'][0].ordinal }}–{{ block['items'][-1].ordinal }}</p>{% endif %}{% if block.title %}<h3>{{ block.title }}</h3>{% endif %}{{ block.prompt_html|safe }}</div>
+        {% endif %}
+        {% if block.audio %}
+          <div class="paper-audio" data-audio="{{ block.audio.url }}" data-key="{{ block.audio.key }}" data-plays="{{ block.audio.plays }}" data-left="{{ block.audio.left }}"{% if interactive %} data-live="1"{% endif %}>
+            {% if block.audio.plays %}
+              <button type="button" class="paper-button" data-audio-play><i class="fa fa-play" aria-hidden="true"></i> Nghe bài</button>
+              <progress max="1" value="0" aria-label="Tiến độ bài nghe"></progress>
+              <span data-audio-note role="status">Còn {{ block.audio.left }} lượt, không tua lại được</span>
+            {% else %}<audio controls preload="metadata" src="{{ block.audio.url }}"></audio>{% endif %}
+          </div>
+        {% endif %}
+      </div>{% endif %}
+      <div class="paper-items">
+        {% for q in block['items'] %}
+          {% set key = q.key %}
+          <article class="paper-question" id="question-{{ q.ordinal }}" data-key="{{ key }}" data-kind="{{ q.kind }}" data-number="{{ q.ordinal }}" tabindex="-1">
+            <header><strong class="paper-number" id="question-number-{{ q.ordinal }}">{{ _("Câu") }} {{ q.ordinal }}</strong><span>{{ (q.points ~ '').replace('.', ',') }} điểm</span>{% if interactive %}{% if q.kind in ('MC', 'TF') %}<button class="paper-quiet paper-clear" type="button">Bỏ chọn</button>{% endif %}<button type="button" class="paper-flag" aria-label="Đánh dấu xem lại câu {{ q.ordinal }}" aria-pressed="false"><b aria-hidden="true">⚑</b></button>{% endif %}</header>
+            <div class="paper-body" id="question-body-{{ q.ordinal }}">{{ q.body_html|safe }}</div>
+            {% if interactive %}
+              {% if q.kind in ('MC', 'MA', 'TF') %}
+                <div class="paper-option-list" role="group" aria-labelledby="question-number-{{ q.ordinal }} question-body-{{ q.ordinal }}">{% for option in q.options %}
+                  <label class="paper-option"><input type="{{ 'checkbox' if q.kind == 'MA' else 'radio' }}" name="{{ key }}" value="{{ option.id }}" {% if q.answer and option.id in q.answer %}checked{% endif %}>{% if q.kind != 'TF' and not q.bare %}<span class="paper-letter">{{ 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[loop.index0] }}</span>{% endif %}{{ option.html|safe }}</label>
+                {% endfor %}</div>
+              {% elif q.kind in ('TG', 'MT') %}
+                {% for option in q.options %}
+                  <div class="paper-subrow">
+                    <div class="paper-statement">{% if q.kind == 'TG' %}<b>{{ 'abcdefghijklmnop'[loop.index0] }})</b>{% endif %}<div>{{ option.html|safe }}</div></div>
+                    {% if q.kind == 'TG' %}
+                      <fieldset class="paper-segments" data-part="{{ option.id }}"><legend class="paper-sr">Ý {{ loop.index }}</legend>
+                        <label><input type="radio" name="{{ key }}/{{ option.id }}" value="true" {% if q.answer and q.answer.get(option.id) is sameas true %}checked{% endif %}><span>Đúng</span></label>
+                        <label><input type="radio" name="{{ key }}/{{ option.id }}" value="false" {% if q.answer and q.answer.get(option.id) is sameas false %}checked{% endif %}><span>Sai</span></label>
+                        <button type="button" class="paper-quiet paper-clear" aria-label="Bỏ chọn ý {{ loop.index }}">×</button>
+                      </fieldset>
+                    {% else %}
+                      <label><span class="paper-sr">Ghép mục {{ loop.index }}</span><select data-part="{{ option.id }}"><option value="">Chọn mục ghép</option>{% for option2 in q.targets %}<option value="{{ option2.id }}" {% if q.answer and q.answer.get(option.id) == option2.id %}selected{% endif %}>{{ option2.html|striptags|trim }}</option>{% endfor %}</select></label>
+                    {% endif %}
+                  </div>
+                {% endfor %}
+              {% elif q.kind == 'OR' %}
+                <p>Dùng nút lên, xuống để đặt các mục theo thứ tự. Thứ tự được lưu sau mỗi lần chuyển.</p>
+                <ol class="paper-order" data-accepted="{{ '1' if q.answer else '0' }}">
+                  {% for option in q.options %}<li data-option="{{ option.id }}"><div>{{ option.html|safe }}</div><div class="paper-inline"><button type="button" data-move="-1" aria-label="Đưa mục lên">↑</button><button type="button" data-move="1" aria-label="Đưa mục xuống">↓</button></div></li>{% endfor %}
+                </ol><button type="button" data-order-save>Giữ thứ tự này</button> <button type="button" class="paper-quiet" data-order-clear>Bỏ câu trả lời</button>
+              {% elif q.kind == 'FB' %}
+                {% if not q.inline %}<div class="paper-form-grid">{% for i in range(q.blanks) %}<label>Ô {{ i + 1 }}<input type="text" data-blank-index="{{ i + 1 }}" maxlength="400" value="{{ q.answer[i] if q.answer and i < q.answer|length else '' }}" autocomplete="off"></label>{% endfor %}</div>{% endif %}
+              {% elif q.kind == 'ES' %}
+                <label>Câu trả lời<textarea rows="6" maxlength="12000">{{ q.answer or '' }}</textarea></label>
+                {% if q.files_closed %}<p class="pe-meta">Kỳ thi nghiêm ngặt không nhận ảnh hoặc PDF. Trình bày bài làm ở ô trên.</p>
+                {% elif q.takes_files %}<div class="paper-files" data-upload="{{ q.upload_url or '' }}">
+                  <p>Ảnh hoặc PDF bài làm viết tay</p>
+                  {{ file_list(q.files, quiz.code if quiz else '', True) }}
+                  <div class="paper-inline">
+                    <label class="paper-button"><i class="fa fa-camera" aria-hidden="true"></i> Chụp / chọn ảnh<input class="paper-sr" type="file" accept="image/jpeg,image/png,image/webp" multiple data-file-pick></label>
+                    <label class="paper-button"><i class="fa fa-file" aria-hidden="true"></i> Chọn PDF<input class="paper-sr" type="file" accept="application/pdf" data-file-pick></label>
+                  </div>
+                  <p class="pe-meta" data-file-note role="status">{{ 'Lưu ngay khi tải xong, tối đa 10 tệp.' if q.upload_url else 'Học sinh tải tệp lên ở đây khi làm bài.' }}</p>
+                </div>{% endif %}
+              {% else %}
+                <label class="paper-reply">{{ _('Đáp số') if q.kind == 'NU' else 'Câu trả lời' }}{# No numeric keypad: the one on an iPhone has no minus sign. #}<input type="text" maxlength="400" value="{{ q.answer or '' }}" autocomplete="off"></label>
+              {% endif %}
+            {% elif q.earned is defined %}
+              <p><strong>{{ q.earned if q.earned is not none else _('Chờ chấm') }}</strong> / {{ q.points }}</p>
+            {% endif %}
+          </article>
+        {% endfor %}
+      </div>
+    </div>
+  {% endfor %}
+{% endmacro %}

@@ -364,6 +364,11 @@ LOGGING = {
 # ANTHROPIC_API_KEY = ""
 # OPENROUTER_API_KEY = ""
 # STANDARDIZATION_OPENROUTER_MODEL = "openai/gpt-6-luna"
+# Quiz authoring help; check the models with `manage.py quiz_ai_check`.
+# QUIZ_AI_ENABLED = True
+# QUIZ_AI_MODEL = "deepseek/deepseek-v4.1-flash"
+# QUIZ_AI_CHECK_MODEL = "mistralai/mistral-5-flash"
+# QUIZ_AI_USD_PER_DAY = 5
 # USE_ML = True  # Enables vector/embedding features after running the relevant judge/ml setup.
 # GEMINI_API_KEY = ""  # Required for semantic search embeddings; can also use environment variable.
 # SEMANTIC_SEARCH_MODEL = "gemini-embedding-2"

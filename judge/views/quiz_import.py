@@ -11,6 +11,7 @@ import tempfile
 
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.cache import cache
+from django.db import IntegrityError, transaction
 from django.http import Http404, JsonResponse
 from django.urls import reverse
 from django.utils.translation import gettext as _
@@ -21,6 +22,7 @@ from ai_features.quiz_import_service import normalize_quiz_question_payload
 from judge.models import Quiz, QuizQuestion, QuizQuestionAssignment
 from judge.models.quiz import MAX_QUIZ_TIME_LIMIT_MINUTES, QuizQuestionType
 from judge.utils.permissions import can_use_ai_features
+from judge.utils.quiz_workspace import reusable_questions
 from judge.views.quiz import PendingGradingCountMixin
 from judge.utils.views import TitleMixin
 
@@ -188,17 +190,19 @@ class QuizImportCreateQuizView(View):
         except json.JSONDecodeError:
             return JsonResponse({"error": _("Invalid JSON")}, status=400)
 
+        if not isinstance(data, dict):
+            return JsonResponse({"error": _("Invalid JSON")}, status=400)
         code = str(data.get("code", "")).strip()
         title = str(data.get("title", "")).strip()
         time_limit = data.get("time_limit", 0)
         shuffle_questions = bool(data.get("shuffle_questions", False))
         is_shown_answer = bool(data.get("is_shown_answer", False))
-        is_public = bool(data.get("is_public", False))
+        is_public = request.user.is_superuser and data.get("is_public") is True
         question_ids = data.get("question_ids", [])
 
-        if not code:
+        if not code or len(code) > 20:
             return JsonResponse({"error": _("Quiz code is required")}, status=400)
-        if not title:
+        if not title or len(title) > 255:
             return JsonResponse({"error": _("Quiz title is required")}, status=400)
         if not re.match(r"^[a-z0-9_]+$", code):
             return JsonResponse(
@@ -230,35 +234,50 @@ class QuizImportCreateQuizView(View):
                 status=400,
             )
 
-        # Verify all question IDs exist
-        if not question_ids:
-            return JsonResponse(
-                {"error": _("At least one question is required")}, status=400
-            )
-
-        questions = QuizQuestion.objects.filter(pk__in=question_ids)
-        if questions.count() != len(question_ids):
+        if (
+            not isinstance(question_ids, list)
+            or not 1 <= len(question_ids) <= 1000
+            or any(type(qid) is not int or qid <= 0 for qid in question_ids)
+            or len(question_ids) != len(set(question_ids))
+        ):
+            return JsonResponse({"error": _("Invalid question list")}, status=400)
+        ids = (
+            reusable_questions(request.user)
+            .filter(pk__in=question_ids)
+            .values_list("pk", flat=True)
+        )
+        if set(ids) != set(question_ids):
             return JsonResponse(
                 {"error": _("Some questions were not found")}, status=400
             )
 
-        quiz = Quiz.objects.create(
-            code=code,
-            title=title,
-            time_limit=time_limit,
-            shuffle_questions=shuffle_questions,
-            is_shown_answer=is_shown_answer,
-            is_public=is_public,
-        )
-        quiz.authors.add(request.profile)
-
-        # Create question assignments in order
-        for order, qid in enumerate(question_ids, start=1):
-            QuizQuestionAssignment.objects.create(
-                quiz=quiz,
-                question_id=qid,
-                order=order,
-                points=1,
+        try:
+            with transaction.atomic():
+                quiz = Quiz.objects.create(
+                    code=code,
+                    title=title,
+                    time_limit=time_limit,
+                    shuffle_questions=shuffle_questions,
+                    is_shown_answer=is_shown_answer,
+                    is_public=is_public,
+                )
+                quiz.authors.add(request.profile)
+                QuizQuestionAssignment.objects.bulk_create(
+                    [
+                        QuizQuestionAssignment(
+                            quiz=quiz, question_id=qid, order=order, points=1
+                        )
+                        for order, qid in enumerate(question_ids, start=1)
+                    ]
+                )
+        except IntegrityError:
+            return JsonResponse(
+                {
+                    "error": _(
+                        "Could not create the quiz. Recheck its code and questions."
+                    )
+                },
+                status=400,
             )
 
         return JsonResponse(
