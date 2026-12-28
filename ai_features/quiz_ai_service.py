@@ -64,7 +64,7 @@ class QuizAIService:
     """Service for AI-powered quiz question features using LLM"""
 
     def __init__(self):
-        self.config = get_config()
+        self.config = get_config(use="quiz")
         self.llm_service = LLMService(
             api_key=self.config.api_key,
             bot_name=self.config.get_bot_name_for_markdown(),
@@ -261,7 +261,9 @@ OUTPUT: Provide the reformatted question content markdown first.{' Then on a new
         if correct_answers_json:
             try:
                 answers = json.loads(correct_answers_json)
-                if isinstance(answers, dict) and isinstance(answers.get("blanks"), list):
+                if isinstance(answers, dict) and isinstance(
+                    answers.get("blanks"), list
+                ):
                     # FB: one line per blank, so the model can explain each part.
                     lines = []
                     for i, blank in enumerate(answers["blanks"], start=1):

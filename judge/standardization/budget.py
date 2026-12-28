@@ -52,12 +52,19 @@ def _cap(name):
     return min(caps) if caps else None
 
 
+def standardization_ledger():
+    """Rows of this pipeline: Quiz and the other AI tasks have their own caps."""
+    return LLMUsageLedger.objects.exclude(step="site_ai").exclude(
+        step__startswith="quiz_"
+    )
+
+
 def _sum(qs):
     return qs.aggregate(s=Sum("cost_usd"))["s"] or ZERO
 
 
 def spent(problem=None, batch=None):
-    rows = LLMUsageLedger.objects.all()
+    rows = standardization_ledger()
     now = timezone.now()
     today = timezone.localdate(now) if timezone.is_aware(now) else now.date()
     return BudgetStatus(

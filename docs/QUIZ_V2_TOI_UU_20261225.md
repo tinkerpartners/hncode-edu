@@ -29,7 +29,17 @@
 
 ## AI hỗ trợ soạn đề
 
-**Bật trên máy chủ.** Đặt `QUIZ_AI_ENABLED = True` và `OPENROUTER_API_KEY`, rồi khởi động lại web và Celery. Chạy `python manage.py quiz_ai_check` ngay trên máy chủ đó: lệnh hỏi mỗi mô hình một câu có hình và báo mô hình nào dùng được. Cấp quyền `judge.use_ai_features` cho giáo viên được dùng AI.
+**Bật trên máy chủ.** Đặt `QUIZ_AI_ENABLED = True` (mặc định là `False`, tắt hẳn) rồi khởi động lại web và Celery. Vào admin, mục **Khóa AI**, bấm "Thêm mới", dán khóa OpenRouter và đánh dấu **Quiz**. Đặt `None` thì AI chỉ bật khi có khóa như vậy; đặt `True` thì `OPENROUTER_API_KEY` cũng dùng được. Chạy `python manage.py quiz_ai_check` ngay trên máy chủ đó: lệnh hỏi mỗi mô hình một câu có hình và báo mô hình nào dùng được. Cấp quyền `judge.use_ai_features` cho giáo viên được dùng AI.
+
+**Mục Khóa AI.**
+
+- Chỉ tài khoản superuser mở được. Khóa lưu trong DB ở dạng mã hóa. Trang chỉ hiện 3 ký tự đầu và 3 ký tự cuối, không có chỗ xem lại. Muốn đổi thì nhập khóa mới.
+- Mỗi khóa chọn được việc dùng: Quiz, Chuẩn hóa bài tập, Tác vụ AI khác. Khóa OpenRouter dùng được cho cả ba. Khóa Anthropic chỉ dùng cho Chuẩn hóa bài tập. Khóa Poe không chạy được AI của Quiz nhiều phần. Khóa mới chỉ đánh dấu sẵn Chuẩn hóa bài tập. Đánh dấu Quiz thì phần Quiz cũ (nhập đề, trợ giúp câu hỏi) chuyển sang khóa này ngay, kể cả khi `QUIZ_AI_ENABLED = False`. Đánh dấu Tác vụ AI khác thì các việc đó thôi dùng `POE_API_KEY`.
+- Có thể thêm nhiều khóa. Số thứ tự nhỏ dùng trước. Khóa bị từ chối, hết tiền hoặc bị giới hạn yêu cầu thì chuyển sang khóa sau của cùng nhà cung cấp ngay trong lượt đó. Khóa của nhà cung cấp khác được dùng từ lượt sau. Mọi khóa dùng chung thời gian chờ của một lượt.
+- Khóa trong biến môi trường chỉ được dùng khi trang này không có khóa nào đang bật cho việc đó.
+- Khóa mã hóa theo `SECRET_KEY` của máy chủ (hoặc `AI_KEY_SECRET` nếu đặt riêng). Đổi giá trị này thì phải nhập lại khóa. Người có cả DB và `SECRET_KEY` vẫn giải mã được, nên giữ hai thứ tách nhau khi sao lưu.
+- Tác vụ AI khác chạy bằng khóa OpenRouter sẽ dùng mô hình `SITE_AI_OPENROUTER_MODEL`, mặc định theo `QUIZ_AI_MODEL`. Trần chi phí là `SITE_AI_USD_PER_DAY` (mặc định 5 USD trong 24 giờ), độ dài trả lời là `SITE_AI_OPENROUTER_MAX_TOKENS`. Nhập Quiz từ tệp Word có hình thì cần lưu thành PDF. Nhập gói bài tập (Claude Code) chỉ có trên Poe. Tìm kiếm theo nghĩa vẫn dùng `GEMINI_API_KEY`.
+- Lệnh chuẩn hóa hàng loạt chọn nhà cung cấp theo `STANDARDIZATION_LLM_PROVIDER` (mặc định `anthropic`), nên cần khóa đúng loại đó.
 
 **Chọn mô hình.** OpenRouter chặn một số mô hình theo khu vực. Ngày 26/12/2026, từ mạng Việt Nam đã thử, các mô hình OpenAI, Anthropic và Google đều bị từ chối, gồm cả hai mô hình mặc định. Đổi bằng `QUIZ_AI_MODEL` (giải bài) và `QUIZ_AI_CHECK_MODEL` (đối chiếu). Nên chọn hai hãng khác nhau. Cặp đã thử tốt: `deepseek/deepseek-v4.1-flash` và `mistralai/mistral-5-flash`. Chọn mô hình cũng là chọn nơi nhận nội dung đề, nên người quản trị quyết định.
 

@@ -67,7 +67,8 @@ def package_import_task(self, problem_code, zip_file_path, hint=""):
             }
 
         # Read and upload zip to Poe CDN
-        config = get_config()
+        # Claude Code exists on Poe only.
+        config = get_config(providers=["poe"])
         with open(zip_file_path, "rb") as f:
             file_bytes = f.read()
 

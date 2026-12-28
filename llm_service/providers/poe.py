@@ -31,8 +31,9 @@ class PoeProvider(LLMProvider):
     name = "poe"
     supports_batches = False
 
-    def __init__(self, service=None, bot_name=None):
+    def __init__(self, service=None, bot_name=None, use="standardization"):
         self._service = service
+        self.use = use
         self.bot_name = bot_name or getattr(
             settings, "STANDARDIZATION_POE_BOT_NAME", None
         )
@@ -44,7 +45,7 @@ class PoeProvider(LLMProvider):
             from llm_service.llm_api import LLMService
 
             try:
-                config = get_config()
+                config = get_config(use=self.use, providers=["poe"])
             except ValueError as exc:
                 raise LLMProviderError("config", str(exc)) from None
             self._service = LLMService(

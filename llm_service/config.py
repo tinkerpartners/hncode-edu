@@ -3,8 +3,11 @@ Configuration for LLM service using fastapi-poe
 Handles settings migration from .env to Django local_settings
 """
 
+import copy
 import os
 from typing import Optional
+
+from llm_service import keys
 
 # Default configuration values
 DEFAULT_BOT_NAME = "Claude-Sonnet-4.6"
@@ -48,6 +51,8 @@ CHATBOT_SUPPORTED_MODELS = [
 ]
 
 DEFAULT_CONTEXT_TOKENS = 1_000_000
+# Small enough for every model a site is likely to choose there.
+OPENROUTER_CONTEXT_TOKENS = 128_000
 
 
 class LLMConfig:
@@ -154,25 +159,34 @@ class LLMConfig:
 
     def get_chatbot_supported_models(self) -> list:
         """Get list of supported models for chatbot"""
+        if getattr(self.api_key, "provider", "") == "openrouter":
+            from llm_service.openrouter_chat import model_name
+
+            model = model_name()
+            return [
+                {
+                    "id": model,
+                    "name": model.split("/")[-1],
+                    "default": True,
+                    "context_tokens": OPENROUTER_CONTEXT_TOKENS,
+                }
+            ]
         return CHATBOT_SUPPORTED_MODELS
 
     def get_context_tokens(self, model_id: str) -> int:
         """Get the context window size in tokens for a model."""
-        for model in CHATBOT_SUPPORTED_MODELS:
+        for model in self.get_chatbot_supported_models():
             if model["id"] == model_id:
                 return model.get("context_tokens", DEFAULT_CONTEXT_TOKENS)
         return DEFAULT_CONTEXT_TOKENS
 
     def get_chatbot_default_model(self) -> str:
         """Get the default model ID for chatbot"""
-        for model in CHATBOT_SUPPORTED_MODELS:
+        models = self.get_chatbot_supported_models()
+        for model in models:
             if model.get("default"):
                 return model["id"]
-        return (
-            CHATBOT_SUPPORTED_MODELS[0]["id"]
-            if CHATBOT_SUPPORTED_MODELS
-            else DEFAULT_BOT_NAME
-        )
+        return models[0]["id"] if models else DEFAULT_BOT_NAME
 
     def get_config_dict(self) -> dict:
         """Get configuration as dictionary"""
@@ -194,11 +208,19 @@ class LLMConfig:
 _config = None
 
 
-def get_config(require_key=True) -> LLMConfig:
-    """Get global config instance"""
+def get_config(
+    require_key=True, use="other", providers=("poe", "openrouter")
+) -> LLMConfig:
+    """Settings of this process with the key that serves ``use`` right now.
+
+    Keys from the admin site are read on every call, so a new or switched-off
+    key counts at once in every web and Celery process.
+    """
     global _config
     if _config is None:
         _config = LLMConfig()
+    config = copy.copy(_config)
+    config.api_key = keys.saved(use, providers) or config.api_key
     if require_key:
-        _config.validate()
-    return _config
+        config.validate()
+    return config

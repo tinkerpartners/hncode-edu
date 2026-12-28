@@ -63,7 +63,7 @@ from judge.widgets.file_edit import FileEditWidget
 from judge.views.problem import ProblemMixin
 from judge.judgeapi import validate_testcases
 from judge.tasks.llm import generate_solution_codes_task
-from llm_service.config import CHATBOT_SUPPORTED_MODELS
+from llm_service.config import get_config
 
 mimetypes.init()
 mimetypes.add_type("application/x-yaml", ".yml")
@@ -853,7 +853,8 @@ class ProblemSolutionCodesView(TitleMixin, ProblemManagerMixin):
         context["expected_result_choices"] = ProblemSolutionCode.EXPECTED_RESULT_CHOICES
         context["ACE_URL"] = settings.ACE_URL
         if can_use_ai_features(self.request.user):
-            context["supported_models"] = CHATBOT_SUPPORTED_MODELS
+            config = get_config(require_key=False)
+            context["supported_models"] = config.get_chatbot_supported_models()
         else:
             context["supported_models"] = []
         return context

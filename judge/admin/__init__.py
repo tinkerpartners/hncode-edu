@@ -179,3 +179,4 @@ admin.site.register(QuizPaperDelivery, QuizPaperDeliveryAdmin)
 
 from judge.admin import solution_share  # noqa: E402,F401
 from judge.admin import content_widget  # noqa: E402,F401
+from judge.admin import ai_key  # noqa: E402,F401

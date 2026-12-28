@@ -21,6 +21,7 @@ django_jinja>=2.5.0
 llist
 requests
 django-fernet-fields-v2
+cryptography
 pyotp
 qrcode[pil]
 pymoss

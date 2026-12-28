@@ -36,6 +36,7 @@ from decimal import Decimal, InvalidOperation
 
 from django.conf import settings
 
+from llm_service import keys
 from llm_service.providers.base import (
     LLMProvider,
     LLMProviderError,
@@ -183,8 +184,12 @@ class OpenRouterProvider(LLMProvider):
     name = "openrouter"
     supports_batches = False
 
-    def __init__(self, api_key=None, model=None, session=None):
-        self.api_key = api_key or getattr(settings, "OPENROUTER_API_KEY", None)
+    def __init__(self, api_key=None, model=None, session=None, use="standardization"):
+        self.api_key = (
+            api_key
+            or keys.saved(use, ["openrouter"])
+            or getattr(settings, "OPENROUTER_API_KEY", None)
+        )
         self.default_model = model or getattr(
             settings, "STANDARDIZATION_OPENROUTER_MODEL", DEFAULT_MODEL
         )
@@ -268,13 +273,29 @@ class OpenRouterProvider(LLMProvider):
             )
         return content or ""
 
+    def _check_body(self, data, request: LLMRequest):
+        """Raise the error that came inside an HTTP 200, with what it cost."""
+        top_error = _error_of(data)
+        if not top_error or data.get("choices"):
+            return
+        error = map_status(_status_of(top_error, 502), data)
+        usage = data.get("usage")
+        if isinstance(usage, dict):
+            error.usage_response = LLMResponse(
+                text="",
+                provider=self.name,
+                model=data.get("model") or request.model or self.default_model,
+                usage=usage_from(usage),
+                cost_usd=cost_from(usage),
+                request_id=str(data.get("id") or "")[:120],
+                custom_id=request.custom_id,
+            )
+        raise error
+
     def _response(self, data, request: LLMRequest) -> LLMResponse:
         if not isinstance(data, dict):
             raise LLMProviderError("provider", "bad json")
         choices = data.get("choices") or []
-        top_error = _error_of(data)
-        if top_error and not choices:
-            raise map_status(_status_of(top_error, 502), data)
         if not choices:
             raise LLMProviderError("provider", "no choices")
         choice = choices[0] or {}
@@ -312,13 +333,19 @@ class OpenRouterProvider(LLMProvider):
 
     # -- transport ----------------------------------------------------------
 
-    def _post(self, body):
+    def _post(self, body, deadline):
         requests = _requests()
         headers = self._headers()
         for attempt in range(MAX_RETRIES + 1):
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise LLMProviderError("timeout")
             try:
                 resp = self.session.post(
-                    self.url, json=body, headers=headers, timeout=self.timeout
+                    self.url,
+                    json=body,
+                    headers=headers,
+                    timeout=min(self.timeout, left),
                 )
             except requests.Timeout:
                 err = LLMProviderError("timeout")
@@ -334,21 +361,44 @@ class OpenRouterProvider(LLMProvider):
                     except ValueError:
                         raise LLMProviderError("provider", "bad json") from None
                 err = map_status(status, _safe_json(resp))
-                if status not in RETRY_STATUSES or attempt == MAX_RETRIES:
+                # Another saved key is a better answer to a rate limit than waiting.
+                spare = status == 429 and getattr(self.api_key, "rest", ())
+                if status not in RETRY_STATUSES or attempt == MAX_RETRIES or spare:
                     raise err
-                _sleep(_retry_after(getattr(resp, "headers", {}) or {}, attempt))
+                delay = _retry_after(getattr(resp, "headers", {}) or {}, attempt)
+                if time.monotonic() + delay >= deadline:
+                    raise err
+                _sleep(delay)
                 continue
             if attempt == MAX_RETRIES:
+                raise err
+            if time.monotonic() + 2**attempt >= deadline:
                 raise err
             _sleep(float(2**attempt))
         raise err  # pragma: no cover - loop always returns or raises
 
     def complete(self, request: LLMRequest) -> LLMResponse:
-        try:
-            data = self._post(self._params(request))
-        except LLMProviderError as err:
-            logger.warning("openrouter request failed (%s)", err.code)
-            raise
+        # Spare keys share the time one key may take with all its retries.
+        deadline = (
+            time.monotonic()
+            + (MAX_RETRIES + 1) * self.timeout
+            + MAX_RETRIES * MAX_RETRY_AFTER
+        )
+        while True:
+            try:
+                data = self._post(self._params(request), deadline)
+                self._check_body(data, request)
+                break
+            except LLMProviderError as err:
+                logger.warning("openrouter request failed (%s)", err.code)
+                spare = keys.failed(self.api_key, err)
+                used = getattr(err, "usage_response", None)
+                # Work already paid for is reported, not bought again.
+                paid = used is not None and used.cost_usd
+                if spare is None or paid or time.monotonic() >= deadline:
+                    raise
+                self.api_key = spare
+        keys.worked(self.api_key)
         try:
             return self._response(data, request)
         except _WithUsage as wrapped:
