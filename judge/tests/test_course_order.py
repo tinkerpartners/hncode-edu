@@ -7,7 +7,7 @@ from django.core.cache import cache
 from django.test import TestCase
 from django.urls import reverse
 
-from judge.models import Course, CourseTag, CourseTagOrder, Profile
+from judge.models import Course, CourseRole, CourseTag, CourseTagOrder, Profile
 from judge.tests.strict_helpers import make_language
 from judge.utils.course_order import save_course_order
 
@@ -209,11 +209,15 @@ class SortPermissionTests(CourseOrderBase):
         self.assertEqual(response.context["sort_total"], 2)
         self.assertContains(response, "course-sort-limit")
 
-    def test_my_courses_tab_has_no_arrange_mode(self):
-        self.client.force_login(self.user("boss2", superuser=True))
+    def test_my_courses_tab_never_arranges_the_shared_order(self):
+        # Admins arrange their own list there; see test_course_my_list.
+        user = self.user("boss2", superuser=True)
+        for course in (self.first, self.second):
+            CourseRole.objects.create(course=course, user=user.profile)
+        self.client.force_login(user)
         response = self.client.get(reverse("course_list"), {"tab": "my", "sort": "1"})
-        self.assertFalse(response.context["sorting"])
         self.assertNotContains(response, "course-sort-start")
+        self.assertNotContains(response, reverse("course_list_order"))
 
     def test_order_permission_is_enough(self):
         user = self.user("orderer")

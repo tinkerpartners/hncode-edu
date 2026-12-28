@@ -1,4 +1,4 @@
-// Course list: the exam/division tag bar and the admins' "Arrange" mode.
+// Course list: the exam/division tag bar, the "Arrange" mode and small cards.
 // Runs from a script tag at the end of the list, so it also runs after the
 // AJAX navigation swaps the list in. Each part marks what it has set up.
 (function () {
@@ -139,6 +139,15 @@
             handle.focus();
         });
 
+        // Touch screens cannot drag, so each card also has up and down buttons.
+        list.addEventListener('click', function (event) {
+            var button = event.target.closest('[data-course-sort-move]');
+            if (!button) return;
+            var item = button.closest('.course-item');
+            moveTo(item, items().indexOf(item) + Number(button.dataset.courseSortMove));
+            button.focus();
+        });
+
         list.addEventListener('change', function (event) {
             var input = event.target.closest('[data-course-sort-position]');
             if (!input) return;
@@ -159,6 +168,13 @@
                 event.target.dispatchEvent(new Event('change', {bubbles: true}));
             }
         });
+
+        var reset = form.querySelector('[data-confirm]');
+        if (reset) {
+            reset.addEventListener('click', function (event) {
+                if (!window.confirm(reset.dataset.confirm)) event.preventDefault();
+            });
+        }
 
         form.addEventListener('submit', function () {
             Array.prototype.forEach.call(form.querySelectorAll('input[name=course]'), function (input) {
@@ -252,7 +268,24 @@
         schedule();
     }
 
+    // Small cards without covers. The choice is a cookie on this device, so the
+    // server renders the right cards at once and puts more of them on a page.
+    function initCompact(button) {
+        if (!button || button.dataset.ready) return;
+        button.dataset.ready = '1';
+        var page = button.closest('.course-list-page');
+        button.addEventListener('click', function () {
+            var on = !page.classList.contains('is-compact');
+            document.cookie = 'course_list_compact=' + (on ? '1' : '') +
+                ';path=/;samesite=lax;max-age=' + (on ? 31536000 : 0);
+            page.classList.toggle('is-compact', on);
+            button.setAttribute('aria-pressed', String(on));
+            if (button.dataset.reload) window.location.assign(button.dataset.reload);
+        });
+    }
+
     Array.prototype.forEach.call(document.querySelectorAll('[data-tagbar-row]'), initTagRow);
+    initCompact(document.querySelector('[data-course-compact]'));
     initAutoplay(document.querySelector('.course-tagbar[data-autoplay]'));
     initSorting(document.querySelector('[data-course-sortable]'));
 })();
