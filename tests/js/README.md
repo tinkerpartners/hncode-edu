@@ -3,7 +3,7 @@
 Chạy từ root repository bằng Node.js có `node:test`:
 
 ```sh
-node --test tests/js/*.test.cjs
+node --test "tests/js/**/*.test.cjs" "judge/tests/**/*.test.cjs"
 ```
 
 Không cần npm package. Test chạy các hàm thật từ `resources/common.js` và
