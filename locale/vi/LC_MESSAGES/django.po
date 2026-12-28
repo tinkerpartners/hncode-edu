@@ -17188,3 +17188,19 @@ msgstr "Khoá học đã ẩn không được tìm ở đây."
 
 msgid "All your courses are hidden"
 msgstr "Mọi khoá học của bạn đều đang ẩn"
+
+msgid "Use the up and down buttons on a card, or type its position."
+msgstr "Dùng nút lên và xuống trên thẻ, hoặc gõ số thứ tự."
+
+msgid "Move %(course)s up"
+msgstr "Chuyển %(course)s lên"
+
+msgid "Move %(course)s down"
+msgstr "Chuyển %(course)s xuống"
+
+msgid ""
+"Put your whole My Courses list back to newest first? This clears the order of "
+"all your courses, including hidden ones and ones not shown here."
+msgstr ""
+"Đưa toàn bộ danh sách Khóa học của tôi về thứ tự mới nhất trước? Thứ tự của "
+"mọi khoá học sẽ bị xoá, kể cả khoá đã ẩn và khoá không hiện ở đây."

@@ -1683,6 +1683,20 @@ $chip-colors: #e53935, #fb8c00, #43a047, #00897b, #1e88e5, #3949ab, #8e24aa, #d8
         font-size: 0.9em;
     }
 
+    .course-sort-hint-touch {
+        display: none;
+    }
+
+    @media (pointer: coarse) {
+        .course-sort-hint-mouse {
+            display: none;
+        }
+
+        .course-sort-hint-touch {
+            display: inline;
+        }
+    }
+
     .course-sort-limit {
         flex-basis: 100%;
         color: #b26a00;
@@ -1714,13 +1728,20 @@ $chip-colors: #e53935, #fb8c00, #43a047, #00897b, #1e88e5, #3949ab, #8e24aa, #d8
 
     .course-sort-controls {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         justify-content: space-between;
         gap: 8px;
         margin: 0 0 8px;
     }
 
-    .course-sort-handle {
+    .course-sort-buttons {
+        display: inline-flex;
+        gap: 6px;
+    }
+
+    .course-sort-handle,
+    .course-sort-move {
         border: 1px solid rgba(127, 127, 127, 0.45);
         border-radius: 6px;
         background: transparent;
@@ -1732,6 +1753,15 @@ $chip-colors: #e53935, #fb8c00, #43a047, #00897b, #1e88e5, #3949ab, #8e24aa, #d8
             outline: 2px solid $theme_color;
             outline-offset: 2px;
         }
+
+        @media (pointer: coarse) {
+            min-width: 44px;
+            min-height: 44px;
+        }
+    }
+
+    .course-sort-move {
+        cursor: pointer;
     }
 
     .course-sort-position {

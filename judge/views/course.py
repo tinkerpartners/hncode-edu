@@ -925,8 +925,8 @@ class CourseList(CoursePermissionMixin, DiggPaginatorMixin, ListView):
         return context
 
 
-def redirect_to_course_list(request):
-    """Back to the list the form came from."""
+def course_list_target(request):
+    """Address of the list the form came from."""
     target = request.POST.get("next", "")
     if not url_has_allowed_host_and_scheme(
         target,
@@ -934,7 +934,11 @@ def redirect_to_course_list(request):
         require_https=request.is_secure(),
     ):
         target = reverse("course_list")
-    return HttpResponseRedirect(target)
+    return target
+
+
+def redirect_to_course_list(request):
+    return HttpResponseRedirect(course_list_target(request))
 
 
 def posted_course_ids(request):
@@ -948,10 +952,16 @@ def posted_course_ids(request):
     return course_ids
 
 
-class MyCourseOrderSave(LoginRequiredMixin, View):
-    """Save, or clear, the order a member arranged on their My Courses list."""
-
+class MyCoursesPostView(LoginRequiredMixin, View):
     http_method_names = ["post"]
+
+    def handle_no_permission(self):
+        # This address only takes POST, so after the login go to the list.
+        return redirect_to_login(course_list_target(self.request))
+
+
+class MyCourseOrderSave(MyCoursesPostView):
+    """Save, or clear, the order a member arranged on their My Courses list."""
 
     def post(self, request):
         if request.POST.get("action") == "reset":
@@ -966,10 +976,8 @@ class MyCourseOrderSave(LoginRequiredMixin, View):
         return redirect_to_course_list(request)
 
 
-class CourseMyList(LoginRequiredMixin, View):
+class CourseMyList(MyCoursesPostView):
     """Hide a course from the member's My Courses list, or show it again."""
-
-    http_method_names = ["post"]
 
     def post(self, request, slug):
         action = request.POST.get("action")
@@ -3833,7 +3841,8 @@ class CourseUpdateMemberRole(CourseAdminMixin, View):
             with revisions.create_revision():
                 old_role_display = course_role.get_role_display()
                 course_role.role = new_role
-                course_role.save()
+                # The row also holds the member's own My Courses arrangement.
+                course_role.save(update_fields=["role"])
 
                 # Add revision tracking details
                 revisions.set_comment(

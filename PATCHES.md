@@ -1036,7 +1036,9 @@ Changes what patches 11 and 12 built:
   the enrolment (`CourseRole.is_hidden_in_list`, `list_position`, migration `0313`) by
   `judge/utils/course_my_list.py` and only change `?tab=my`; access, grades and other lists
   never read them. Leaving a course deletes them, so joining again shows it. Courses joined
-  since the last save come first.
+  since the last save come first. Code that changes a role saves only `role`, so it cannot
+  put back an older arrangement.
+- Arrange mode has up and down buttons on each card, because touch screens cannot drag.
 - Hiding is separate from the bookmark: students bookmark courses they are studying, and those
   must not disappear.
 - Small cards are a cookie (`course_list_compact`), not `localStorage`: the server needs it to

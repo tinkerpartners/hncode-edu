@@ -139,6 +139,15 @@
             handle.focus();
         });
 
+        // Touch screens cannot drag, so each card also has up and down buttons.
+        list.addEventListener('click', function (event) {
+            var button = event.target.closest('[data-course-sort-move]');
+            if (!button) return;
+            var item = button.closest('.course-item');
+            moveTo(item, items().indexOf(item) + Number(button.dataset.courseSortMove));
+            button.focus();
+        });
+
         list.addEventListener('change', function (event) {
             var input = event.target.closest('[data-course-sort-position]');
             if (!input) return;
@@ -159,6 +168,13 @@
                 event.target.dispatchEvent(new Event('change', {bubbles: true}));
             }
         });
+
+        var reset = form.querySelector('[data-confirm]');
+        if (reset) {
+            reset.addEventListener('click', function (event) {
+                if (!window.confirm(reset.dataset.confirm)) event.preventDefault();
+            });
+        }
 
         form.addEventListener('submit', function () {
             Array.prototype.forEach.call(form.querySelectorAll('input[name=course]'), function (input) {
