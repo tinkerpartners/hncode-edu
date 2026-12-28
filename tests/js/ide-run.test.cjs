@@ -91,7 +91,7 @@ function ide() {
         swapLanguages() {}, loadCases() {}, loadIo() {}, renderRecent() {},
     });
     for (const name of ['isCurrentRun', 'invalidateRun', 'pollRun', 'runCode', 'casesKey', 'ioKey',
-        'readProblemConfig', 'applyProblemConfig', 'replaceInner', 'closeSubmissionDetails', 'isOtherAccount', 'switchTo']) {
+        'readProblemConfig', 'applyProblemConfig', 'replaceInner', 'closeSubmissionDetails', 'isOtherAccount', 'showSubmitError', 'switchTo']) {
         vm.runInContext(functionSource(name), context);
     }
     function reply(request, payload) {
@@ -214,7 +214,7 @@ test('in-place IDE navigation applies only the latest requested problem', async 
 test('in-place IDE navigation refuses a page rendered for another account', async () => {
     const h = ide();
     const form = profile => ({elements: {ide_profile: {value: profile}}});
-    const notice = {textContent: ''}, opened = [];
+    const notice = {textContent: '', nodes: [], appendChild(node) { this.nodes.push(node); }}, opened = [];
     const page = profile => class {
         parseFromString(html) {
             return {
@@ -225,7 +225,8 @@ test('in-place IDE navigation refuses a page rendered for another account', asyn
         }
     };
     h.cfg.problem = 'first'; h.cfg.draftScope = 'user:1:first';
-    h.context.T.otherAccount = 'another account';
+    h.context.T.otherAccount = 'sign in again';
+    h.context.el = (tag, attrs) => ({tag, ...attrs});
     h.context.showConsoleTab = tab => opened.push(tab);
     h.context.$id = id => id === 'problem_submit' ? {...form('1'), setAttribute() {}}
         : id === 'ide-submit-error' ? notice : null;
@@ -233,10 +234,13 @@ test('in-place IDE navigation refuses a page rendered for another account', asyn
     h.context.DOMParser = page('2');
     const refused = h.context.switchTo('/second');
     h.requests[0].resolve({ok: true, text: () => Promise.resolve(JSON.stringify({problem: 'second', draftScope: 'user:2:second'}))});
-    await assert.rejects(refused, /another account/);
+    await assert.rejects(refused, {message: 'another account', notice: 'sign in again'});
     assert.equal(h.cfg.problem, 'first');
     assert.equal(h.cfg.draftScope, 'user:1:first');
-    assert.equal(notice.textContent, 'another account');
+    // The element the shared submit JS empties before every submit.
+    assert.deepEqual(notice.nodes, [{
+        tag: 'div', id: 'submit-form-error', className: 'hn-form-error', role: 'alert', text: 'sign in again',
+    }]);
     assert.deepEqual(opened, ['submit']);
 
     h.context.DOMParser = page('1');
@@ -244,6 +248,38 @@ test('in-place IDE navigation refuses a page rendered for another account', asyn
     h.requests[1].resolve({ok: true, text: () => Promise.resolve(JSON.stringify({problem: 'second', draftScope: 'user:1:second'}))});
     assert.equal(await allowed, true);
     assert.equal(h.cfg.problem, 'second');
+});
+
+test('problem status is not refreshed from a page rendered for another account', async () => {
+    const chip = {
+        dataset: {problem: 'a', state: 'new'}, title: 'mine',
+        classList: {toggle() {}}, setAttribute() {},
+    };
+    const form = profile => ({elements: {ide_profile: {value: profile}}});
+    const theirs = {dataset: {problem: 'a', state: 'ok'}, title: 'fetched', getAttribute: () => ''};
+    let profile = '2';
+    const context = vm.createContext({
+        detailId: null, navigationResults: {}, navigationRefresh: 0,
+        $id: id => id === 'problem_submit' ? form('1') : {querySelectorAll: () => [chip]},
+        window: {location: {href: '/ide'}, fetch: async () => ({ok: true, text: async () => ''})},
+        DOMParser: class {
+            parseFromString() {
+                return {getElementById: () => form(profile), querySelectorAll: () => [theirs]};
+            }
+        },
+    });
+    for (const name of ['isOtherAccount', 'updateProblemNavigation']) {
+        vm.runInContext(functionSource(name), context);
+    }
+    context.updateProblemNavigation({graded: true, id: 1});
+    await flush();
+    assert.equal(chip.title, 'mine');
+    assert.equal(chip.dataset.state, 'new');
+    profile = '1';
+    context.updateProblemNavigation({graded: true, id: 2});
+    await flush();
+    assert.equal(chip.title, 'fetched');
+    assert.equal(chip.dataset.state, 'ok');
 });
 
 test('a stale IDE switch failure cannot trigger fallback navigation over a newer switch', async () => {

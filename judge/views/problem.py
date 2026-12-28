@@ -1304,7 +1304,7 @@ def ide_account_error(request):
     rendered_profile = request.POST.get("ide_profile")
     if rendered_profile is not None and rendered_profile != str(request.profile.pk):
         return _(
-            "This IDE tab belongs to another account. Open the IDE again before sending code."
+            "This page was opened with another account. Sign in again with the original account; your code is kept."
         )
     return None
 

@@ -1168,6 +1168,16 @@
     if (select.querySelector('option[value="' + current + '"]')) select.value = current;
   }
 
+  // The same element the shared submit JS fills, so the next submit clears it.
+  function showSubmitError(message) {
+    var target = $id('ide-submit-error');
+    if (!target) return;
+    target.textContent = '';
+    target.appendChild(el('div', {
+      id: 'submit-form-error', className: 'hn-form-error', role: 'alert', text: message,
+    }));
+  }
+
   var switchGeneration = 0;
 
   function switchTo(href) {
@@ -1185,10 +1195,11 @@
       var next = doc.getElementById('hn-ide');
       if (!next || !next.getAttribute('data-config')) throw new Error('not an IDE page');
       if (isOtherAccount(doc)) {
-        var notice = $id('ide-submit-error');
-        if (notice) notice.textContent = T.otherAccount;
+        showSubmitError(T.otherAccount);
         showConsoleTab('submit');
-        throw new Error('another account');
+        var refused = new Error('another account');
+        refused.notice = T.otherAccount;
+        throw refused;
       }
 
       readCaseFields();
