@@ -321,6 +321,7 @@
         if ($list.length === 0) return;
 
         var savedItems = $list.children('.sortable-item').toArray();
+        var fadeTimer;
 
         function renumber() {
           $list.find('.sortable-item').each(function(index) {
@@ -340,6 +341,9 @@
         $list.sortable({
           handle: '.drag-handle',
           update: function() {
+            // One save at a time: a second drag could finish before the first.
+            $list.sortable('disable');
+            clearTimeout(fadeTimer);
             renumber();
             var newItems = $list.children('.sortable-item').toArray();
 
@@ -350,7 +354,7 @@
             });
 
           // Save to server
-            $status.html('<i class="fa fa-spinner fa-spin"></i> {{ _("Saving...") }}').removeClass('success error').show();
+            $status.html('<i class="fa fa-spinner fa-spin"></i> {{ _("Saving...") }}').removeClass('success error').stop(true, true).show();
 
             $.post('', {
               'action': 'reorder_lessons',
@@ -360,7 +364,7 @@
               if (response.success) {
                 savedItems = newItems;
                 $status.html('<i class="fa fa-check"></i> {{ _("Saved") }}').addClass('success');
-                setTimeout(function() {
+                fadeTimer = setTimeout(function() {
                   $status.fadeOut();
                 }, 2000);
               } else {
@@ -368,6 +372,8 @@
               }
             }).fail(function() {
               showError({{ _("Error saving")|tojson }});
+            }).always(function() {
+              $list.sortable('enable');
             });
           }
         });

@@ -1014,15 +1014,18 @@ Changes what patches 11 and 12 built:
 
 ## 36. Lesson order and the lesson editor
 
-**Files:** `judge/utils/course_prerequisites.py` (`reorder_lessons`), `judge/views/course.py`
-(`EditCourseLessonsView`, `EditCourseLessonsViewNewWindow`), `templates/course/edit_lesson.html`,
-`edit_lesson_new_window.html`, `resources/widgets/sortable_formset.js`
+**Files:** `judge/utils/course_prerequisites.py` (`reorder_lessons`), `judge/signals/course.py`,
+`judge/views/course.py` (`EditCourseLessonsView`, `EditCourseLessonsViewNewWindow`),
+`templates/course/edit_lesson.html`, `edit_lesson_new_window.html`,
+`resources/widgets/sortable_formset.js`
 
 - `CourseLessonPrerequisite` refers to lessons by `order`. Upstream renumbers lessons without
   touching it, so a prerequisite jumps to whichever lesson takes the number. Renumber only
   through `reorder_lessons()`: it moves prerequisites with their lessons in one transaction,
   drops ones that point at deleted lessons, and refuses an order that puts a lesson before one
-  it requires. The lesson editor ignores its hidden `order` field for the same reason.
+  it requires. Deleting a lesson deletes its prerequisites (`judge/signals/course.py`), since a
+  new lesson can take its order. The lesson editor ignores its hidden `order` field, because
+  the lessons may have been rearranged since the page was opened.
 - The Prerequisites tab adds rows by lesson ID (`add_prereqs`) and sends only the new ones.
   The JSON editor still works with orders and replaces everything, so it also posts the lesson
   orders and prerequisites its page was showing, and `replace_prerequisites()` refuses the save

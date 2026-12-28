@@ -14,6 +14,7 @@ from django.db import connection
 from django.test import TestCase, skipUnlessDBFeature
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from reversion import revisions
 
 from judge.models import (
     Course,
@@ -487,6 +488,94 @@ class RecalculationFlagTests(LessonEditingFixture):
         self.assertTrue(self.flag())
 
 
+class DeleteLessonTests(LessonEditingFixture):
+    def setUp(self):
+        super().setUp()
+        self.require(1, 2, 50)
+        self.require(2, 4, 60)
+        self.require(3, 4, 70)
+
+    def delete_last_in_editor(self):
+        lesson = self.lessons[3]
+        response = self.client.post(
+            reverse("edit_course_lessons_new", args=[self.course.slug, lesson.id]),
+            {
+                "title": "x",
+                "content": "x",
+                "points": 1,
+                "order": 4,
+                "delete_lesson": "",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(CourseLesson.objects.filter(pk=lesson.pk).exists())
+
+    def assert_new_lesson_is_free(self, title):
+        lesson = self.course.lessons.get(title=title)
+        self.assertEqual(lesson.order, 4)
+        self.assertEqual(self.edges(), [("L1", "L2", 50.0)])
+        self.assertFalse(get_lesson_lock_status(self.student, self.course)[lesson.id])
+
+    def test_a_lesson_created_after_a_delete_has_no_prerequisites(self):
+        self.delete_last_in_editor()
+        response = self.client.post(
+            reverse("course_lesson_create", args=[self.course.slug]),
+            {"title": "New", "content": "c", "points": 10, "order": 0},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assert_new_lesson_is_free("New")
+
+    def test_a_lesson_cloned_after_a_delete_has_no_prerequisites(self):
+        self.delete_last_in_editor()
+        response = self.client.post(
+            reverse("clone_course_lesson", args=[self.course.slug, self.lessons[0].id]),
+            {"title": "Clone", "course": self.course.slug},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assert_new_lesson_is_free("Clone")
+
+    def test_queryset_delete_drops_them_and_marks_the_students(self):
+        roles = CourseRole.objects.filter(course=self.course)
+        roles.update(needs_progress_recalculation=False)
+        self.course.lessons.filter(order__in=(3, 4)).delete()
+        self.assertEqual(self.edges(), [("L1", "L2", 50.0)])
+        self.assertFalse(roles.filter(needs_progress_recalculation=False).exists())
+
+    def test_the_order_is_read_at_the_time_of_the_delete(self):
+        stale = CourseLesson.objects.get(pk=self.lessons[3].pk)
+        CourseLesson.objects.filter(pk=stale.pk).update(order=5)
+        CourseLesson.objects.filter(pk=self.lessons[2].pk).update(order=4)
+        stale.delete()
+        # L3 has order 4 now, so what refers to 4 is about L3.
+        self.assertEqual(self.course.lesson_prerequisites.count(), 3)
+
+    def test_another_lesson_with_the_same_order_keeps_them(self):
+        CourseLesson.objects.filter(pk=self.lessons[2].pk).update(order=4)
+        self.lessons[3].delete()
+        self.assertEqual(self.course.lesson_prerequisites.count(), 3)
+        self.lessons[2].delete()
+        self.assertEqual(self.edges(), [("L1", "L2", 50.0)])
+
+    def test_deleting_two_lessons_that_share_an_order_drops_them(self):
+        CourseLesson.objects.filter(pk=self.lessons[2].pk).update(order=4)
+        self.course.lessons.filter(order=4).delete()
+        self.assertEqual(self.edges(), [("L1", "L2", 50.0)])
+
+    def test_other_courses_keep_theirs(self):
+        other = Course.objects.create(name="Other", slug="other-editing", about="x")
+        CourseLessonPrerequisite.objects.create(
+            course=other, source_order=1, target_order=4, required_percentage=10
+        )
+        self.lessons[3].delete()
+        self.assertTrue(other.lesson_prerequisites.exists())
+
+    def test_the_whole_course_can_be_deleted(self):
+        pk = self.course.pk
+        Course.objects.filter(pk=pk).delete()
+        self.assertFalse(CourseLesson.objects.filter(course_id=pk).exists())
+        self.assertFalse(CourseLessonPrerequisite.objects.filter(course_id=pk).exists())
+
+
 class LessonEditorSaveTests(LessonEditingFixture):
     @classmethod
     def setUpTestData(cls):
@@ -629,6 +718,19 @@ class LessonEditorSaveTests(LessonEditingFixture):
         self.assertEqual(self.save(order=1).status_code, 302)
         self.lesson.refresh_from_db()
         self.assertEqual((self.lesson.title, self.lesson.order), ("New title", 4))
+
+    def test_lesson_deleted_during_the_save_is_not_found(self):
+        create_revision = revisions.create_revision
+
+        def delete_first(*args, **kwargs):
+            CourseLesson.objects.filter(pk=self.lesson.pk).delete()
+            return create_revision(*args, **kwargs)
+
+        with mock.patch(
+            "judge.views.course.revisions.create_revision", side_effect=delete_first
+        ):
+            self.assertEqual(self.save().status_code, 404)
+        self.assertFalse(CourseLesson.objects.filter(pk=self.lesson.pk).exists())
 
     def test_teacher_can_still_delete_the_lesson(self):
         self.assertEqual(self.save(delete_lesson="").status_code, 302)
