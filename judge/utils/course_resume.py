@@ -16,6 +16,9 @@ def pick_resume_lesson(lessons, progress, lock_status, last_lesson_id=None):
     when the student has not reached it yet, and kept while it is the lesson
     opened last, but it never sends the student back.
 
+    "resume_percentage", where given, replaces "percentage": it counts quizzes the
+    student can no longer take as done, so a used-up exam does not hold them.
+
     Args:
         lessons: the course's visible lessons, in order
         progress: {lesson_id: {"achieved_points", "total_points", "percentage"}}
@@ -30,13 +33,16 @@ def pick_resume_lesson(lessons, progress, lock_status, last_lesson_id=None):
     def is_graded(lesson):
         return bool(progress[lesson.id]["total_points"])
 
+    def get_percentage(lesson):
+        row = progress[lesson.id]
+        return row.get("resume_percentage", row["percentage"])
+
     def is_open(lesson):
         return not lock_status.get(lesson.id, False)
 
     def is_unfinished(lesson):
         return is_open(lesson) and not (
-            is_graded(lesson)
-            and progress[lesson.id]["percentage"] >= COMPLETE_PERCENTAGE
+            is_graded(lesson) and get_percentage(lesson) >= COMPLETE_PERCENTAGE
         )
 
     last = next(

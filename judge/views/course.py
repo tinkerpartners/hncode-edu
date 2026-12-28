@@ -82,6 +82,7 @@ from judge.utils.course_order import (
 from judge.utils.grades_version import cached_grades_version
 from judge.utils.quiz_delivery import copied_dates_notice, copy_delivery
 from judge.utils.quiz_paper_sessions import close_due_soon
+from judge.utils.quiz_rules import settled_lesson_quizzes
 from judge.utils.quiz_workspace import can_open_attempt
 from judge.utils.grades_export import grades_workbook
 from judge.utils.course_prerequisites import get_lesson_lock_status
@@ -269,7 +270,7 @@ def _best_quiz_results(user_ids, lesson_quizzes, viewer=None):
 
 
 def bulk_calculate_lessons_progress(
-    students, lessons, bulk_problem_points, viewer=None
+    students, lessons, bulk_problem_points, viewer=None, settled_quizzes=None
 ):
     """
     Calculate progress for all students and lessons using pre-fetched data.
@@ -281,6 +282,9 @@ def bulk_calculate_lessons_progress(
         bulk_problem_points: Dict from bulk_max_case_points_per_problem()
         viewer: User the numbers are shown to. Leave it out for unlocking, which
             counts every result.
+        settled_quizzes: Ids of the lesson quizzes the student can no longer take.
+            When given, each lesson also gets "resume_percentage", which counts
+            them as done whatever their score.
 
     Returns:
         Dict: {student: lesson_progress_dict}
@@ -317,7 +321,7 @@ def bulk_calculate_lessons_progress(
         total_achieved_points = total_lesson_points = 0
 
         for lesson in lessons:
-            achieved_points = total_points = 0
+            achieved_points = total_points = settled_loss = 0
 
             # Calculate problem points
             student_points = bulk_problem_points.get(student.id, {})
@@ -340,8 +344,10 @@ def bulk_calculate_lessons_progress(
                 score, max_score = best_quizzes.get(
                     (student.id, quiz_data["id"]), (0, 0)
                 )
-                if max_score > 0:
-                    achieved_points += score / max_score * quiz_points
+                quiz_achieved = score / max_score * quiz_points if max_score > 0 else 0
+                achieved_points += quiz_achieved
+                if settled_quizzes and quiz_data["id"] in settled_quizzes:
+                    settled_loss += quiz_points - quiz_achieved
 
             student_results[lesson.id] = {
                 "achieved_points": achieved_points,
@@ -350,6 +356,13 @@ def bulk_calculate_lessons_progress(
                     achieved_points / total_points * 100 if total_points else 0
                 ),
             }
+
+            if settled_quizzes is not None:
+                student_results[lesson.id]["resume_percentage"] = (
+                    (achieved_points + settled_loss) / total_points * 100
+                    if total_points
+                    else 0
+                )
 
             if not lesson.exclude_from_grades:
                 if total_points:
@@ -1135,8 +1148,14 @@ def get_student_lessons_progress(lessons, profile, viewer):
     bulk_problem_points = bulk_max_case_points_per_problem(
         [profile], all_problems, viewer=viewer
     )
+    settled_quizzes = settled_lesson_quizzes(
+        profile,
+        CourseLessonQuiz.objects.filter(
+            lesson_id__in=[lesson.id for lesson in lessons], is_visible=True
+        ).select_related("paper_delivery"),
+    )
     return bulk_calculate_lessons_progress(
-        [profile], lessons, bulk_problem_points, viewer
+        [profile], lessons, bulk_problem_points, viewer, settled_quizzes
     )[profile]
 
 
@@ -1197,6 +1216,9 @@ class CourseContinue(CourseDetailMixin, View):
                 return redirect(
                     "course_lesson_detail", self.course.slug, resume["lesson"].id
                 )
+            messages.info(
+                request, _("There is no lesson for you to continue with right now.")
+            )
         return redirect("course_detail", self.course.slug)
 
 

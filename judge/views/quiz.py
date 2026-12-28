@@ -41,6 +41,7 @@ from judge.tasks.llm import (
 )
 from judge.utils.permissions import can_use_ai_features
 from judge.utils.contest_quizzes import quiz_listing
+from judge.utils.course_prerequisites import get_lesson_lock_status
 from judge.utils.quiz_submission import finish_regular_attempt, late_form
 from judge.utils.quiz_filters import QuizFilters
 from judge.utils.quiz_paper_sessions import close_due_soon
@@ -3863,6 +3864,15 @@ class LessonQuizMixin:
             return redirect_to_login(request.get_full_path())
         if not self.check_enrollment(request.user):
             raise Http404()
+        # A quiz opened from outside its lesson page counts as opening the lesson,
+        # unless the lesson is still locked. CourseMiddleware records it.
+        if request.method == "GET" and (
+            Course.is_editable_by(self.get_course(), request.profile)
+            or not get_lesson_lock_status(request.profile, self.get_course()).get(
+                self.get_lesson().id
+            )
+        ):
+            request.course_lesson_id = self.get_lesson().id
         return super().dispatch(request, *args, **kwargs)
 
     def get_lesson_url_kwargs(self, **extra):

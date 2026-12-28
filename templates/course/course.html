@@ -1,7 +1,7 @@
 {% extends "course/base.html" %}
 
 {% block two_col_media %}
-  <link rel="stylesheet" href="{{ static('course.css') }}?v=20261224a">
+  <link rel="stylesheet" href="{{ static('course.css') }}?v=20261228a">
   {% include "course/card-actions-style.html" %}
 {% endblock %}
 
@@ -17,6 +17,7 @@
 
 {% block middle_content %}
   <div class="course-detail-page">
+    {% include "messages.html" %}
     <div class="course-heading-actions">
       <h2>{{ title }}</h2>
       {% with interested=course_interested %}

@@ -16713,6 +16713,9 @@ msgstr "Học tiếp"
 msgid "Start learning"
 msgstr "Bắt đầu học"
 
+msgid "There is no lesson for you to continue with right now."
+msgstr "Hiện không có bài học nào để bạn học tiếp."
+
 msgid "Open %(course)s"
 msgstr "Vào khoá %(course)s"
 
