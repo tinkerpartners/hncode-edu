@@ -1,4 +1,6 @@
 const assert = require('node:assert/strict');
+const {readFileSync} = require('node:fs');
+const path = require('node:path');
 const {test} = require('node:test');
 const vm = require('node:vm');
 const {sourceFunction} = require('./helpers/source.cjs');
@@ -42,6 +44,61 @@ test('submit forms renew their token only when bound to an account', () => {
     assert.equal(refreshed(form(false)), 'rendered-token');
     cookie = undefined;
     assert.equal(refreshed(form(true)), 'rendered-token');
+});
+
+// The page's own submit handler, run against a stub page.
+function submitPage({isAsync = false, files = []} = {}) {
+    const file = 'templates/problem/submit-form-media-js.html';
+    const source = readFileSync(path.join(__dirname, '../..', file), 'utf8');
+    const body = source.match(/\$\('#problem_submit'\)\.submit\((function \(event\) \{[^]*?^ {6}\})\);/m)[1];
+    const token = {value: 'rendered-token'};
+    const form = {elements: {csrfmiddlewaretoken: token, ide_profile: {value: '3'}}};
+    const button = {disabled: false}, sent = [], requests = [], alerts = [];
+    const nodes = {
+        '#id_source': {val: () => 'code'},
+        '#id_source_file': [{files}],
+        '#problem_submit': {attr: () => isAsync ? '1' : undefined},
+        '#problem_submit input[name=csrfmiddlewaretoken]': {val: () => token.value},
+        '#problem_submit input[name=ide_profile]': {val: () => '3'},
+        '#submit-button': {
+            prop(_name, value) { button.disabled = value; return this; }, val() { return this; },
+        },
+    };
+    const $ = selector => nodes[selector];
+    $.cookie = () => 'renewed-token';
+    $.ajax = options => requests.push(options);
+    const context = vm.createContext({
+        $, window: {HNSubmit: {}}, alert: message => alerts.push(message),
+        isOutputLanguage: () => files.length > 0, hnSendForm: () => sent.push(token.value),
+    });
+    vm.runInContext(sourceFunction(file, 'refreshSubmitToken'), context);
+    const handler = vm.runInContext(`(${body})`, context);
+    let prevented = false;
+    handler.call(form, {preventDefault() { prevented = true; }});
+    return {token, button, sent, requests, alerts, prevented};
+}
+
+test('submitting either form renews its token first', () => {
+    const plain = submitPage();
+    assert.equal(plain.token.value, 'renewed-token');
+    assert.equal(plain.prevented, false);
+    const async = submitPage({isAsync: true});
+    assert.deepEqual(async.sent, ['renewed-token']);
+    assert.equal(async.prevented, true);
+});
+
+test('a direct upload names the account and a refusal leaves the form usable', async () => {
+    const page = submitPage({files: [{name: 'output.zip', size: 11 * 1024 * 1024}]});
+    await flush();
+    const [request] = page.requests;
+    assert.equal(request.url, '/submission/upload-config');
+    assert.equal(request.headers['X-CSRFToken'], 'renewed-token');
+    assert.equal(JSON.parse(request.data).ide_profile, '3');
+    assert.equal(page.button.disabled, true);
+    request.error({status: 409, responseJSON: {error: 'Another account'}});
+    assert.equal(page.button.disabled, false);
+    assert.deepEqual(page.alerts, ['Another account']);
+    assert.deepEqual(page.sent, []);
 });
 
 test('async Submit replaces an old token only on account-bound IDE forms', async () => {

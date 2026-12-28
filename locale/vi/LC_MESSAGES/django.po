@@ -16075,6 +16075,15 @@ msgstr "Biểu mẫu này được mở bằng tài khoản khác. Hãy mở l�
 msgid "Not submitted"
 msgstr "Chưa nộp bài"
 
+msgid "If you changed the code, your changes are kept in this browser as a draft for the original account. The draft opens on the problem page, under the language you chose, not on the resubmit page."
+msgstr "Nếu bạn đã sửa mã, phần sửa được giữ trong trình duyệt này dưới dạng bản nháp của tài khoản ban đầu. Bản nháp mở ở trang đề bài, với ngôn ngữ bạn đã chọn, không mở ở trang nộp lại."
+
+msgid "Code you typed is kept in this browser as a draft for the original account, under the language you chose."
+msgstr "Mã bạn đã gõ được giữ trong trình duyệt này dưới dạng bản nháp của tài khoản ban đầu, với ngôn ngữ bạn đã chọn."
+
+msgid "Files you chose must be picked again."
+msgstr "Các tệp đã chọn phải được chọn lại."
+
 msgid "Test cases were filled in from the statement's examples."
 msgstr "Đã lấy test từ ví dụ trong đề bài."
 

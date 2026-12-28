@@ -373,7 +373,8 @@
                 data: JSON.stringify({
                   filename: file.name,
                   content_type: file.type || 'application/octet-stream',
-                  file_size: file.size
+                  file_size: file.size,
+                  ide_profile: $('#problem_submit input[name=ide_profile]').val()
                 }),
                 success: function (config) {
                   if (config.storage_type === 'local' || !config.upload_url) {
@@ -413,7 +414,8 @@
                 error: function (xhr) {
                   $('#submit-button').prop('disabled', false).val("{{ _('Submit!') }}");
                   var msg = (xhr.responseJSON && xhr.responseJSON.error) || xhr.statusText;
-                  alert('{{ _("Upload config failed") }}: ' + msg);
+                  // 409: another account is signed in; the message says it all.
+                  alert(xhr.status === 409 ? msg : '{{ _("Upload config failed") }}: ' + msg);
                 }
               });
             });

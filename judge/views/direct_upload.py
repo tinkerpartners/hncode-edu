@@ -17,6 +17,7 @@ from django.views.decorators.http import require_POST
 
 from judge.utils.ratelimit import ratelimit
 from judge.utils.upload_handler import UploadHandler
+from judge.views.problem import ide_account_error
 from judge.widgets.direct_upload import get_upload_token_data, UPLOAD_TOKEN_PREFIX
 
 PAGEDOWN_IMAGE_MAX_SIZE = getattr(
@@ -393,6 +394,11 @@ def submission_upload_config(request):
         file_size = int(data.get("file_size", 0))
     except (json.JSONDecodeError, ValueError):
         return JsonResponse({"error": _("Invalid request data")}, status=400)
+
+    # Before the upload: the submission that follows it would be refused anyway.
+    account_error = ide_account_error(request, data.get("ide_profile"))
+    if account_error:
+        return JsonResponse({"error": account_error}, status=409)
 
     if not filename:
         return JsonResponse({"error": _("filename is required")}, status=400)

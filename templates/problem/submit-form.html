@@ -41,6 +41,9 @@
         {% if submit_form_async %}data-async="1" data-event-url="{{ EVENT_DAEMON_LOCATION or '' }}"{% endif %}>
     {% csrf_token %}
     <input type="hidden" name="ide_profile" value="{{ request.profile.id }}">
+    {% if submit_contest_key %}
+      <input type="hidden" name="submit_contest" value="{{ submit_contest_key }}">
+    {% endif %}
     {% include "problem/library-mock-session.html" %}
     {{ submit_form.non_field_errors() }}
     <div id="submit-wrapper">
