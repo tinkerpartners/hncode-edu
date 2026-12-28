@@ -51,7 +51,12 @@ from judge.models.course import (
     RoleInCourse,
     get_course_role_profile_ids,
 )
-from judge.models.quiz import BestQuizAttempt, CourseLessonQuiz, QuizQuestionAssignment
+from judge.models.quiz import (
+    BestQuizAttempt,
+    CourseLessonQuiz,
+    QuizAttempt,
+    QuizQuestionAssignment,
+)
 
 
 def _digest(parts):
@@ -221,6 +226,18 @@ def grades_version(course, lessons, course_contests=(), *, student_id=None):
                 "attempt_id",
                 "score",
                 "max_score",
+            )
+        )
+        # The table also tells who has not started, who is still working and
+        # whose essay waits to be marked, none of which has a score yet.
+        parts.append(
+            _fingerprint(
+                QuizAttempt.objects.filter(
+                    user_id__in=student_ids, lesson_quiz__lesson_id__in=lesson_ids
+                ),
+                "id",
+                "is_submitted",
+                "paper_session__pending",
             )
         )
         if contest_ids:

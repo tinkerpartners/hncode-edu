@@ -12,6 +12,7 @@ import json
 from datetime import timedelta
 
 from django.conf import settings
+from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.cache import cache
 from django.db import transaction
@@ -161,6 +162,10 @@ def contest_strict_event(request, contest):
             participation.strict_armed_at = now
             fields.append("strict_armed_at")
         participation.save(update_fields=fields)
+        # Coming back ends the exit that opened this bucket. Leaving again is a
+        # new one, however soon: collapsed into the first, it would leave no
+        # row for the grace period to be checked against.
+        cache.delete("strict:last:%d:focus" % participation.id)
         ContestViolationLog.log_action(participation, action, detail=detail, ip=ip)
         return JsonResponse(dict(strict_state(participation), ok=True))
 
@@ -247,11 +252,29 @@ def contest_strict_heartbeat(request, contest):
     ip = get_client_ip(request)
     previous = participation.strict_last_seen
 
+    payload = _payload(request) or {}
+    fullscreen = payload.get("fullscreen")
+    # Form-encoded callers send the string "false", which is truthy in Python
+    # and would silently defeat the gate.
+    if isinstance(fullscreen, str):
+        fullscreen = fullscreen.lower() in ("1", "true", "on", "yes")
+
     # Two things the server can see that the client would never volunteer: the
     # script having been gone for a while, and the session moving to a different
     # address. Neither is counted -- flaky wifi and mobile NAT handoff both
-    # produce them innocently -- but both belong in the ledger.
-    if previous is not None and (now - previous) > timedelta(seconds=MONITORING_GAP):
+    # produce them innocently -- but both belong in the ledger. A page left
+    # outside fullscreen keeps beating without ending the gap, so a gap gets one
+    # row when it is noticed and one with its full length when it ends.
+    if (
+        previous is not None
+        and (now - previous) > timedelta(seconds=MONITORING_GAP)
+        and (
+            fullscreen
+            or not participation.violations.filter(
+                action=ContestViolationLog.STRICT_GAP, created__gt=previous
+            ).exists()
+        )
+    ):
         ContestViolationLog.log_action(
             participation,
             ContestViolationLog.STRICT_GAP,
@@ -281,12 +304,6 @@ def contest_strict_heartbeat(request, contest):
     # submit; now the invariant is simply "submitting needs a recent fullscreen
     # heartbeat". Re-arming writes strict_last_seen directly, so returning
     # legitimately restores it at once.
-    payload = _payload(request) or {}
-    fullscreen = payload.get("fullscreen")
-    # Form-encoded callers send the string "false", which is truthy in Python
-    # and would silently defeat the gate.
-    if isinstance(fullscreen, str):
-        fullscreen = fullscreen.lower() in ("1", "true", "on", "yes")
     if not fullscreen:
         return JsonResponse(
             dict(strict_state(participation), ok=True, interval=HEARTBEAT_INTERVAL)
@@ -417,9 +434,19 @@ class ContestStrictUnban(ContestStrictAdminMixin, SingleObjectMixin, View):
         except ContestParticipation.DoesNotExist:
             raise Http404()
 
-        if request.POST.get("operation") == "reset_counter" and (
-            participation.strict_locked_at is not None or participation.is_disqualified
-        ):
+        # The button says what the proctor saw. If the participant has changed
+        # since, acting on the new state could undo a colleague's decision (an
+        # "Unlock" lifting a disqualification), so ask them to look again.
+        operation = request.POST.get("operation")
+        if operation and operation != participation.strict_operation:
+            messages.warning(
+                request,
+                _(
+                    "Nothing was changed: %(user)s's status is different from what "
+                    "the page showed. Check it below, then try again."
+                )
+                % {"user": participation.user.username},
+            )
             return HttpResponseRedirect(log_url)
 
         reason = request.POST.get("reason", "")

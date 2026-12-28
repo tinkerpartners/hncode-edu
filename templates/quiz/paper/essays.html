@@ -1,0 +1,30 @@
+{% extends "quiz/paper/base.html" %}
+{% from "quiz/paper/_questions.html" import file_list with context %}
+{% block js_media %}<script defer src="{{ static('quiz_essay_marks.js') }}?v=20261225c"></script>{% endblock %}
+{% block paper_content %}
+  <header class="paper-heading"><div><a class="paper-back" href="{{ url('grading_dashboard') }}?quiz={{ quiz.code }}">← Chấm và theo dõi</a><h1>Chấm từng câu</h1><p>{{ quiz.title }} · {{ place }}</p></div></header>
+  <nav class="paper-inline paper-essay-tabs" aria-label="Câu tự luận">{% for t in tabs %}<a class="paper-button" href="{{ here }}?q={{ t.qid|urlencode }}"{% if t.qid == tab.qid %} aria-current="page"{% endif %}>{{ _("Câu") }} {{ t.number }} · {{ ('%d chờ chấm'|format(t.waiting)) if t.waiting else 'đã chấm' }}</a>{% endfor %}</nav>
+  <section class="paper-card">
+    <h2>{{ _("Câu") }} {{ tab.number }}</h2>{{ body|safe }}
+    {% if solution %}<details class="paper-solution"><summary>{{ _("Lời giải") }}</summary>{{ solution|safe }}</details>{% endif %}
+    <p class="pe-meta">{{ tab.rows|length }} bài có trả lời, còn {{ tab.waiting }} bài chờ chấm. {% if tab.waiting %}{% if everyone %}<a href="{{ here }}?q={{ tab.qid|urlencode }}">Chỉ bài chờ chấm</a>{% else %}<a href="{{ here }}?q={{ tab.qid|urlencode }}&amp;show=all">Cả bài đã chấm</a>{% endif %}{% endif %}</p>
+  </section>
+  <form method="post" class="paper-form" id="essay-marks">{% csrf_token %}
+    {% for e in entries %}
+      {% set pk = e.session.pk %}
+      <article class="paper-card paper-form">
+        <div class="paper-heading"><h3>{{ e.user.get_full_name() or e.user.username }} <small class="pe-meta">@{{ e.user.username }}</small></h3><a href="{{ url('paper_manual', quiz.code, pk) }}">Cả bài</a></div>
+        {% if e.answer %}<pre class="paper-essay">{{ e.answer }}</pre>{% endif %}
+        {% if e.files %}{{ file_list(e.files, quiz.code, turnable=True) }}{% endif %}
+        <input type="hidden" name="revision_{{ pk }}" value="{{ e.session.revision }}">
+        <div class="paper-inline paper-essay-mark">
+          <label>Điểm / {{ (e.points ~ '')|replace('.', ',') }}<input name="mark_{{ pk }}" type="number" step="0.01" min="0" max="{{ e.points }}" value="{{ e.mark }}" inputmode="decimal"></label>
+          <button type="button" class="paper-quiet" data-mark="0">0</button><button type="button" class="paper-quiet" data-mark="{{ '%.2f'|format(e.points|float / 2) }}">Nửa điểm</button><button type="button" class="paper-quiet" data-mark="{{ e.points }}">Đủ điểm</button>
+        </div>
+        <label>{{ _("Nhận xét") }}<textarea name="comment_{{ pk }}" rows="2" maxlength="6000">{{ e.comment }}</textarea></label>
+      </article>
+    {% endfor %}
+    {% if entries %}<div class="paper-inline paper-save-bar"><button type="submit" class="paper-primary">Lưu các bài đã nhập</button><span class="pe-meta">Bài để trống điểm vẫn chờ chấm.</span></div>{% endif %}
+  </form>
+  {% if page_obj.paginator.num_pages > 1 %}<nav class="paper-inline" aria-label="Trang">{% for n in page_obj.paginator.page_range %}<a class="paper-button" href="{{ here }}?q={{ tab.qid|urlencode }}{{ '&amp;show=all'|safe if everyone }}&amp;page={{ n }}"{% if n == page_obj.number %} aria-current="page"{% endif %}>{{ n }}</a>{% endfor %}</nav>{% endif %}
+{% endblock %}

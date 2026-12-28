@@ -153,6 +153,67 @@ class ViolationTabTest(StrictContestMixin, TestCase):
         self.assertIsNotNone(participation.strict_locked_at)
         self.assertEqual(participation.strict_violations, 3)
 
+    def test_a_stale_unlock_button_does_not_lift_a_disqualification(self):
+        participation = self.join()
+        for _ in range(3):
+            record_violation(participation, ContestViolationLog.FOCUS_LOST)
+        self.login(self.author)
+        page = self.client.get(self.url)
+        self.assertContains(page, 'name="operation" value="unlock"')
+        participation.refresh_from_db()
+        participation.set_disqualified(True)
+
+        response = self.client.post(
+            self.unban_url,
+            {"participation": participation.id, "operation": "unlock"},
+            follow=True,
+        )
+
+        self.assertContains(response, "Nothing was changed")
+        self.assertContains(response, 'name="operation" value="unban"')
+        participation.refresh_from_db()
+        self.assertTrue(participation.is_disqualified)
+
+        self.client.post(
+            self.unban_url, {"participation": participation.id, "operation": "unban"}
+        )
+        participation.refresh_from_db()
+        self.assertFalse(participation.is_disqualified)
+
+    def test_a_second_click_on_unlock_changes_nothing(self):
+        participation = self.join()
+        for _ in range(3):
+            record_violation(participation, ContestViolationLog.FOCUS_LOST)
+        self.login(self.author)
+
+        for _ in range(2):
+            self.client.post(
+                self.unban_url,
+                {"participation": participation.id, "operation": "unlock"},
+            )
+
+        self.assertEqual(participation.violations.filter(is_automated=False).count(), 1)
+
+    def test_the_admin_session_reset_is_not_logged_as_an_unban(self):
+        participation = self.join()
+        self.author.user.is_staff = self.author.user.is_superuser = True
+        self.author.user.save()
+        self.login(self.author)
+
+        self.client.post(
+            reverse("admin:judge_contestparticipation_changelist"),
+            {
+                "action": "reset_strict_session",
+                "_selected_action": [participation.pk],
+            },
+        )
+
+        participation.refresh_from_db()
+        self.assertIsNone(participation.strict_armed_at)
+        entry = participation.violations.get(is_automated=False)
+        self.assertEqual(entry.action, ContestViolationLog.ADMIN_RESET_SESSION)
+        self.assertEqual(entry.moderator, self.author)
+
 
 @override_settings(LANGUAGE_CODE="en")
 class ContestIDETest(StrictContestMixin, TestCase):

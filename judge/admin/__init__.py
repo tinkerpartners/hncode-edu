@@ -43,6 +43,9 @@ from judge.admin.quiz import (
     QuizAttemptAdmin,
     QuizAnswerAdmin,
     QuizAnswerFileAdmin,
+    QuizPaperBankItemAdmin,
+    QuizPaperVersionAdmin,
+    QuizPaperDeliveryAdmin,
 )
 from judge.models import (
     BlogPost,
@@ -81,6 +84,9 @@ from judge.models import (
     QuizAttempt,
     QuizAnswer,
     QuizAnswerFile,
+    QuizPaperBankItem,
+    QuizPaperVersion,
+    QuizPaperDelivery,
 )
 
 admin.site.register(BlogPost, BlogPostAdmin)
@@ -166,6 +172,10 @@ admin.site.register(StandardizationDisposition, StandardizationDispositionAdmin)
 admin.site.register(StandardizationReservation, StandardizationReservationAdmin)
 
 from judge.admin import exam_library  # noqa: E402,F401
+
+admin.site.register(QuizPaperBankItem, QuizPaperBankItemAdmin)
+admin.site.register(QuizPaperVersion, QuizPaperVersionAdmin)
+admin.site.register(QuizPaperDelivery, QuizPaperDeliveryAdmin)
 
 from judge.admin import solution_share  # noqa: E402,F401
 from judge.admin import content_widget  # noqa: E402,F401

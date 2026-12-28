@@ -29,3 +29,519 @@ msgstr[1] ""
 msgctxt "time format without day"
 msgid "%h:%m:%s"
 msgstr ""
+
+
+# Quiz workflow v2.
+msgid "Luyện tập"
+msgstr "Practice"
+
+msgid "Quiz trong Contest"
+msgstr "Contest quizzes"
+
+msgid "Bài đã làm"
+msgstr "My attempts"
+
+msgid "Kho đề"
+msgstr "Papers"
+
+msgid "Kho đề Quiz"
+msgstr "Quiz papers"
+
+msgid "Ngân hàng câu hỏi"
+msgstr "Question bank"
+
+msgid "Chấm bài"
+msgstr "Grading"
+
+msgid "Câu hỏi"
+msgstr "Questions"
+
+msgid "Thiết lập"
+msgstr "Settings"
+
+msgid "Các lần giao"
+msgstr "Assignments"
+
+msgid "Giao bài"
+msgstr "Assign"
+
+msgid "Xem như học sinh"
+msgstr "Student preview"
+
+msgid "Soạn nâng cao"
+msgstr "Advanced editing"
+
+msgid "Sửa theo phần"
+msgstr "Edit section"
+
+msgid "Sửa cả đề"
+msgstr "Edit whole paper"
+
+msgid "Nguồn LaTeX"
+msgstr "LaTeX source"
+
+msgid "Duyệt từng câu"
+msgstr "Review questions"
+
+msgid "Câu"
+msgstr "Question"
+
+msgid "Phần"
+msgstr "Section"
+
+msgid "Cả đề"
+msgstr "Whole paper"
+
+msgid "Duyệt"
+msgstr "Review"
+
+msgid "Sửa"
+msgstr "Edit"
+
+msgid "Chia đôi"
+msgstr "Split view"
+
+msgid "Xem"
+msgstr "View"
+
+msgid "Thêm câu"
+msgstr "Add questions"
+
+msgid "Nhập tệp"
+msgstr "Import file"
+
+msgid "Lấy câu có sẵn"
+msgstr "Reuse questions"
+
+msgid "In / PDF"
+msgstr "Print / PDF"
+
+msgid "Thêm phần mới"
+msgstr "Add section"
+
+msgid "Soạn bằng LaTeX"
+msgstr "Write in LaTeX"
+
+msgid "Xem trước"
+msgstr "Preview"
+
+msgid "Ẩn đáp án"
+msgstr "Hide answers"
+
+msgid "Chỉ câu này"
+msgstr "Current question only"
+
+msgid "Nhập đề"
+msgstr "Import paper"
+
+msgid "Về Kho đề"
+msgstr "Back to papers"
+
+msgid "Về Ngân hàng"
+msgstr "Back to question bank"
+
+msgid "Đọc và kiểm tra"
+msgstr "Read and check"
+
+msgid "Rà trước khi lưu"
+msgstr "Review before saving"
+
+msgid "Sửa và xem trước"
+msgstr "Edit and preview"
+
+msgid "Nhập đề khác"
+msgstr "Import another paper"
+
+msgid "Lưu mục đã chọn"
+msgstr "Save selected items"
+
+msgid "Soạn mới"
+msgstr "Create paper"
+
+msgid "Nhập đề từ tệp"
+msgstr "Import from file"
+
+msgid "Tên đề"
+msgstr "Paper title"
+
+msgid "Tất cả"
+msgstr "All"
+
+msgid "Bản nháp"
+msgstr "Draft"
+
+msgid "Sẵn sàng"
+msgstr "Published, unassigned"
+
+msgid "Đã giao"
+msgstr "Assigned"
+
+msgid "Lưu trữ"
+msgstr "Archived"
+
+msgid "Tìm trong Kho đề"
+msgstr "Search papers"
+
+msgid "Lĩnh vực"
+msgstr "Subject"
+
+msgid "Kiến thức"
+msgstr "Topic"
+
+msgid "Thẻ"
+msgstr "Tags"
+
+msgid "Sắp xếp"
+msgstr "Ordering"
+
+msgid "Mới nhất"
+msgstr "Newest"
+
+msgid "Cũ nhất"
+msgstr "Oldest"
+
+msgid "Tên A–Z"
+msgstr "Title A–Z"
+
+msgid "Tìm đề"
+msgstr "Find paper"
+
+msgid "STT"
+msgstr "No."
+
+msgid "Đề"
+msgstr "Paper"
+
+msgid "Câu / Điểm"
+msgstr "Questions / Points"
+
+msgid "Trạng thái"
+msgstr "Status"
+
+msgid "Ngày tạo"
+msgstr "Created"
+
+msgid "Thao tác"
+msgstr "Actions"
+
+msgid "Sao chép"
+msgstr "Duplicate"
+
+msgid "Khôi phục"
+msgstr "Restore"
+
+msgid "Xóa"
+msgstr "Delete"
+
+msgid "Riêng tư"
+msgstr "Private"
+
+msgid "Công khai"
+msgstr "Public"
+
+msgid "Nhập câu hỏi"
+msgstr "Import questions"
+
+msgid "Viết câu hỏi"
+msgstr "Write a question"
+
+msgid "Tìm câu hoặc cụm"
+msgstr "Find a question or group"
+
+msgid "Dạng câu hỏi"
+msgstr "Question type"
+
+msgid "Tất cả dạng"
+msgstr "All types"
+
+msgid "Lọc thêm"
+msgstr "More filters"
+
+msgid "Hiển thị"
+msgstr "Visibility"
+
+msgid "Lọc"
+msgstr "Filter"
+
+msgid "Xóa lọc"
+msgstr "Clear filters"
+
+msgid "Câu hoặc cụm"
+msgstr "Question or group"
+
+msgid "Phân loại"
+msgstr "Classification"
+
+msgid "Dạng"
+msgstr "Type"
+
+msgid "Cá nhân"
+msgstr "Personal"
+
+msgid "Quản lý"
+msgstr "Manage"
+
+msgid "Sửa câu"
+msgstr "Edit question"
+
+msgid "Xem câu"
+msgstr "View question"
+
+msgid "Cụm ngữ liệu"
+msgstr "Passage group"
+
+msgid "Đề Quiz"
+msgstr "Quiz paper"
+
+msgid "Tất cả đề"
+msgstr "All papers"
+
+msgid "Chờ chấm"
+msgstr "Pending grading"
+
+msgid "Đã chấm"
+msgstr "Graded"
+
+msgid "Người làm"
+msgstr "Student"
+
+msgid "Nguồn bài"
+msgstr "Source"
+
+msgid "Bài học"
+msgstr "Lesson"
+
+msgid "Lọc bài"
+msgstr "Filter attempts"
+
+msgid "Đề và nơi giao"
+msgstr "Paper and assignment"
+
+msgid "Nộp lúc"
+msgstr "Submitted"
+
+msgid "Điểm"
+msgstr "Points"
+
+msgid "Xem bài"
+msgstr "View attempt"
+
+msgid "Lưu điểm chấm"
+msgstr "Save grades"
+
+msgid "Lưu và bài tiếp theo"
+msgstr "Save and next attempt"
+
+msgid "Xem toàn bộ bài làm"
+msgstr "View complete attempt"
+
+msgid "Nhận xét"
+msgstr "Feedback"
+
+msgid "Đồng hồ"
+msgstr "Timer"
+
+msgid "Lượt làm"
+msgstr "Attempts"
+
+msgid "Xem kết quả"
+msgstr "View results"
+
+msgid "Bài nghe"
+msgstr "Listening"
+
+msgid "Không giới hạn"
+msgstr "Unlimited"
+
+msgid "Bắt đầu làm bài"
+msgstr "Start attempt"
+
+msgid "Tiếp tục làm"
+msgstr "Continue attempt"
+
+msgid "Làm lại"
+msgstr "Try again"
+
+msgid "Chọn một đáp án"
+msgstr "Single choice"
+
+msgid "Chọn nhiều đáp án"
+msgstr "Multiple choice"
+
+msgid "Đúng / Sai"
+msgstr "True / False"
+
+msgid "Đúng / Sai theo cụm"
+msgstr "Grouped true / false"
+
+msgid "Điền khuyết"
+msgstr "Fill in the blanks"
+
+msgid "Trả lời ngắn"
+msgstr "Short answer"
+
+msgid "Đáp số"
+msgstr "Numerical answer"
+
+msgid "Ghép cặp"
+msgstr "Matching"
+
+msgid "Tự luận"
+msgstr "Essay"
+
+msgid "Nội dung"
+msgstr "Content"
+
+msgid "Lời giải"
+msgstr "Solution"
+
+msgid "Tùy chọn khác"
+msgstr "More options"
+
+msgid "Công cụ Toán"
+msgstr "Math tools"
+
+msgid "Thống kê câu"
+msgstr "Question statistics"
+
+msgid "Phiên bản"
+msgstr "Version"
+
+msgid "Giờ và lượt"
+msgstr "Time and attempts"
+
+msgid "Theo dõi"
+msgstr "Monitor"
+
+msgid "Ngừng giao"
+msgstr "Stop assignment"
+
+msgid "Mở lại"
+msgstr "Reopen"
+
+msgid "Đang mở"
+msgstr "Open"
+
+msgid "Chưa mở"
+msgstr "Scheduled"
+
+msgid "Đã đóng"
+msgstr "Closed"
+
+msgid "Lưu lần giao"
+msgstr "Save assignment"
+
+msgid "Gia hạn riêng"
+msgstr "Personal extensions"
+
+msgid "Cấp thêm"
+msgstr "Grant extra"
+
+msgid "Điều chỉnh"
+msgstr "Adjust"
+
+msgid "Bỏ gia hạn"
+msgstr "Remove extension"
+
+msgid "Tài khoản"
+msgstr "Username"
+
+msgid "Thêm phút"
+msgstr "Extra minutes"
+
+msgid "Thêm lượt làm"
+msgstr "Extra attempts"
+
+msgid "Thêm lượt nghe"
+msgstr "Extra audio plays"
+
+msgid "Đóng riêng lúc"
+msgstr "Personal closing time"
+
+msgid "Thời điểm"
+msgstr "When"
+
+msgid "Học sinh xem lại"
+msgstr "Student review"
+
+msgid "Theo phiên bản đề"
+msgstr "Follow paper version"
+
+msgid "Chỉ điểm tổng"
+msgstr "Total score only"
+
+msgid "Điểm từng câu"
+msgstr "Per-question scores"
+
+msgid "Đáp án và lời giải"
+msgstr "Answers and solutions"
+
+msgid "Ngay sau khi nộp"
+msgstr "After submission"
+
+msgid "Khi hết lượt hoặc đề đã đóng"
+msgstr "After attempts are exhausted or assignment closes"
+
+msgid "Từ thời điểm"
+msgstr "From a specified time"
+
+msgid "Mở lúc"
+msgstr "Opens at"
+
+msgid "Đóng lúc"
+msgstr "Closes at"
+
+msgid "Cho xem từ"
+msgstr "Review available from"
+
+msgid "Sửa đáp án và chấm lại"
+msgstr "Correct keys and regrade"
+
+msgid "Lý do"
+msgstr "Reason"
+
+msgid "Nơi giao"
+msgstr "Assignment"
+
+msgid "Thứ tự"
+msgstr "Order"
+
+msgid "Theo đề"
+msgstr "Paper order"
+
+msgid "Khó trước"
+msgstr "Hardest first"
+
+msgid "Học sinh"
+msgstr "Student"
+
+msgid "Điểm cũ"
+msgstr "Previous score"
+
+msgid "Điểm mới"
+msgstr "New score"
+
+msgid "Tìm trong danh sách"
+msgstr "Search list"
+
+msgid "Tất cả phần"
+msgstr "All sections"
+
+msgid "Phương án"
+msgstr "Choice"
+
+msgid "Đáp án"
+msgstr "Answer"
+
+msgid "Xem & sửa"
+msgstr "View & edit"
+
+msgid "Đóng"
+msgstr "Close"
+
+msgid "Lưu thông tin"
+msgstr "Save details"
+
+
+msgid "Luyện tập Quiz"
+msgstr "Practice quizzes"

@@ -2,7 +2,7 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-    dependencies = [("judge", "0308_content_widget")]
+    dependencies = [("judge", "0310_quiz_paper_answer_files")]
 
     operations = [
         migrations.AlterField(
@@ -31,6 +31,10 @@ class Migration(migrations.Migration):
                     (
                         "admin_reset_counter",
                         "Violation counter reset by an administrator",
+                    ),
+                    (
+                        "admin_reset_session",
+                        "Proctored session reset by an administrator",
                     ),
                 ],
                 max_length=32,

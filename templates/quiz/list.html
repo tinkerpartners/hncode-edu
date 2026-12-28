@@ -1,120 +1,49 @@
-{% extends "three-column-content.html" %}
-
-{% block three_col_media %}
-{# Styles are in resources/quiz.scss - .quiz-list-page #}
-{% endblock %}
-
-{% block js_media %}
-  <script>
-    $(function () {
-      var $form = $('form#filter-form');
-
-      function clean_submit() {
-        $form.submit();
-      }
-
-      $('#search-quiz').keypress(function (e) {
-        if (e.keyCode === 13) {
-          $('#go').click();
-        }
-      });
-
-      $('#go').click(clean_submit);
-    });
-  </script>
-{% endblock %}
-
-{% block left_sidebar %}
-  {% include "quiz/quiz-list-tabs.html" %}
-{% endblock %}
-
-{% block right_sidebar %}
-  <div class="right-sidebar">
-    {% include "quiz/search-form.html" %}
-  </div>
-{% endblock %}
-
-{% block middle_content %}
-  {% if show_contest_mode and in_contest %}
-    <div class="page-title" style="margin-bottom: 1em;">
-      <h2>
-        <i class="fa fa-question-circle"></i> {{ _('Contest Quizzes') }}
-      </h2>
-      <p class="text-muted">{{ _('Quizzes for') }} {{ current_contest.name }}</p>
-    </div>
-  {% endif %}
-
-  {% if quizzes %}
-    {% for quiz in quizzes %}
-      <div class="list-contest">
-        <div class="info-contest">
-          <div class="contest-title">{{ _('Quiz') }}</div>
-          <div class="contest-block">
-            <a href="{{ url('quiz_detail', quiz.code) }}" class="contest-list-title" style="margin-right: 5px;">{{ quiz.title
-              }}</a>
-            <div class="contest-tags">
-              {% if not quiz.is_public %}
-                <span class="contest-tag contest-tag-hidden">
-                  <i class="fa fa-eye-slash"></i> {{ _('hidden') }}
-                </span>
-              {% endif %}
-            </div>
-          </div>
-        </div>
-        <div class="info-contest">
-          <div class="contest-title">{{ _('Info') }}</div>
-          <div class="contest-block">
-            <div><i class="fa fa-list"></i> {{ quiz.get_question_count() }} {{ _('questions') }}</div>
-            {% if quiz.time_limit %}
-              <div><i class="fa fa-clock"></i> {{ quiz.time_limit }} {{ _('mins') }}</div>
+{% extends "quiz/workspace.html" %}
+{% from 'quiz/catalog-filters.html' import fields %}
+{% block workspace_title %}{{ _('Quiz trong kỳ thi') if in_contest else _('Luyện tập Quiz') }}{% endblock %}
+{% block workspace_content %}
+  <section class="paper-card quiz-workspace-panel">
+    <form class="quiz-workspace-filters" id="filter-form" method="get">
+      <label>{{ _("Tìm đề") }}<input type="search" name="search" value="{{ search }}" placeholder="Tên đề, kiến thức hoặc thẻ"></label>
+      {{ fields(catalog) }}
+      <div class="quiz-filter-actions"><button type="submit" class="paper-primary">{{ _("Lọc") }}</button>{% if catalog.active %}<a class="paper-button" href="{{ url('quiz_list') }}">{{ _("Xóa lọc") }}</a>{% endif %}</div>
+    </form>
+    <div class="quiz-table-wrap" role="region" aria-label="Danh sách đề luyện tập" tabindex="0"><table class="quiz-management-table quiz-practice-table"><thead><tr><th scope="col">STT</th><th scope="col">{{ _('Đề') }}</th><th scope="col">{{ _('Lĩnh vực') }}</th><th scope="col" class="quiz-table-number">{{ _('Số câu') }}</th><th scope="col">{{ _('Thời gian') }}</th><th scope="col">{{ _('Kết quả của tôi') }}</th><th scope="col">{{ _('Thao tác') }}</th></tr></thead><tbody>
+      {% for quiz in quizzes %}
+        {% set entry = contest_papers.get(quiz.id) if contest_papers is defined else none %}
+        {% set limit = practice_times.get(quiz.id, quiz.time_limit) %}
+        <tr><td class="quiz-table-index">{{ loop.index + page_obj.start_index() - 1 }}</td>
+          <td class="quiz-table-title" data-label="{{ _('Đề') }}">
+            {% if entry and entry.action is not defined %}<strong class="quiz-workspace-name">{{ quiz.title }}</strong>
+            {% else %}<a class="quiz-workspace-name" href="{{ url('quiz_detail', quiz.code) }}">{{ quiz.title }}</a>{% endif %}
+            {% if quiz.topic %}<small class="quiz-table-meta">{{ quiz.topic }}</small>{% endif %}
+            {% if in_contest and quiz_points.get(quiz.id) %}<small class="quiz-table-meta">{{ quiz_points[quiz.id] }} điểm trong kỳ thi</small>{% endif %}
+          </td><td data-label="{{ _('Lĩnh vực') }}">{{ quiz.subject or '—' }}</td><td class="quiz-table-number" data-label="{{ _('Số câu') }}">{{ question_counts.get(quiz.id, 0) }}</td><td data-label="{{ _('Thời gian') }}">{{ 'Theo giờ kỳ thi' if in_contest else (limit ~ ' phút' if limit else 'Không giới hạn') }}</td>
+          <td data-label="{{ _('Kết quả của tôi') }}"><div class="quiz-row-status">
+            {% if not quiz.is_public and not in_contest %}<span class="paper-chip">{{ _("Riêng tư") }}</span>{% endif %}
+            {% if attempt_counts.get(quiz.id, 0) %}<span class="paper-chip">{{ attempt_counts[quiz.id] }} lượt</span>{% endif %}
+            {% if best_scores.get(quiz.id) is not none %}<span class="paper-chip">Cao nhất {{ (best_scores[quiz.id]|round(2) ~ '')|replace('.', ',') }}</span>{% endif %}
+            {% if not attempt_counts.get(quiz.id, 0) and best_scores.get(quiz.id) is none %}<span class="quiz-table-meta">—</span>{% endif %}
+          </div></td>
+          <td class="quiz-table-actions" data-label="{{ _('Thao tác') }}"><div class="quiz-row-actions">
+            {% if entry %}
+              {% if entry.action is defined %}
+                {% from "contest/sectioned-quiz-action.html" import action_url %}
+                <a class="paper-button" href="{{ action_url(entry) }}">{{ {'intro': 'Vào đề', 'take': _('Tiếp tục làm'), 'result': _('Xem kết quả')}[entry.action] }}</a>
+              {% else %}<span class="quiz-workspace-meta">{{ entry.status }}</span>{% endif %}
+            {% elif quiz.id in practice_times or not request.user.is_authenticated %}
+              <a class="paper-button" href="{{ url('quiz_detail', quiz.code) }}">Vào đề</a>
             {% else %}
-              <div><i class="fa fa-clock"></i> {{ _('No limit') }}</div>
+              <form method="post" action="{{ url('quiz_start', quiz.code) }}">
+                {% csrf_token %}<button type="submit">Làm bài</button>
+              </form>
             {% endif %}
-            {% if in_contest and quiz_points.get(quiz.id) %}
-              <div><i class="fa fa-star"></i> {{ quiz_points.get(quiz.id) }} {{ _('pts') }}</div>
-            {% endif %}
-          </div>
-        </div>
-        <div class="info-contest contest-format-user">
-          {% if request.user.is_authenticated %}
-            <div class="contest-title">{{ _('Progress') }}</div>
-            <div class="contest-block">
-              <div>
-                <strong>{{ _('Best') }}:</strong>
-                {% if best_scores.get(quiz.id) is not none %}
-                  {{ best_scores.get(quiz.id)|round(1) }}
-                {% else %}
-                  -
-                {% endif %}
-              </div>
-              <div>
-                <strong>{{ _('Attempts') }}:</strong> {{ attempt_counts.get(quiz.id, 0) }}
-              </div>
-            </div>
-          {% endif %}
-          <div class="participate-button">
-            <form method="post" action="{{ url('quiz_start', quiz.code) }}" style="display: inline;">
-              {% csrf_token %}
-              <input type="submit" class="action-btn" value="{{ _('Start') }}">
-            </form>
-          </div>
-        </div>
-      </div>
-    {% endfor %}
-
-    {% if page_obj and page_obj.paginator.num_pages > 1 %}
-      <div style="margin-top: 10px;">
-        {% include "list-pages.html" %}
-      </div>
-    {% endif %}
-  {% else %}
-    <div class="no-quizzes">
-      <h3>{{ _('No quizzes found') }}</h3>
-      {% if in_contest %}
-        <p>{{ _('There are no quizzes in this contest.') }}</p>
+          </div></td>
+        </tr>
       {% else %}
-        <p>{{ _('There are no quizzes available at this time.') }}</p>
-      {% endif %}
-    </div>
-  {% endif %}
+        <tr><td colspan="7" class="quiz-empty">{{ 'Không tìm thấy đề phù hợp.' if catalog.active else 'Chưa có đề để luyện tập.' }}</td></tr>
+      {% endfor %}
+    </tbody></table></div>
+    {% include "quiz/workspace-pagination.html" %}
+  </section>
 {% endblock %}

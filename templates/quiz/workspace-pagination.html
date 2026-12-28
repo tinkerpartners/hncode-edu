@@ -1,0 +1,7 @@
+{% if page_obj and page_obj.paginator.num_pages > 1 %}
+  <nav class="quiz-workspace-pages" aria-label="Phân trang">
+    {% if page_obj.has_previous() %}<a class="paper-button" href="{{ page_prefix or '' }}{{ page_obj.previous_page_number() }}{{ page_suffix or '' }}">Trang trước</a>{% endif %}
+    <span class="active-page" aria-current="page">Trang {{ page_obj.number }} / {{ page_obj.paginator.num_pages }}</span>
+    {% if page_obj.has_next() %}<a class="paper-button" href="{{ page_prefix or '' }}{{ page_obj.next_page_number() }}{{ page_suffix or '' }}">Trang sau</a>{% endif %}
+  </nav>
+{% endif %}
