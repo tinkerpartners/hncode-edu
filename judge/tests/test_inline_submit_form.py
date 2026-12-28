@@ -237,7 +237,8 @@ class SubmitFormAccountTests(SubmitFormFixture):
         self.assertContains(page, 'href="%s"' % problem_url, status_code=409)
 
     def test_impersonation_changes_the_account_without_a_new_token(self):
-        User.objects.create_superuser("boss", "b@example.com", "password")
+        boss = User.objects.create_superuser("boss", "b@example.com", "password")
+        Profile.objects.get_or_create(user=boss, defaults={"language": self.language})
         self.sign_in("boss")
         fields = self.rendered_form(self.submit_url)
         self.client.get(reverse("impersonate-start", args=[self.profile.user_id]))
