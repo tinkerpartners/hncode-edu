@@ -62,6 +62,19 @@ HEARTBEAT_WRITE_THROTTLE = 10
 
 INACTIVE = {"ok": False, "state": "inactive"}
 LOGIN_REQUIRED = {"ok": False, "state": "login_required"}
+OTHER_ACCOUNT = {"ok": False, "state": "other_account"}
+
+
+def _is_other_account(request):
+    """Whether the page reporting here was rendered for a different account.
+
+    Another tab can sign in as someone else while a proctored page is open.
+    That page must neither keep the new account's session alive nor count
+    violations against it. Pages rendered before the field existed omit it.
+    """
+    payload = _payload(request)
+    profile = payload.get("profile") if hasattr(payload, "get") else None
+    return profile is not None and str(profile) != str(request.profile.pk)
 
 
 def _resolve(request, key):
@@ -72,6 +85,8 @@ def _resolve(request, key):
     should make the client quietly disarm rather than error.
     """
     contest = get_object_or_404(Contest, key=key)
+    if _is_other_account(request):
+        return None
     participation = request.profile.current_contest
     if participation is None or participation.contest_id != contest.id:
         return None
@@ -87,7 +102,12 @@ def _inactive_response(request, key):
     exactly like "not in a contest" and the page would go quietly inert with no
     explanation. Distinguish the two, so the client can say what happened --
     this also covers an admin disqualifying someone mid-contest.
+
+    A page of another account is told so instead: it must stay armed and keep
+    asking, because its own account may sign in again.
     """
+    if _is_other_account(request):
+        return JsonResponse(OTHER_ACCOUNT)
     was_disqualified = ContestParticipation.objects.filter(
         contest__key=key,
         user=request.profile,

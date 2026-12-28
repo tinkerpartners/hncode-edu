@@ -115,6 +115,13 @@
             document.body.classList.remove('strict-contest-session');
             return;
         }
+        if (data.ok === false && data.state === 'other_account') {
+            // Another tab signed in as someone else. Nothing was recorded for
+            // them. Keep beating: this session goes on, or its gap is logged,
+            // once its own account is signed in again.
+            flashNotice(config.otherAccount);
+            return;
+        }
         if (data.end_time) {
             // "from" is the end the page's countdowns currently show: the one
             // they were rendered with, or the last one sent here. A screen
@@ -208,7 +215,7 @@
             type: 'POST',
             contentType: 'application/json',
             headers: {'X-CSRFToken': csrfToken()},
-            data: JSON.stringify({fullscreen: false}),
+            data: JSON.stringify({fullscreen: false, profile: config.profile}),
             dataType: 'json'
         }).done(function (data) {
             if (state.loginRequired) return;
@@ -281,6 +288,7 @@
         var body = JSON.stringify({
             action: action,
             detail: detail || '',
+            profile: config.profile,
             nonce: nonce()
         });
 
@@ -469,7 +477,11 @@
             return report(state.armed ? 'returned' : 'session_start', '', {force: true});
         }).then(function (data) {
             if (state.teardown) return;
-            if (!data || !data.armed) throw new Error('session not armed');
+            if (!data || !data.armed) {
+                var refused = new Error('session not armed');
+                if (data && data.state === 'other_account') refused.notice = config.otherAccount;
+                throw refused;
+            }
             state.armed = true;
             // The exit this return ends must not swallow the next one.
             delete state.lastReport.focus;
@@ -478,9 +490,9 @@
             hideOverlay();
             updateOverlayCounts();
             if (!fullscreenElement()) onFullscreenChange();
-        }).catch(function () {
+        }).catch(function (error) {
             if (state.teardown) return;
-            showArm(fullscreenElement()
+            showArm(error && error.notice ? error.notice : fullscreenElement()
                 ? gettext('Could not confirm the proctored session. Try again.')
                 : gettext('Your browser refused to enter fullscreen. Check that fullscreen is allowed for this site, then try again.'));
         }).finally(function () {
@@ -559,7 +571,7 @@
             type: 'POST',
             contentType: 'application/json',
             headers: {'X-CSRFToken': csrfToken()},
-            data: JSON.stringify({fullscreen: !!fullscreenElement() && focused}),
+            data: JSON.stringify({fullscreen: !!fullscreenElement() && focused, profile: config.profile}),
             dataType: 'json',
             timeout: 8000
         }).done(function (data) {
@@ -1040,7 +1052,14 @@
         if (!isContestScreen(destination)) return false;
         var node = $page.find('#strict-contest-config')[0];
         try {
-            return !!node && JSON.parse(node.textContent).key === config.key;
+            var screen = JSON.parse(node.textContent);
+            if (screen.key !== config.key) return false;
+            // Rendered for whoever signed in from another tab: not this session.
+            if (screen.profile && config.profile && screen.profile !== config.profile) {
+                screenRefusal = config.otherAccount;
+                return false;
+            }
+            return true;
         } catch (e) {
             return false;
         }
@@ -1076,15 +1095,18 @@
         link.style.display = '';
     }
 
+    var screenRefusal = null;
     var screenGeneration = 0;
     var screenUrl = window.location.href;
 
     function openContestScreen(href, fromHistory) {
         var generation = ++screenGeneration;
-        function failed() {
+        screenRefusal = null;
+        function failed(error) {
             if (generation !== screenGeneration) return;
             if (fromHistory) window.history.replaceState(null, '', screenUrl);
-            flashNotice(gettext('Could not open that contest screen. Try again.'));
+            flashNotice((error && error.notice) || screenRefusal ||
+                gettext('Could not open that contest screen. Try again.'));
         }
         if (!fromHistory && !window.currentRequest && onIDEPage() && isIDEUrl(href) && window.HNIDE) {
             window.HNIDE.switchTo(href).then(function (applied) {
