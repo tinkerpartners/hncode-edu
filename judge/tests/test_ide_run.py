@@ -559,6 +559,20 @@ class AsyncSubmitTests(IDEFixture):
         self.assertEqual(response.status_code, 409)
         self.assertFalse(Submission.objects.exists())
 
+    def test_plain_submit_also_refuses_another_account(self):
+        self.client.force_login(self.other_user)
+        response = self.client.post(
+            reverse("problem_submit", args=[self.problem.code]),
+            {
+                "source": "print(1)",
+                "language": self.language.id,
+                "judge": "",
+                "ide_profile": self.profile.pk,
+            },
+        )
+        self.assertContains(response, "opened with another account", status_code=409)
+        self.assertFalse(Submission.objects.exists())
+
     def test_plain_post_still_redirects(self):
         self.client.force_login(self.user)
         with mock.patch("judge.judgeapi.judge_request", side_effect=OSError):
@@ -655,6 +669,24 @@ class IDEPageTests(IDEFixture):
         self.assertIn('id="ide-run"', html)
         self.assertIn('data-async="1"', html)
         self.assertIn(reverse("problem_run", args=[self.problem.code]), html)
+
+    def test_the_form_names_the_account_it_was_rendered_for(self):
+        # The server accepts a form without the field, so losing it in the
+        # template would silently switch the account check off.
+        for user, profile in (
+            (self.user, self.profile),
+            (self.other_user, self.other_profile),
+        ):
+            with self.subTest(user=user.username):
+                self.client.force_login(user)
+                response = self.client.get(
+                    reverse("problem_ide", args=[self.problem.code])
+                )
+                self.assertContains(
+                    response,
+                    'name="ide_profile" value="%d"' % profile.pk,
+                    count=1,
+                )
 
     @override_settings(DMOJ_RUN_ENABLED=False)
     def test_no_run_button_without_run(self):

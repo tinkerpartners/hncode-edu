@@ -15012,6 +15012,21 @@ msgstr "Trả kết quả sau mỗi lần chấm"
 msgid "No matching mock exams."
 msgstr "Chưa có kỳ thi thử phù hợp."
 
+msgid "Log in to see the mock exams of your courses."
+msgstr "Đăng nhập để xem các đề thi thử trong khóa học của bạn."
+
+msgid "You are not taking a mock exam right now."
+msgstr "Bạn không có lượt thi thử nào đang chạy."
+
+msgid "No mock exams are open to you yet."
+msgstr "Bạn chưa có đề thi thử nào. Hãy tham gia khóa học có đề thi thử."
+
+msgid "Other papers"
+msgstr "Đề khác"
+
+msgid "%(year)s paper"
+msgstr "Đề %(year)s"
+
 msgid "Mock exam pages"
 msgstr "Phân trang kỳ thi thử"
 
@@ -15695,6 +15710,20 @@ msgstr "Tự động bị khóa"
 msgid "Unlocked by an administrator"
 msgstr "Được quản trị viên mở khóa"
 
+msgid "Violation counter reset by an administrator"
+msgstr "Quản trị viên đã đặt lại bộ đếm vi phạm"
+
+msgid "Proctored session reset by an administrator"
+msgstr "Quản trị viên đã đặt lại phiên giám sát"
+
+#, python-format
+msgid ""
+"Nothing was changed: %(user)s's status is different from what the page "
+"showed. Check it below, then try again."
+msgstr ""
+"Chưa thay đổi gì: trạng thái của %(user)s đã khác với lúc bạn mở trang. "
+"Hãy xem lại bên dưới rồi thao tác lại."
+
 #: judge/models/contest_strict.py:116
 msgid "detail"
 msgstr "chi tiết"
@@ -16069,8 +16098,8 @@ msgstr "Mất kết nối. Kiểm tra mạng rồi thử lại."
 msgid "Your session has expired. Log in again (your code is kept here)."
 msgstr "Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại (mã của bạn vẫn được giữ ở đây)."
 
-msgid "This form was opened with another account. Open the problem again before sending code."
-msgstr "Biểu mẫu này được mở bằng tài khoản khác. Hãy mở lại bài trước khi gửi mã."
+msgid "This page was opened with another account. Sign in again with the original account; your code is kept."
+msgstr "Trang này được mở bằng tài khoản khác. Hãy đăng nhập lại bằng tài khoản ban đầu; mã của bạn vẫn được giữ."
 
 msgid "Not submitted"
 msgstr "Chưa nộp bài"

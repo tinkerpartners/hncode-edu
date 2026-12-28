@@ -12,9 +12,10 @@ import json
 from datetime import timedelta
 
 from django.conf import settings
-from django.contrib.auth.decorators import login_required
+from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.cache import cache
+from django.db import transaction
 from django.db.models import Count, Max, F, Q
 from django.http import Http404, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404
@@ -60,6 +61,20 @@ NONCE_TTL = 60
 HEARTBEAT_WRITE_THROTTLE = 10
 
 INACTIVE = {"ok": False, "state": "inactive"}
+LOGIN_REQUIRED = {"ok": False, "state": "login_required"}
+OTHER_ACCOUNT = {"ok": False, "state": "other_account"}
+
+
+def _is_other_account(request):
+    """Whether the page reporting here was rendered for a different account.
+
+    Another tab can sign in as someone else while a proctored page is open.
+    That page must neither keep the new account's session alive nor count
+    violations against it. Pages rendered before the field existed omit it.
+    """
+    payload = _payload(request)
+    profile = payload.get("profile") if hasattr(payload, "get") else None
+    return profile is not None and str(profile) != str(request.profile.pk)
 
 
 def _resolve(request, key):
@@ -70,6 +85,8 @@ def _resolve(request, key):
     should make the client quietly disarm rather than error.
     """
     contest = get_object_or_404(Contest, key=key)
+    if _is_other_account(request):
+        return None
     participation = request.profile.current_contest
     if participation is None or participation.contest_id != contest.id:
         return None
@@ -85,7 +102,12 @@ def _inactive_response(request, key):
     exactly like "not in a contest" and the page would go quietly inert with no
     explanation. Distinguish the two, so the client can say what happened --
     this also covers an admin disqualifying someone mid-contest.
+
+    A page of another account is told so instead: it must stay armed and keep
+    asking, because its own account may sign in again.
     """
+    if _is_other_account(request):
+        return JsonResponse(OTHER_ACCOUNT)
     was_disqualified = ContestParticipation.objects.filter(
         contest__key=key,
         user=request.profile,
@@ -114,9 +136,11 @@ def _payload(request):
 
 
 @ratelimit(key="user", rate=settings.RL_STRICT_EVENT)
-@login_required
 @require_POST
 def contest_strict_event(request, contest):
+    if not request.user.is_authenticated:
+        return JsonResponse(LOGIN_REQUIRED, status=401)
+
     resolved = _resolve(request, contest)
     if resolved is None:
         return _inactive_response(request, contest)
@@ -158,6 +182,10 @@ def contest_strict_event(request, contest):
             participation.strict_armed_at = now
             fields.append("strict_armed_at")
         participation.save(update_fields=fields)
+        # Coming back ends the exit that opened this bucket. Leaving again is a
+        # new one, however soon: collapsed into the first, it would leave no
+        # row for the grace period to be checked against.
+        cache.delete("strict:last:%d:focus" % participation.id)
         ContestViolationLog.log_action(participation, action, detail=detail, ip=ip)
         return JsonResponse(dict(strict_state(participation), ok=True))
 
@@ -213,9 +241,11 @@ def contest_strict_event(request, contest):
 
 
 @ratelimit(key="user", rate=settings.RL_STRICT_HEARTBEAT)
-@login_required
 @require_POST
 def contest_strict_heartbeat(request, contest):
+    if not request.user.is_authenticated:
+        return JsonResponse(LOGIN_REQUIRED, status=401)
+
     resolved = _resolve(request, contest)
     if resolved is None:
         return _inactive_response(request, contest)
@@ -229,9 +259,11 @@ def contest_strict_heartbeat(request, contest):
                 redirect=reverse("contest_view", args=(_contest.key,)),
             )
         )
-    if participation.strict_locked_at is not None:
-        # The locked page polls here to notice the unlock; it must not keep the
-        # session alive meanwhile.
+    if (
+        participation.strict_locked_at is not None
+        or participation.strict_armed_at is None
+    ):
+        # Polling can observe a lock or reset without keeping the session alive.
         return JsonResponse(
             dict(strict_state(participation), ok=True, interval=HEARTBEAT_INTERVAL)
         )
@@ -240,11 +272,29 @@ def contest_strict_heartbeat(request, contest):
     ip = get_client_ip(request)
     previous = participation.strict_last_seen
 
+    payload = _payload(request) or {}
+    fullscreen = payload.get("fullscreen")
+    # Form-encoded callers send the string "false", which is truthy in Python
+    # and would silently defeat the gate.
+    if isinstance(fullscreen, str):
+        fullscreen = fullscreen.lower() in ("1", "true", "on", "yes")
+
     # Two things the server can see that the client would never volunteer: the
     # script having been gone for a while, and the session moving to a different
     # address. Neither is counted -- flaky wifi and mobile NAT handoff both
-    # produce them innocently -- but both belong in the ledger.
-    if previous is not None and (now - previous) > timedelta(seconds=MONITORING_GAP):
+    # produce them innocently -- but both belong in the ledger. A page left
+    # outside fullscreen keeps beating without ending the gap, so a gap gets one
+    # row when it is noticed and one with its full length when it ends.
+    if (
+        previous is not None
+        and (now - previous) > timedelta(seconds=MONITORING_GAP)
+        and (
+            fullscreen
+            or not participation.violations.filter(
+                action=ContestViolationLog.STRICT_GAP, created__gt=previous
+            ).exists()
+        )
+    ):
         ContestViolationLog.log_action(
             participation,
             ContestViolationLog.STRICT_GAP,
@@ -274,12 +324,6 @@ def contest_strict_heartbeat(request, contest):
     # submit; now the invariant is simply "submitting needs a recent fullscreen
     # heartbeat". Re-arming writes strict_last_seen directly, so returning
     # legitimately restores it at once.
-    payload = _payload(request) or {}
-    fullscreen = payload.get("fullscreen")
-    # Form-encoded callers send the string "false", which is truthy in Python
-    # and would silently defeat the gate.
-    if isinstance(fullscreen, str):
-        fullscreen = fullscreen.lower() in ("1", "true", "on", "yes")
     if not fullscreen:
         return JsonResponse(
             dict(strict_state(participation), ok=True, interval=HEARTBEAT_INTERVAL)
@@ -399,12 +443,31 @@ class ContestViolationList(
 
 
 class ContestStrictUnban(ContestStrictAdminMixin, SingleObjectMixin, View):
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
         self.object = self.get_object()
+        log_url = reverse("contest_strict_violations", args=(self.object.key,))
         try:
-            participation = self.object.users.get(pk=request.POST.get("participation"))
+            participation = self.object.users.select_for_update().get(
+                pk=request.POST.get("participation")
+            )
         except ContestParticipation.DoesNotExist:
             raise Http404()
+
+        # The button says what the proctor saw. If the participant has changed
+        # since, acting on the new state could undo a colleague's decision (an
+        # "Unlock" lifting a disqualification), so ask them to look again.
+        operation = request.POST.get("operation")
+        if operation and operation != participation.strict_operation:
+            messages.warning(
+                request,
+                _(
+                    "Nothing was changed: %(user)s's status is different from what "
+                    "the page showed. Check it below, then try again."
+                )
+                % {"user": participation.user.username},
+            )
+            return HttpResponseRedirect(log_url)
 
         reason = request.POST.get("reason", "")
         if (
@@ -413,15 +476,11 @@ class ContestStrictUnban(ContestStrictAdminMixin, SingleObjectMixin, View):
         ):
             # A18: the usual case now -- let a locked-out contestant back in.
             unlock_participation(participation, request.profile, reason)
-        else:
+        elif participation.is_disqualified:
             # set_disqualified(False) is what clears banned_users *and* resets
             # the strict counter, so the participant does not come back already
             # at the limit.
-            if participation.is_disqualified:
-                participation.set_disqualified(False)
-            else:
-                participation.reset_strict_session()
-
+            participation.set_disqualified(False)
             ContestViolationLog.log_action(
                 participation,
                 ContestViolationLog.ADMIN_UNBAN,
@@ -429,6 +488,16 @@ class ContestStrictUnban(ContestStrictAdminMixin, SingleObjectMixin, View):
                 is_automated=False,
                 moderator=request.profile,
             )
-        return HttpResponseRedirect(
-            reverse("contest_strict_violations", args=(self.object.key,))
-        )
+        else:
+            # The "Reset counter" button is also available during an active
+            # fullscreen session. Preserve its current arm and heartbeat.
+            participation.strict_violations = 0
+            participation.save(update_fields=["strict_violations"])
+            ContestViolationLog.log_action(
+                participation,
+                ContestViolationLog.ADMIN_RESET_COUNTER,
+                detail=reason,
+                is_automated=False,
+                moderator=request.profile,
+            )
+        return HttpResponseRedirect(log_url)

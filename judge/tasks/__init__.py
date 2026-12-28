@@ -5,6 +5,7 @@ from judge.tasks.chatbot import *
 from judge.tasks.llm import *
 from judge.tasks.package_import import *
 from judge.tasks.quiz_import import *
+from judge.tasks.quiz_paper import close_expired_quiz_papers
 from judge.tasks.semantic_search import *
 from judge.tasks.review import *
 from judge.tasks.contest_review import *

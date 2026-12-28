@@ -165,7 +165,7 @@ function ide() {
         swapLanguages() {}, loadCases() {}, loadIo() {}, renderRecent() {},
     });
     for (const name of ['isCurrentRun', 'invalidateRun', 'pollRun', 'runCode', 'casesKey', 'ioKey',
-        'readProblemConfig', 'applyProblemConfig', 'replaceInner', 'closeSubmissionDetails', 'isOtherAccount', 'switchTo']) {
+        'readProblemConfig', 'applyProblemConfig', 'replaceInner', 'closeSubmissionDetails', 'isOtherAccount', 'showSubmitError', 'switchTo']) {
         vm.runInContext(functionSource(name), context);
     }
     function reply(request, payload) {
@@ -288,7 +288,7 @@ test('in-place IDE navigation applies only the latest requested problem', async 
 test('in-place IDE navigation refuses a page rendered for another account', async () => {
     const h = ide();
     const form = profile => ({elements: {ide_profile: {value: profile}}});
-    const notice = {textContent: ''}, opened = [];
+    const notice = {textContent: '', nodes: [], appendChild(node) { this.nodes.push(node); }}, opened = [];
     const page = profile => class {
         parseFromString(html) {
             return {
@@ -299,7 +299,8 @@ test('in-place IDE navigation refuses a page rendered for another account', asyn
         }
     };
     h.cfg.problem = 'first'; h.cfg.draftScope = 'user:1:first';
-    h.context.T.otherAccount = 'another account';
+    h.context.T.otherAccount = 'sign in again';
+    h.context.el = (tag, attrs) => ({tag, ...attrs});
     h.context.showConsoleTab = tab => opened.push(tab);
     h.context.$id = id => id === 'problem_submit' ? {...form('1'), setAttribute() {}}
         : id === 'ide-submit-error' ? notice : null;
@@ -307,10 +308,13 @@ test('in-place IDE navigation refuses a page rendered for another account', asyn
     h.context.DOMParser = page('2');
     const refused = h.context.switchTo('/second');
     h.requests[0].resolve({ok: true, text: () => Promise.resolve(JSON.stringify({problem: 'second', draftScope: 'user:2:second'}))});
-    await assert.rejects(refused, /another account/);
+    await assert.rejects(refused, {message: 'another account', notice: 'sign in again'});
     assert.equal(h.cfg.problem, 'first');
     assert.equal(h.cfg.draftScope, 'user:1:first');
-    assert.equal(notice.textContent, 'another account');
+    // The element the shared submit JS empties before every submit.
+    assert.deepEqual(notice.nodes, [{
+        tag: 'div', id: 'submit-form-error', className: 'hn-form-error', role: 'alert', text: 'sign in again',
+    }]);
     assert.deepEqual(opened, ['submit']);
 
     h.context.DOMParser = page('1');
@@ -318,6 +322,38 @@ test('in-place IDE navigation refuses a page rendered for another account', asyn
     h.requests[1].resolve({ok: true, text: () => Promise.resolve(JSON.stringify({problem: 'second', draftScope: 'user:1:second'}))});
     assert.equal(await allowed, true);
     assert.equal(h.cfg.problem, 'second');
+});
+
+test('problem status is not refreshed from a page rendered for another account', async () => {
+    const chip = {
+        dataset: {problem: 'a', state: 'new'}, title: 'mine',
+        classList: {toggle() {}}, setAttribute() {},
+    };
+    const form = profile => ({elements: {ide_profile: {value: profile}}});
+    const theirs = {dataset: {problem: 'a', state: 'ok'}, title: 'fetched', getAttribute: () => ''};
+    let profile = '2';
+    const context = vm.createContext({
+        detailId: null, navigationResults: {}, navigationRefresh: 0,
+        $id: id => id === 'problem_submit' ? form('1') : {querySelectorAll: () => [chip]},
+        window: {location: {href: '/ide'}, fetch: async () => ({ok: true, text: async () => ''})},
+        DOMParser: class {
+            parseFromString() {
+                return {getElementById: () => form(profile), querySelectorAll: () => [theirs]};
+            }
+        },
+    });
+    for (const name of ['isOtherAccount', 'updateProblemNavigation']) {
+        vm.runInContext(functionSource(name), context);
+    }
+    context.updateProblemNavigation({graded: true, id: 1});
+    await flush();
+    assert.equal(chip.title, 'mine');
+    assert.equal(chip.dataset.state, 'new');
+    profile = '1';
+    context.updateProblemNavigation({graded: true, id: 2});
+    await flush();
+    assert.equal(chip.title, 'fetched');
+    assert.equal(chip.dataset.state, 'ok');
 });
 
 test('a stale IDE switch failure cannot trigger fallback navigation over a newer switch', async () => {
@@ -472,7 +508,7 @@ test('Strict still records lost focus while an approved navigation is pending', 
     assert.deepEqual(events, [['focus_lost', 'window blurred']]);
 });
 
-test('confirmation survives backgrounding and a stale heartbeat response', () => {
+test('a stale response does not clear a warning, but a current heartbeat can reset the count', () => {
     const notices = [];
     let total;
     const context = vm.createContext({
@@ -482,6 +518,7 @@ test('confirmation survives backgrounding and a stale heartbeat response', () =>
         $violationAlert: {
             find: () => ({text: value => { total = value; }}),
             show: () => notices.push(total),
+            hide: () => notices.push('hidden'),
         },
         violationAlertTimer: null,
         window: {clearTimeout() {}, setTimeout() {}},
@@ -497,4 +534,109 @@ test('confirmation survives backgrounding and a stale heartbeat response', () =>
     context.resumeFocus();
     assert.equal(context.state.violations, 1);
     assert.deepEqual(notices, ['1 / 3']);
+    context.applyState({ok: true, violations: 0}, true);
+    assert.equal(context.state.violations, 0);
+    assert.deepEqual(notices, ['1 / 3', 'hidden']);
+
+    // Reset on the server but not yet seen here, then a new violation: its
+    // number is the one already shown, and the contestant must still be told.
+    context.state.violations = 1;
+    context.applyState({ok: true, violations: 1});
+    assert.equal(notices.length, 2);
+    context.applyState({ok: true, violations: 1, counted: true});
+    assert.deepEqual(notices, ['1 / 3', 'hidden', '1 / 3']);
+});
+
+test('a Strict blocker takes the page below out of reach until it is lifted', () => {
+    const element = classes => ({
+        inert: false, display: 'none', closed: 0,
+        classList: {contains: name => classes.includes(name)},
+        css() { return this.display; },
+        toggle(shown) { this.display = shown ? 'flex' : 'none'; },
+        blur() { this.blurred = true; }, close() { this.closed++; },
+    });
+    const page = element([]), arm = element(['strict-blocker']), overlay = element(['strict-blocker']);
+    const ownInert = Object.assign(element([]), {inert: true});
+    const editor = element([]), dialog = element([]);
+    const context = vm.createContext({
+        $arm: arm, $overlay: overlay, inertNodes: [],
+        document: {
+            body: {children: [page, arm, overlay, ownInert]}, activeElement: editor,
+            querySelectorAll: selector => selector === 'dialog[open]' && !dialog.closed ? [dialog] : [],
+        },
+        $: () => ({closest: () => []}),
+    });
+    for (const name of ['isBlocking', 'setBlocker']) {
+        vm.runInContext(sourceFunction('resources/contest-strict.js', name), context);
+    }
+
+    context.setBlocker(overlay, true);
+    assert.equal(page.inert, true);
+    assert.equal(arm.inert, false);
+    assert.equal(overlay.inert, false);
+    assert.equal(editor.blurred, true);
+    assert.equal(dialog.closed, 1);
+
+    // One blocker replacing the other must not open the page in between.
+    context.setBlocker(arm, true);
+    context.setBlocker(overlay, false);
+    assert.equal(page.inert, true);
+    context.setBlocker(arm, false);
+    assert.equal(page.inert, false);
+    assert.equal(ownInert.inert, true);
+});
+
+test('an open Strict IDE prompts for re-arming only on a current heartbeat', () => {
+    const replies = [], prompts = [];
+    const state = {armed: true, armAttempt: 1, violations: 2};
+    const context = vm.createContext({
+        state, config: {}, gettext: message => message,
+        document: {hidden: false, hasFocus: () => true},
+        $: {ajax: () => ({done(fn) { replies.push(fn); return this; }, fail() {}})},
+        $arm: {find: () => ({text() {}})},
+        csrfToken() {}, fullscreenElement() { return {}; }, resumeFocus() {},
+        applyState() {}, handleLoginRequired() {}, stopHeartbeat() {}, stopCountdown() {},
+        updateOverlayCounts() {}, showArm(message) { prompts.push(message); },
+    });
+    vm.runInContext(sourceFunction('resources/contest-strict.js', 'beat'), context);
+    const unarmed = {ok: true, armed: false, violations: 0};
+
+    context.beat();
+    state.armAttempt++;
+    replies[0](unarmed);
+    assert.equal(state.armed, true);
+    assert.equal(prompts.length, 0);
+
+    context.beat();
+    replies[1](unarmed);
+    assert.equal(state.armed, false);
+    assert.equal(state.violations, 0);
+    assert.match(prompts[0], /proctored session was reset/);
+});
+
+test('Strict expiry prompts only for an explicit loss of authentication', () => {
+    const state = {}, buttons = {}, changes = [];
+    const button = {
+        off() { return this; },
+        text() { return this; },
+        on(_event, fn) { buttons.login = fn; },
+    };
+    const context = vm.createContext({
+        URL, state, lockPollTimer: null, config: {loginUrl: '/accounts/login/'},
+        window: {clearInterval() {}, location: new URL('https://exam.test/contest/exam/ide/a')},
+        gettext: message => message,
+        $arm: {find: () => button}, teardown() { state.teardown = true; },
+        showArm(message) { changes.push(message); },
+    });
+    vm.runInContext(sourceFunction('resources/contest-strict.js', 'handleLoginRequired'), context);
+    context.handleLoginRequired({status: 503});
+    context.handleLoginRequired({status: 403, responseJSON: {state: 'login_required'}});
+    assert.equal(changes.length, 0);
+    context.handleLoginRequired({status: 401, responseJSON: {state: 'login_required'}});
+    assert.equal(state.teardown, true);
+    assert.equal(changes.length, 1);
+    assert.equal(context.window.location.pathname, '/contest/exam/ide/a');
+    buttons.login();
+    assert.equal(context.window.location.pathname, '/accounts/login/');
+    assert.equal(context.window.location.searchParams.get('next'), '/contest/exam/ide/a');
 });

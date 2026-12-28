@@ -115,15 +115,104 @@ class ViolationTabTest(StrictContestMixin, TestCase):
         self.assertEqual(entry.detail, "wifi")
         self.assertFalse(entry.is_automated)
 
-    def test_resetting_an_undisqualified_participant_clears_the_counter(self):
+    def test_resetting_the_counter_does_not_interrupt_an_active_session(self):
         participation = self.join()
         record_violation(participation, ContestViolationLog.FOCUS_LOST)
+        armed_at = participation.strict_armed_at
+        last_seen = participation.strict_last_seen
         self.login(self.author)
 
-        self.client.post(self.unban_url, {"participation": participation.id})
+        response = self.client.post(
+            self.unban_url,
+            {"participation": participation.id, "operation": "reset_counter"},
+        )
 
+        self.assertEqual(response.status_code, 302)
         participation.refresh_from_db()
         self.assertEqual(participation.strict_violations, 0)
+        self.assertEqual(participation.strict_armed_at, armed_at)
+        self.assertEqual(participation.strict_last_seen, last_seen)
+        entry = participation.violations.get(
+            action=ContestViolationLog.ADMIN_RESET_COUNTER
+        )
+        self.assertEqual(entry.moderator, self.author)
+
+    def test_a_stale_reset_counter_button_does_not_unlock_a_participant(self):
+        participation = self.join()
+        for _ in range(3):
+            record_violation(participation, ContestViolationLog.FOCUS_LOST)
+        self.login(self.author)
+
+        response = self.client.post(
+            self.unban_url,
+            {"participation": participation.id, "operation": "reset_counter"},
+        )
+
+        self.assertEqual(response.status_code, 302)
+        participation.refresh_from_db()
+        self.assertIsNotNone(participation.strict_locked_at)
+        self.assertEqual(participation.strict_violations, 3)
+
+    def test_a_stale_unlock_button_does_not_lift_a_disqualification(self):
+        participation = self.join()
+        for _ in range(3):
+            record_violation(participation, ContestViolationLog.FOCUS_LOST)
+        self.login(self.author)
+        page = self.client.get(self.url)
+        self.assertContains(page, 'name="operation" value="unlock"')
+        participation.refresh_from_db()
+        participation.set_disqualified(True)
+
+        response = self.client.post(
+            self.unban_url,
+            {"participation": participation.id, "operation": "unlock"},
+            follow=True,
+        )
+
+        self.assertContains(response, "Nothing was changed")
+        self.assertContains(response, 'name="operation" value="unban"')
+        participation.refresh_from_db()
+        self.assertTrue(participation.is_disqualified)
+
+        self.client.post(
+            self.unban_url, {"participation": participation.id, "operation": "unban"}
+        )
+        participation.refresh_from_db()
+        self.assertFalse(participation.is_disqualified)
+
+    def test_a_second_click_on_unlock_changes_nothing(self):
+        participation = self.join()
+        for _ in range(3):
+            record_violation(participation, ContestViolationLog.FOCUS_LOST)
+        self.login(self.author)
+
+        for _ in range(2):
+            self.client.post(
+                self.unban_url,
+                {"participation": participation.id, "operation": "unlock"},
+            )
+
+        self.assertEqual(participation.violations.filter(is_automated=False).count(), 1)
+
+    def test_the_admin_session_reset_is_not_logged_as_an_unban(self):
+        participation = self.join()
+        self.author.user.is_staff = self.author.user.is_superuser = True
+        self.author.user.save()
+        self.login(self.author)
+
+        self.client.post(
+            reverse("admin:judge_contestparticipation_changelist"),
+            {
+                "action": "reset_strict_session",
+                "_selected_action": [participation.pk],
+            },
+        )
+
+        participation.refresh_from_db()
+        self.assertIsNone(participation.strict_armed_at)
+        entry = participation.violations.get(is_automated=False)
+        self.assertEqual(entry.action, ContestViolationLog.ADMIN_RESET_SESSION)
+        self.assertEqual(entry.moderator, self.author)
 
 
 @override_settings(LANGUAGE_CODE="en")

@@ -96,12 +96,12 @@
           submissionDetails: {{ _('Submission #%(id)s', id='%(id)s')|tojson }},
           unavailableDetails: {{ _('Could not load the submission details.')|tojson }},
           sessionExpired: {{ _('Your session has expired. Log in again (your code is kept here).')|tojson }},
-          otherAccount: {{ _('This form was opened with another account. Open the problem again before sending code.')|tojson }},
+          otherAccount: {{ _('This page was opened with another account. Sign in again with the original account; your code is kept.')|tojson }},
           samplesFound: {{ _('Test cases were filled in from the statement\'s examples.')|tojson }}
         }
       };
     </script>
-    <script src="{{ static('ide.js') }}?v=20261224csrf"></script>
+    <script src="{{ static('ide.js') }}?v=20261228acct"></script>
   {% endif %}
 {% endblock %}
 

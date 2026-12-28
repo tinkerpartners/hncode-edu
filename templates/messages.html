@@ -1,7 +1,7 @@
 {% if messages %}
   <ul class="messages">
     {% for message in messages %}
-      <li class="{{ message.tags }}">{{ message }}</li>
+      <li class="{{ message.tags }}">{# .message keeps text that was marked safe, such as a link; the rest is escaped #}{{ message.message }}</li>
     {% endfor %}
   </ul>
 {% endif %}

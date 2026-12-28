@@ -5,7 +5,23 @@
 {% block contest_list_media %}{% include "exam_library/styles.html" %}{% endblock %}
 {% block bodyend %}{{ super() }}{% if request.profile %}{% include "exam_library/mock-dialog.html" %}{% endif %}{% endblock %}
 
+{% block contest_list_tabs %}
+  {% if request.profile %}
+    <div class="tabs tabs-no-flex">
+      <ul>
+        <li class="{{ 'active' if current_tab == 'active' }}"><a href="{{ tab_urls.active }}" data-force_new_page="1"{% if current_tab == 'active' %} aria-current="page"{% endif %}>{{ _('Active') }}{% if active_count %} ({{ active_count }}){% endif %}</a></li>
+        <li class="{{ 'active' if current_tab == 'all' }}"><a href="{{ tab_urls.all }}" data-force_new_page="1"{% if current_tab == 'all' %} aria-current="page"{% endif %}>{{ _('Mock exams') }}</a></li>
+      </ul>
+    </div>
+  {% endif %}
+{% endblock %}
+
 {% block contest_list_content %}
+  {% if not request.profile %}
+    <div class="list-contest contest-empty">
+      <p>{{ _('Log in to see the mock exams of your courses.') }} <a href="{{ url('auth_login') }}?next={{ request.get_full_path()|urlencode }}"><b>{{ _('Log in') }}</b></a></p>
+    </div>
+  {% endif %}
   {% if other_contest %}<p>{{ _('You are taking part in another contest.') }}</p>{% endif %}
   {% for paper in page %}
     {% call(part) contest_list_row(paper.preview_contest, request, participant_count=paper.participant_count) %}
@@ -24,7 +40,7 @@
       {% endif %}
     {% endcall %}
   {% else %}
-    {% if contest_query %}{{ contest_empty(_('No matching mock exams.')) }}{% else %}{{ super() }}{% endif %}
+    {% if contest_query %}{{ contest_empty(_('No matching mock exams.')) }}{% elif current_tab == 'active' %}{{ contest_empty(_('You are not taking a mock exam right now.')) }}{% elif request.profile %}{{ contest_empty(_('No mock exams are open to you yet.')) }}{% endif %}
   {% endfor %}
   {% if page.has_other_pages() %}
     <div class="form-submit-group" role="navigation" aria-label="{{ _('Mock exam pages') }}">

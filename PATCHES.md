@@ -956,6 +956,11 @@ cohort, rather than restarting at rank one.
 - In-place switches invalidate pending Run creation/polls. Only the latest problem switch
   may update the page or URL. Custom cases and I/O preferences include the user's draft
   scope; old unscoped keys are not imported on shared computers.
+- The Strict event and heartbeat requests carry the same account as `profile` (from the
+  strict config). For another account the server records nothing and answers
+  `other_account`; the page stays armed and keeps beating. The submit gate still needs a
+  recent fullscreen beat from the participant's own account. A request without `profile`
+  is handled as before.
 - Keep the original menu. The compact left rail, logo alignment and dark page/editor styles
   are global to both deployed sites using this branch; QA both sites before deployment.
 - Ordinal styles belong to the shared table stylesheet, including contest problem tables.
@@ -988,6 +993,29 @@ cohort, rather than restarting at rank one.
   `collectstatic`. Changed stylesheet/script links use `20261114mobile2`.
   No migration, dependency, scoring or permission changes. Actual iPhone Safari
   keyboard, pinch zoom and touch scrolling remain device acceptance checks.
+
+## 34a. Exam library: menu styles, mock exam tabs, marks in place
+
+**Files:** `judge/views/exam_library.py`, `judge/admin/exam_library.py`,
+`judge/utils/exam_library.py`, `templates/exam_library/`, `templates/contest/list.html`
+(`contest_list_tabs` block), `mock-list.html`, `resources/exam-library.css`,
+`resources/exam-library-marks.js`, `locale/vi/LC_MESSAGES/django.po`
+
+- `base.scss` makes every `<nav>` sticky above the page. `.exam-library nav` switches that
+  off for the whole library, so a new `<nav>` there needs nothing more.
+- Mock contests are created already over (`mock_configuration_error` insists on it). The
+  mock list therefore has no Ongoing / Upcoming / Past tabs; old `?tab=` links show all.
+- A mock exam closes when its source lesson or contest changes. The paper admin marks it
+  "Cần đồng bộ" and can filter by it.
+- Papers of a divided exam that match no division are listed under the division cards.
+- Under a year heading of a division, `short_paper_title` drops the exam, year and division
+  from the title. The paper page, search results and mock list keep the full title.
+  A section of several divisions keeps their names, and a title whose year does not stand
+  on its own, such as "(2024)", is kept whole.
+- Up to 600px the division, tab and filter rows are one line each; the first two scroll
+  sideways and `exam-library-filters.js` brings the current item into view.
+
+**Conflict risk:** low; `templates/contest/list.html` only gains a block around the tabs.
 
 ## 35. Course list: exam tag bar and the admins' arranged order
 
