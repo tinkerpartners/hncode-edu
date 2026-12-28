@@ -6,6 +6,7 @@ from django.contrib.auth.context_processors import PermWrapper
 from django.contrib.sites.shortcuts import get_current_site
 from django.core.cache import cache
 from django.utils.functional import SimpleLazyObject, new_method_proxy
+from django.utils.translation import gettext
 
 from .models import MiscConfig, NavigationBar, Profile
 from judge.caching import cache_wrapper
@@ -92,6 +93,12 @@ def strict_contest(request):
         # session, and the quiz pages of this contest are allowed in-contest
         # navigation.
         "locked": participation.strict_locked_at is not None,
+        # The account this page belongs to. Every beat and event names it, so
+        # that they never land on whoever signed in later in another tab.
+        "profile": participation.user_id,
+        "otherAccount": gettext(
+            "This page was opened with another account. Sign in again with the original account; your code is kept."
+        ),
         "problemCodes": [problem for problem, _ in entries if problem],
         "quizCodes": [quiz for _, quiz in entries if quiz],
     }

@@ -9565,6 +9565,37 @@ msgstr "Đã lưu"
 msgid "Error saving"
 msgstr "Lỗi lưu dữ liệu"
 
+msgid "The lesson list has changed. Reload the page and try again."
+msgstr "Danh sách bài học đã thay đổi. Hãy tải lại trang rồi thử lại."
+
+#, python-format
+msgid ""
+"Not saved: \"%(target)s\" requires \"%(source)s\", so it must come after it. "
+"Change that prerequisite first."
+msgstr ""
+"Chưa lưu: bài \"%(target)s\" yêu cầu học \"%(source)s\" trước nên phải đứng sau "
+"bài đó. Hãy sửa điều kiện mở khóa trước."
+
+msgid "The prerequisites have changed. Reload the page and try again."
+msgstr "Điều kiện mở khóa đã thay đổi. Hãy tải lại trang rồi thử lại."
+
+#, python-format
+msgid "Item %(num)s: this course has no lesson with order %(lesson)s."
+msgstr "Mục %(num)s: khóa học không có bài nào ở thứ tự %(lesson)s."
+
+#, python-format
+msgid ""
+"Not saved: \"%(target)s\" already requires \"%(source)s\" (item %(num)s). "
+"Remove that row and save again. To change the percentage, reload the page and "
+"edit it in the table."
+msgstr ""
+"Chưa lưu: bài \"%(target)s\" đã yêu cầu học \"%(source)s\" trước (mục "
+"%(num)s). Hãy xóa dòng đó rồi lưu lại. Muốn đổi phần trăm, hãy tải lại trang "
+"rồi sửa trong bảng."
+
+msgid "Nothing was saved. Please fix the errors below."
+msgstr "Chưa lưu thay đổi nào. Vui lòng sửa các lỗi bên dưới."
+
 #: templates/course/contest_list.html:143 templates/course/edit_lesson.html:511
 msgid "p"
 msgstr "p"
@@ -16097,6 +16128,21 @@ msgstr "Mất kết nối. Kiểm tra mạng rồi thử lại."
 
 msgid "Your session has expired. Log in again (your code is kept here)."
 msgstr "Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại (mã của bạn vẫn được giữ ở đây)."
+
+msgid "This page was opened with another account. Sign in again with the original account; your code is kept."
+msgstr "Trang này được mở bằng tài khoản khác. Hãy đăng nhập lại bằng tài khoản ban đầu; mã của bạn vẫn được giữ."
+
+msgid "Not submitted"
+msgstr "Chưa nộp bài"
+
+msgid "If you changed the code, your changes are kept in this browser as a draft for the original account. The draft opens on the problem page, under the language you chose, not on the resubmit page."
+msgstr "Nếu bạn đã sửa mã, phần sửa được giữ trong trình duyệt này dưới dạng bản nháp của tài khoản ban đầu. Bản nháp mở ở trang đề bài, với ngôn ngữ bạn đã chọn, không mở ở trang nộp lại."
+
+msgid "Code you typed is kept in this browser as a draft for the original account, under the language you chose."
+msgstr "Mã bạn đã gõ được giữ trong trình duyệt này dưới dạng bản nháp của tài khoản ban đầu, với ngôn ngữ bạn đã chọn."
+
+msgid "Files you chose must be picked again."
+msgstr "Các tệp đã chọn phải được chọn lại."
 
 msgid "Test cases were filled in from the statement's examples."
 msgstr "Đã lấy test từ ví dụ trong đề bài."

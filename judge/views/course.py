@@ -85,7 +85,14 @@ from judge.utils.quiz_paper_sessions import close_due_soon
 from judge.utils.quiz_rules import settled_lesson_quizzes
 from judge.utils.quiz_workspace import can_open_attempt
 from judge.utils.grades_export import grades_workbook
-from judge.utils.course_prerequisites import get_lesson_lock_status
+from judge.utils.course_prerequisites import (
+    LessonOrderError,
+    PrerequisiteError,
+    add_prerequisites,
+    get_lesson_lock_status,
+    reorder_lessons,
+    replace_prerequisites,
+)
 from judge.utils.hidden_results import (
     exclude_hidden_result_submissions,
     hidden_result_submission_ids,
@@ -1164,9 +1171,14 @@ def refresh_lesson_unlocks(course, course_role):
     if course_role and course_role.needs_progress_recalculation:
         from judge.utils.course_prerequisites import update_lesson_unlock_states
 
-        update_lesson_unlock_states(course_role.user, course)
-        course_role.needs_progress_recalculation = False
-        course_role.save(update_fields=["needs_progress_recalculation"])
+        # Cleared first: a change made while computing sets it again.
+        flag = CourseRole.objects.filter(pk=course_role.pk)
+        flag.update(needs_progress_recalculation=False)
+        try:
+            update_lesson_unlock_states(course_role.user, course)
+        except BaseException:
+            flag.update(needs_progress_recalculation=True)
+            raise
 
 
 def get_course_resume(course, profile, lessons, lesson_progress, lock_status):
@@ -1897,10 +1909,13 @@ class EditCourseLessonsViewNewWindow(CourseEditableMixin, FormView):
         )
         # Create problem formset only for the current lesson
         context["problem_formsets"] = {
-            self.lesson.id: self.get_problem_formset(post=False, lesson=self.lesson)
+            self.lesson.id: kwargs.get("problem_formset")
+            or self.get_problem_formset(post=False, lesson=self.lesson)
         }
         # Create quiz formset for the current lesson
-        context["quiz_formset"] = self.get_quiz_formset(post=False, lesson=self.lesson)
+        context["quiz_formset"] = kwargs.get("quiz_formset") or self.get_quiz_formset(
+            post=False, lesson=self.lesson
+        )
 
         context["title"] = _("Edit lessons for %(course_name)s") % {
             "course_name": self.course.name
@@ -1930,8 +1945,19 @@ class EditCourseLessonsViewNewWindow(CourseEditableMixin, FormView):
         # Set course_id and pk BEFORE validation so clean() can check for duplicates
         form.instance.course_id = self.course.id
         form.instance.pk = self.lesson.id
-        if form.is_valid():
-            with revisions.create_revision():
+        problem_formset = quiz_formset = None
+        if "delete_lesson" not in request.POST:
+            problem_formset = self.get_problem_formset(post=True, lesson=self.lesson)
+            quiz_formset = self.get_quiz_formset(post=True, lesson=self.lesson)
+
+        # Check all three parts before writing any of them, so that a rejected
+        # problem or quiz row is reported instead of being dropped silently.
+        parts = [form, problem_formset, quiz_formset]
+        if not all([part.is_valid() for part in parts if part is not None]):
+            return self.form_invalid(form, problem_formset, quiz_formset)
+
+        try:
+            with revisions.create_revision(atomic=True):
                 if "delete_lesson" in request.POST:
                     # Check if user has permission to delete lessons
                     current_role = self.get_user_role_in_course()
@@ -1965,9 +1991,18 @@ class EditCourseLessonsViewNewWindow(CourseEditableMixin, FormView):
                         )
                     )
                 else:
-                    form.instance.course_id = self.course.id
-                    form.instance.id = self.lesson.id
-                    self.lesson = form.save()
+                    # The hidden order is the one this page was opened with. The
+                    # lessons may have been rearranged since, and prerequisites
+                    # refer to the order, so only the lesson list changes it.
+                    form.instance.order = (
+                        CourseLesson.objects.select_for_update()
+                        .filter(pk=self.lesson.pk)
+                        .values_list("order", flat=True)
+                        .first()
+                    )
+                    if form.instance.order is None:
+                        raise Http404("The lesson was deleted meanwhile")
+                    lesson = form.save()
 
                     # Add revision tracking details for lesson editing
                     revisions.set_comment(
@@ -1977,28 +2012,22 @@ class EditCourseLessonsViewNewWindow(CourseEditableMixin, FormView):
                     )
                     revisions.set_user(request.user)
 
-                    problem_formsets = self.get_problem_formset(
-                        post=True, lesson=self.lesson
+                    save_semantic_formset(
+                        problem_formset,
+                        parent_field="lesson",
+                        parent=lesson,
+                        identity_fields=("problem",),
                     )
-                    if problem_formsets.is_valid():
-                        save_semantic_formset(
-                            problem_formsets,
-                            parent_field="lesson",
-                            parent=self.lesson,
-                            identity_fields=("problem",),
-                        )
-
-                    quiz_formsets = self.get_quiz_formset(post=True, lesson=self.lesson)
-                    if quiz_formsets.is_valid():
-                        save_semantic_formset(
-                            quiz_formsets,
-                            parent_field="lesson",
-                            parent=self.lesson,
-                            identity_fields=("quiz",),
-                        )
-            return self.form_valid(form)
-        else:
-            return self.form_invalid(form)
+                    save_semantic_formset(
+                        quiz_formset,
+                        parent_field="lesson",
+                        parent=lesson,
+                        identity_fields=("quiz",),
+                    )
+        except ValidationError as e:
+            # Someone else changed the same rows meanwhile; all of it was undone.
+            return self.form_invalid(form, problem_formset, quiz_formset, e.messages)
+        return self.form_valid(form)
 
     def form_valid(self, form):
         if "delete_lesson" in self.request.POST:
@@ -2006,12 +2035,40 @@ class EditCourseLessonsViewNewWindow(CourseEditableMixin, FormView):
         else:
             return super().form_valid(form)
 
-    def form_invalid(self, form):
-        # Create a fresh form from the original instance with original values
-        # but carry over the errors from the invalid form
-        fresh_form = CourseLessonForm(instance=self.lesson)
-        fresh_form._errors = form._errors
-        return self.render_to_response(self.get_context_data(form=fresh_form))
+    def form_invalid(
+        self, form, problem_formset=None, quiz_formset=None, save_errors=()
+    ):
+        # Render the bound forms: the page keeps everything that was typed and
+        # shows each error next to its field.
+        form_errors = list(save_errors)
+        for formset in (problem_formset, quiz_formset):
+            if formset is None:
+                continue
+            form_errors += formset.non_form_errors()
+            for row in formset.forms:
+                if formset._should_delete_form(row):
+                    continue
+                # These columns are never visible, so their errors go on top.
+                for name in ("id", "lesson", "order"):
+                    form_errors += row.errors.get(name, [])
+            # Rows come back in the order they were dragged to.
+            formset.forms.sort(key=self._submitted_order)
+        return self.render_to_response(
+            self.get_context_data(
+                form=form,
+                problem_formset=problem_formset,
+                quiz_formset=quiz_formset,
+                form_errors=form_errors,
+                has_form_errors=True,
+            )
+        )
+
+    @staticmethod
+    def _submitted_order(row):
+        try:
+            return int(row["order"].value())
+        except (TypeError, ValueError):
+            return 0
 
     def get_success_url(self):
         return reverse(
@@ -2095,72 +2152,12 @@ class EditCourseLessonsView(CourseEditableMixin, FormView):
         action = request.POST.get("action")
 
         # Handle prerequisite AJAX actions
-        if action == "add_prereq":
-            source_order = request.POST.get("source_order")
-            target_order = request.POST.get("target_order")
-            required_percentage = request.POST.get("required_percentage", 0)
-
-            try:
-                source_order = int(source_order)
-                target_order = int(target_order)
-                required_percentage = float(required_percentage)
-
-                if source_order >= target_order:
-                    return JsonResponse(
-                        {
-                            "success": False,
-                            "error": str(
-                                _(
-                                    "Source lesson order must be less than target lesson order."
-                                )
-                            ),
-                        }
-                    )
-
-                if required_percentage < 0 or required_percentage > 100:
-                    return JsonResponse(
-                        {
-                            "success": False,
-                            "error": str(_("Percentage must be between 0 and 100.")),
-                        }
-                    )
-
-                prereq, created = CourseLessonPrerequisite.objects.get_or_create(
-                    course=self.course,
-                    source_order=source_order,
-                    target_order=target_order,
-                    defaults={"required_percentage": required_percentage},
-                )
-
-                if not created:
-                    prereq.required_percentage = required_percentage
-                    prereq.save()
-
-                # Mark course for lazy recalculation for all enrolled users
-                from judge.utils.course_prerequisites import (
-                    mark_course_for_recalculation,
-                )
-
-                mark_course_for_recalculation(self.course)
-
-                return JsonResponse(
-                    {"success": True, "id": prereq.id, "created": created}
-                )
-
-            except (ValueError, TypeError):
-                return JsonResponse(
-                    {"success": False, "error": str(_("Invalid input."))}
-                )
-
-        elif action == "update_prereq_percentage":
+        if action == "update_prereq_percentage":
             prereq_id = request.POST.get("prerequisite_id")
             try:
-                prereq = CourseLessonPrerequisite.objects.get(
-                    id=prereq_id, course=self.course
-                )
                 new_percentage = float(request.POST.get("required_percentage", 0))
 
-                if new_percentage < 0 or new_percentage > 100:
+                if not 0 <= new_percentage <= 100:
                     return JsonResponse(
                         {
                             "success": False,
@@ -2168,15 +2165,16 @@ class EditCourseLessonsView(CourseEditableMixin, FormView):
                         }
                     )
 
-                prereq.required_percentage = new_percentage
-                prereq.save()
-
-                # Mark course for lazy recalculation for all enrolled users
-                from judge.utils.course_prerequisites import (
-                    mark_course_for_recalculation,
-                )
-
-                mark_course_for_recalculation(self.course)
+                with transaction.atomic():
+                    # Same lock as reorder_lessons(), which reads the rows and
+                    # then replaces them: a change in between would be undone.
+                    Course.objects.select_for_update().get(pk=self.course.pk)
+                    prereq = CourseLessonPrerequisite.objects.get(
+                        id=prereq_id, course=self.course
+                    )
+                    prereq.required_percentage = new_percentage
+                    # save() marks the course for recalculation.
+                    prereq.save(update_fields=["required_percentage"])
 
                 return JsonResponse({"success": True})
             except CourseLessonPrerequisite.DoesNotExist:
@@ -2191,17 +2189,15 @@ class EditCourseLessonsView(CourseEditableMixin, FormView):
         elif action == "remove_prereq":
             prereq_id = request.POST.get("prerequisite_id")
             try:
-                prereq = CourseLessonPrerequisite.objects.get(
-                    id=prereq_id, course=self.course
-                )
-                prereq.delete()
-
-                # Mark course for lazy recalculation for all enrolled users
-                from judge.utils.course_prerequisites import (
-                    mark_course_for_recalculation,
-                )
-
-                mark_course_for_recalculation(self.course)
+                with transaction.atomic():
+                    # Read under the lock: once a reorder has replaced the row,
+                    # this ID is gone and deleting it would do nothing.
+                    Course.objects.select_for_update().get(pk=self.course.pk)
+                    prereq = CourseLessonPrerequisite.objects.get(
+                        id=prereq_id, course=self.course
+                    )
+                    # delete() marks the course for recalculation.
+                    prereq.delete()
 
                 return JsonResponse({"success": True})
             except CourseLessonPrerequisite.DoesNotExist:
@@ -2209,109 +2205,26 @@ class EditCourseLessonsView(CourseEditableMixin, FormView):
                     {"success": False, "error": str(_("Prerequisite not found."))}
                 )
 
-        elif action == "bulk_update_prereqs":
+        elif action in ("add_prereqs", "bulk_update_prereqs"):
             import json
 
-            prerequisites_json = request.POST.get("prerequisites_json", "[]")
             try:
-                prereqs_data = json.loads(prerequisites_json)
-                if not isinstance(prereqs_data, list):
-                    return JsonResponse(
-                        {"success": False, "error": str(_("Invalid JSON format."))}
+                rows = json.loads(request.POST.get("prerequisites_json", "[]"))
+                if action == "add_prereqs":
+                    count = add_prerequisites(self.course, rows)
+                else:
+                    count = replace_prerequisites(
+                        self.course,
+                        rows,
+                        json.loads(request.POST.get("seen_orders", "null")),
+                        json.loads(request.POST.get("seen_prerequisites", "null")),
                     )
-
-                # Validate all entries first
-                validated_prereqs = []
-                for i, item in enumerate(prereqs_data):
-                    if not isinstance(item, list) or len(item) != 3:
-                        return JsonResponse(
-                            {
-                                "success": False,
-                                "error": str(
-                                    _("Invalid format in item %(num)s") % {"num": i + 1}
-                                ),
-                            }
-                        )
-
-                    source_order = int(item[0])
-                    target_order = int(item[1])
-                    required_percentage = float(item[2])
-
-                    if source_order >= target_order:
-                        return JsonResponse(
-                            {
-                                "success": False,
-                                "error": str(
-                                    _("Source must be less than target in item %(num)s")
-                                    % {"num": i + 1}
-                                ),
-                            }
-                        )
-
-                    if required_percentage < 0 or required_percentage > 100:
-                        return JsonResponse(
-                            {
-                                "success": False,
-                                "error": str(
-                                    _("Percentage must be 0-100 in item %(num)s")
-                                    % {"num": i + 1}
-                                ),
-                            }
-                        )
-
-                    # Check for duplicate pairs
-                    pair_key = (source_order, target_order)
-                    for j, (prev_source, prev_target, prev_pct) in enumerate(
-                        validated_prereqs
-                    ):
-                        if (prev_source, prev_target) == pair_key:
-                            return JsonResponse(
-                                {
-                                    "success": False,
-                                    "error": str(
-                                        _(
-                                            "Duplicate pair [%(source)s, %(target)s] found in items %(first)s and %(second)s"
-                                        )
-                                        % {
-                                            "source": source_order,
-                                            "target": target_order,
-                                            "first": j + 1,
-                                            "second": i + 1,
-                                        }
-                                    ),
-                                }
-                            )
-
-                    validated_prereqs.append(
-                        (source_order, target_order, required_percentage)
-                    )
-
-                # Delete all existing prerequisites for this course
-                CourseLessonPrerequisite.objects.filter(course=self.course).delete()
-
-                # Create new prerequisites
-                for (
-                    source_order,
-                    target_order,
-                    required_percentage,
-                ) in validated_prereqs:
-                    CourseLessonPrerequisite.objects.create(
-                        course=self.course,
-                        source_order=source_order,
-                        target_order=target_order,
-                        required_percentage=required_percentage,
-                    )
-
-                # Mark course for lazy recalculation for all enrolled users
-                from judge.utils.course_prerequisites import (
-                    mark_course_for_recalculation,
-                )
-
-                mark_course_for_recalculation(self.course)
-
-                return JsonResponse({"success": True, "count": len(validated_prereqs)})
-
-            except (ValueError, TypeError, json.JSONDecodeError) as e:
+                return JsonResponse({"success": True, "count": count})
+            except PrerequisiteError as e:
+                return JsonResponse({"success": False, "error": str(e)})
+            except (ValueError, RecursionError) as e:
+                # json.loads() raises more than JSONDecodeError, e.g. for a huge
+                # number or very deep nesting.
                 return JsonResponse(
                     {
                         "success": False,
@@ -2330,13 +2243,12 @@ class EditCourseLessonsView(CourseEditableMixin, FormView):
                     )
 
                 # order_data is a list of lesson IDs in the new order
-                for new_order, lesson_id in enumerate(order_data, start=1):
-                    CourseLesson.objects.filter(
-                        id=lesson_id, course=self.course
-                    ).update(order=new_order)
+                reorder_lessons(self.course, [int(pk) for pk in order_data])
 
                 return JsonResponse({"success": True})
 
+            except LessonOrderError as e:
+                return JsonResponse({"success": False, "error": str(e)})
             except (ValueError, TypeError, json.JSONDecodeError) as e:
                 return JsonResponse(
                     {

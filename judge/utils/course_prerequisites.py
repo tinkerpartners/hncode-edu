@@ -8,6 +8,17 @@ user grades and prerequisite requirements.
 
 from collections import defaultdict, deque
 
+from django.db import transaction
+from django.utils.translation import gettext as _
+
+
+class LessonOrderError(ValueError):
+    """The requested lesson order cannot be saved; the message is for the user."""
+
+
+class PrerequisiteError(ValueError):
+    """The prerequisites cannot be saved; the message is for the user."""
+
 
 def get_lesson_prerequisites_graph(course, valid_orders=None):
     """
@@ -55,6 +66,253 @@ def get_lessons_by_order(course):
     """
     lessons = course.lessons.all()
     return {lesson.order: lesson for lesson in lessons}
+
+
+@transaction.atomic
+def reorder_lessons(course, lesson_ids):
+    """
+    Renumber a course's lessons 1..n in the order of `lesson_ids`.
+
+    Prerequisites are stored by lesson order, so they are rewritten here to stay
+    with the lessons they were set on. An order that puts a lesson before one it
+    requires is refused, and nothing is saved.
+
+    Args:
+        course: Course object
+        lesson_ids: every lesson ID of the course, in the new order
+
+    Raises:
+        LessonOrderError: the list is not exactly the course's lessons, or the
+            order contradicts a prerequisite
+    """
+    from judge.models import Course, CourseLesson, CourseLessonPrerequisite
+
+    # Two reorders renumbering the same lessons must not interleave.
+    Course.objects.select_for_update().get(pk=course.pk)
+    lessons = list(course.lessons.all())
+    if sorted(lesson_ids) != sorted(lesson.id for lesson in lessons):
+        raise LessonOrderError(
+            _("The lesson list has changed. Reload the page and try again.")
+        )
+
+    # Old data can hold two lessons with one order. The unlock algorithm then
+    # applies a prerequisite to both as targets and reads the last one's grade
+    # as the source; keep that meaning.
+    lessons_by_order = defaultdict(list)
+    for lesson in lessons:
+        lessons_by_order[lesson.order].append(lesson)
+    new_order = {lesson_id: i for i, lesson_id in enumerate(lesson_ids, start=1)}
+
+    prerequisites = CourseLessonPrerequisite.objects.filter(course=course)
+    moved = []
+    has_prerequisites = False
+    for prereq in prerequisites:
+        has_prerequisites = True
+        if (
+            prereq.source_order not in lessons_by_order
+            or prereq.target_order not in lessons_by_order
+        ):
+            # Refers to a deleted lesson and has no effect today. Renumbering
+            # could give its order to an unrelated lesson, so drop it.
+            continue
+        source = lessons_by_order[prereq.source_order][-1]
+        for target in lessons_by_order[prereq.target_order]:
+            if new_order[source.id] >= new_order[target.id]:
+                raise LessonOrderError(
+                    _(
+                        'Not saved: "%(target)s" requires "%(source)s", so it must '
+                        "come after it. Change that prerequisite first."
+                    )
+                    % {"target": target.title, "source": source.title}
+                )
+            moved.append(
+                CourseLessonPrerequisite(
+                    course=course,
+                    source_order=new_order[source.id],
+                    target_order=new_order[target.id],
+                    required_percentage=prereq.required_percentage,
+                )
+            )
+
+    for lesson in lessons:
+        if lesson.order != new_order[lesson.id]:
+            CourseLesson.objects.filter(pk=lesson.pk).update(order=new_order[lesson.id])
+
+    if has_prerequisites:
+        # Replaced as a set: updating row by row can hit the unique constraint
+        # on (course, source, target) halfway through a swap.
+        prerequisites.delete()
+        CourseLessonPrerequisite.objects.bulk_create(moved)
+        mark_course_for_recalculation(course)
+
+
+def _read_prerequisites(data, orders, unknown_lesson):
+    """
+    Validate posted `[source, target, percentage]` rows.
+
+    Args:
+        data: the decoded JSON
+        orders: {posted lesson reference: lesson order}
+        unknown_lesson: message for a reference missing from `orders`; may use
+            %(num)s (row number) and %(lesson)s (the reference)
+
+    Returns:
+        list of (source_order, target_order, required_percentage)
+    """
+    if not isinstance(data, list):
+        raise PrerequisiteError(_("Invalid JSON format."))
+
+    rows = []
+    first_seen = {}
+    for num, item in enumerate(data, start=1):
+        if not isinstance(item, list) or len(item) != 3:
+            raise PrerequisiteError(_("Invalid format in item %(num)s") % {"num": num})
+        try:
+            references = int(item[0]), int(item[1])
+        except (TypeError, ValueError, OverflowError):
+            raise PrerequisiteError(_("Invalid format in item %(num)s") % {"num": num})
+        for lesson in references:
+            if lesson not in orders:
+                raise PrerequisiteError(unknown_lesson % {"num": num, "lesson": lesson})
+
+        source, target = (orders[lesson] for lesson in references)
+        if source >= target:
+            raise PrerequisiteError(
+                _("Source must be less than target in item %(num)s") % {"num": num}
+            )
+
+        try:
+            percentage = float(item[2])
+        except (TypeError, ValueError, OverflowError):
+            percentage = None
+        # Written so that NaN, which JSON can carry, is refused as well.
+        if percentage is None or not 0 <= percentage <= 100:
+            raise PrerequisiteError(
+                _("Percentage must be 0-100 in item %(num)s") % {"num": num}
+            )
+
+        if (source, target) in first_seen:
+            raise PrerequisiteError(
+                _(
+                    "Duplicate pair [%(source)s, %(target)s] found in items %(first)s and %(second)s"
+                )
+                % {
+                    "source": source,
+                    "target": target,
+                    "first": first_seen[source, target],
+                    "second": num,
+                }
+            )
+        first_seen[source, target] = num
+        rows.append((source, target, percentage))
+    return rows
+
+
+def _create_prerequisites(course, rows):
+    from judge.models import CourseLessonPrerequisite
+
+    CourseLessonPrerequisite.objects.bulk_create(
+        CourseLessonPrerequisite(
+            course=course,
+            source_order=source,
+            target_order=target,
+            required_percentage=percentage,
+        )
+        for source, target, percentage in rows
+    )
+    # bulk_create() skips the model's save().
+    mark_course_for_recalculation(course)
+
+
+@transaction.atomic
+def add_prerequisites(course, data):
+    """
+    Add prerequisites given as `[source lesson ID, target lesson ID, percentage]`.
+
+    IDs, because the page may have been opened before the lessons were
+    rearranged. Existing prerequisites are left alone. Saves all rows or none.
+
+    Raises:
+        PrerequisiteError: with a message for the user
+    """
+    from judge.models import Course, CourseLessonPrerequisite
+
+    # Same lock as reorder_lessons(): the orders read here stay true until commit.
+    Course.objects.select_for_update().get(pk=course.pk)
+    lessons = {lesson.id: lesson for lesson in course.lessons.only("title", "order")}
+    rows = _read_prerequisites(
+        data,
+        {pk: lesson.order for pk, lesson in lessons.items()},
+        _("The lesson list has changed. Reload the page and try again."),
+    )
+    existing = set(
+        CourseLessonPrerequisite.objects.filter(course=course).values_list(
+            "source_order", "target_order"
+        )
+    )
+    for num, (source, target, _percentage) in enumerate(rows, start=1):
+        if (source, target) in existing:
+            source_id, target_id = (int(pk) for pk in data[num - 1][:2])
+            raise PrerequisiteError(
+                _(
+                    'Not saved: "%(target)s" already requires "%(source)s" (item '
+                    "%(num)s). Remove that row and save again. To change the "
+                    "percentage, reload the page and edit it in the table."
+                )
+                % {
+                    "num": num,
+                    "source": lessons[source_id].title,
+                    "target": lessons[target_id].title,
+                }
+            )
+    _create_prerequisites(course, rows)
+    return len(rows)
+
+
+@transaction.atomic
+def replace_prerequisites(course, data, seen_orders, seen_prerequisites):
+    """
+    Replace all prerequisites with `[source order, target order, percentage]` rows.
+
+    The bulk editor works with lesson orders and rewrites everything, so it is
+    only right for the state its page was showing. Anything else is refused.
+
+    Args:
+        data: the new rows
+        seen_orders: {lesson ID: order} on the page
+        seen_prerequisites: the rows on the page, sorted by source and target
+
+    Raises:
+        PrerequisiteError: with a message for the user
+    """
+    from judge.models import Course, CourseLessonPrerequisite
+
+    Course.objects.select_for_update().get(pk=course.pk)
+    orders = dict(course.lessons.values_list("id", "order"))
+    if seen_orders != {str(pk): order for pk, order in orders.items()}:
+        raise PrerequisiteError(
+            _("The lesson list has changed. Reload the page and try again.")
+        )
+    current = CourseLessonPrerequisite.objects.filter(course=course)
+    current_rows = [
+        list(row)
+        for row in current.order_by("source_order", "target_order").values_list(
+            "source_order", "target_order", "required_percentage"
+        )
+    ]
+    if seen_prerequisites != current_rows:
+        raise PrerequisiteError(
+            _("The prerequisites have changed. Reload the page and try again.")
+        )
+
+    rows = _read_prerequisites(
+        data,
+        {order: order for order in orders.values()},
+        _("Item %(num)s: this course has no lesson with order %(lesson)s."),
+    )
+    current.delete()
+    _create_prerequisites(course, rows)
+    return len(rows)
 
 
 def calculate_user_lesson_grades(user_profile, lessons):

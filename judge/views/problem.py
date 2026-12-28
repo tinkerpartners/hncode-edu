@@ -26,7 +26,7 @@ from django.http import (
 )
 from django.shortcuts import get_object_or_404, render
 from django.template.loader import get_template
-from django.urls import reverse
+from django.urls import NoReverseMatch, reverse
 from django.utils.cache import add_never_cache_headers
 from django.utils import timezone, translation
 from django.utils.functional import cached_property
@@ -1294,9 +1294,58 @@ def _async_submit_error(status, message, errors=None):
     return JsonResponse(payload, status=status)
 
 
+def ide_account_error(request, rendered_profile=None):
+    # A renewed CSRF token can belong to a different account in this browser.
+    # An open IDE or submit form must never send its code on behalf of that
+    # account. `ide_profile` is the account the form was rendered for; a JSON
+    # endpoint passes the value it read from the body.
+    if rendered_profile is None:
+        rendered_profile = request.POST.get("ide_profile")
+    if rendered_profile is not None and str(rendered_profile) != str(
+        request.profile.pk
+    ):
+        return _(
+            "This page was opened with another account. Sign in again with the original account; your code is kept."
+        )
+    return None
+
+
+def submit_refused_page(request, problem_code, message, resubmitting):
+    """The separate submit page has no script to show a refusal, so say where
+    the code went. The contest is the one the form was rendered in: the account
+    now signed in may be in another one, or in none."""
+    problem_url = reverse("problem_detail", args=[problem_code])
+    contest_key = request.POST.get("submit_contest")
+    if contest_key:
+        try:
+            problem_url = reverse(
+                "contest_problem_detail", args=[contest_key, problem_code]
+            )
+        except NoReverseMatch:
+            pass
+    return render(
+        request,
+        "problem/submit-refused.html",
+        {
+            "title": _("Not submitted"),
+            "message": message,
+            "problem_url": problem_url,
+            "resubmitting": resubmitting,
+        },
+        status=409,
+    )
+
+
 @login_required
 def problem_submit(request, problem, submission=None):
     is_async = is_async_submit(request)
+    account_error = ide_account_error(request)
+    if account_error:
+        if is_async:
+            return _async_submit_error(409, account_error)
+        return submit_refused_page(
+            request, problem, account_error, resubmitting=submission is not None
+        )
     if (
         submission is not None
         and not request.user.has_perm("judge.resubmit_other")
@@ -1614,6 +1663,13 @@ def problem_submit(request, problem, submission=None):
     context = get_problem_submit_context(
         request, problem, form, form_data, default_lang
     )
+    participation = profile.current_contest
+    if (
+        participation is not None
+        and participation.library_deadline is None
+        and problem.contests.filter(contest_id=participation.contest_id).exists()
+    ):
+        context["submit_contest_key"] = participation.contest.key
     context.update(
         {
             "title": _("Submit to %(problem)s")

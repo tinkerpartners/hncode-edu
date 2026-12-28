@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+
+{% block body %}
+  <h3>{{ message }}</h3>
+  {% if resubmitting %}
+    <p>{{ _('If you changed the code, your changes are kept in this browser as a draft for the original account. The draft opens on the problem page, under the language you chose, not on the resubmit page.') }}</p>
+  {% else %}
+    <p>{{ _('Code you typed is kept in this browser as a draft for the original account, under the language you chose.') }}</p>
+  {% endif %}
+  <p>{{ _('Files you chose must be picked again.') }}</p>
+  <p><a href="{{ problem_url }}">{{ _('Back to the problem') }}</a></p>
+{% endblock %}

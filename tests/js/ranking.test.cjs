@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const vm = require('node:vm');
-const {sourceFunction} = require('./helpers/source.cjs');
+const {templateFunction} = require('./helpers/source.cjs');
 
 // A deterministic transport fake: aborted requests can still deliver late
 // callbacks, as a network race would. The actual application functions run in VM.
@@ -51,8 +51,8 @@ function ranking() {
         localStorage: {getItem: () => null},
         snapshot_ranking: () => ({}), highlightFirstSolve() {}, apply_ranking_animations() {},
     });
-    vm.runInContext(sourceFunction('templates/contest/media-js.html', 'buildRankingUrl') + '\n' +
-        sourceFunction('templates/contest/media-js.html', 'update_ranking'), context);
+    vm.runInContext(templateFunction('templates/contest/media-js.html', 'buildRankingUrl') + '\n' +
+        templateFunction('templates/contest/media-js.html', 'update_ranking'), context);
     node('#ranking-container').content = 'old table';
     return {requests, events, window, document, location, node, update: context.update_ranking};
 }
@@ -82,7 +82,7 @@ test('a newer Ranking filter aborts the previous request and ignores all stale c
     stale.success('stale table'); stale.error({}, 'timeout'); stale.complete();
     assert.equal(h.requests[0].aborted, true);
     assert.equal(h.node('#ranking-container').content, 'old table');
-    assert.equal(h.node('#ranking-feedback').content, 'Đang cập nhật…');
+    assert.equal(h.node('#ranking-feedback').content, 'Updating…');
     assert.equal(h.window._hnRankingRequest.xhr, h.requests[1]);
     assert.equal(h.events.filter(event => event.startsWith('?')).length, 0);
 });
@@ -94,8 +94,8 @@ test('a Ranking network error keeps data and offers retry; completion clears bus
     h.requests[0].options.error({}, 'timeout');
     h.requests[0].options.complete();
     assert.equal(h.node('#ranking-container').content, 'old table');
-    assert.match(h.node('#ranking-feedback').content, /Dữ liệu cũ vẫn được giữ/);
-    assert.equal(h.node('#ranking-feedback').appended.content, 'Thử lại');
+    assert.match(h.node('#ranking-feedback').content, /previous data is still shown/);
+    assert.equal(h.node('#ranking-feedback').appended.content, 'Try again');
     assert.equal(h.node('#ranking-container').attrs.has('aria-busy'), false);
     assert.equal(h.node('#loading-gif').visible, false);
     assert.equal(h.window._hnRankingRequest.xhr, null);
