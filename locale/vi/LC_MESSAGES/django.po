@@ -9585,11 +9585,13 @@ msgstr "Mục %(num)s: khóa học không có bài nào ở thứ tự %(lesson)
 
 #, python-format
 msgid ""
-"The prerequisite in item %(num)s already exists. Reload the page and change "
-"its percentage in the table."
+"Not saved: \"%(target)s\" already requires \"%(source)s\" (item %(num)s). "
+"Remove that row and save again. To change the percentage, reload the page and "
+"edit it in the table."
 msgstr ""
-"Điều kiện trong mục %(num)s đã có. Hãy tải lại trang rồi sửa phần trăm trong "
-"bảng."
+"Chưa lưu: bài \"%(target)s\" đã yêu cầu học \"%(source)s\" trước (mục "
+"%(num)s). Hãy xóa dòng đó rồi lưu lại. Muốn đổi phần trăm, hãy tải lại trang "
+"rồi sửa trong bảng."
 
 msgid "Nothing was saved. Please fix the errors below."
 msgstr "Chưa lưu thay đổi nào. Vui lòng sửa các lỗi bên dưới."

@@ -1186,9 +1186,14 @@ class CourseDetail(CourseDetailMixin, DetailView):
         if course_role and course_role.needs_progress_recalculation:
             from judge.utils.course_prerequisites import update_lesson_unlock_states
 
-            update_lesson_unlock_states(self.request.profile, self.course)
-            course_role.needs_progress_recalculation = False
-            course_role.save(update_fields=["needs_progress_recalculation"])
+            # Cleared first: a change made while computing sets it again.
+            flag = CourseRole.objects.filter(pk=course_role.pk)
+            flag.update(needs_progress_recalculation=False)
+            try:
+                update_lesson_unlock_states(self.request.profile, self.course)
+            except BaseException:
+                flag.update(needs_progress_recalculation=True)
+                raise
 
         context["title"] = self.course.name
         context["page_type"] = "home"
@@ -2005,81 +2010,9 @@ class EditCourseLessonsView(CourseEditableMixin, FormView):
         action = request.POST.get("action")
 
         # Handle prerequisite AJAX actions
-        if action == "add_prereq":
-            source_order = request.POST.get("source_order")
-            target_order = request.POST.get("target_order")
-            required_percentage = request.POST.get("required_percentage", 0)
-
-            try:
-                source_order = int(source_order)
-                target_order = int(target_order)
-                required_percentage = float(required_percentage)
-
-                if source_order >= target_order:
-                    return JsonResponse(
-                        {
-                            "success": False,
-                            "error": str(
-                                _(
-                                    "Source lesson order must be less than target lesson order."
-                                )
-                            ),
-                        }
-                    )
-
-                # Written so that NaN is refused as well.
-                if not 0 <= required_percentage <= 100:
-                    return JsonResponse(
-                        {
-                            "success": False,
-                            "error": str(_("Percentage must be between 0 and 100.")),
-                        }
-                    )
-
-                if (
-                    self.course.lessons.filter(order__in=(source_order, target_order))
-                    .values("order")
-                    .distinct()
-                    .count()
-                    != 2
-                ):
-                    return JsonResponse(
-                        {"success": False, "error": str(_("Invalid input."))}
-                    )
-
-                prereq, created = CourseLessonPrerequisite.objects.get_or_create(
-                    course=self.course,
-                    source_order=source_order,
-                    target_order=target_order,
-                    defaults={"required_percentage": required_percentage},
-                )
-
-                if not created:
-                    prereq.required_percentage = required_percentage
-                    prereq.save()
-
-                # Mark course for lazy recalculation for all enrolled users
-                from judge.utils.course_prerequisites import (
-                    mark_course_for_recalculation,
-                )
-
-                mark_course_for_recalculation(self.course)
-
-                return JsonResponse(
-                    {"success": True, "id": prereq.id, "created": created}
-                )
-
-            except (ValueError, TypeError):
-                return JsonResponse(
-                    {"success": False, "error": str(_("Invalid input."))}
-                )
-
-        elif action == "update_prereq_percentage":
+        if action == "update_prereq_percentage":
             prereq_id = request.POST.get("prerequisite_id")
             try:
-                prereq = CourseLessonPrerequisite.objects.get(
-                    id=prereq_id, course=self.course
-                )
                 new_percentage = float(request.POST.get("required_percentage", 0))
 
                 if not 0 <= new_percentage <= 100:
@@ -2090,19 +2023,16 @@ class EditCourseLessonsView(CourseEditableMixin, FormView):
                         }
                     )
 
-                # Not save(): if a reorder has just replaced this row, save()
-                # would insert it again with its old lesson orders.
-                if not CourseLessonPrerequisite.objects.filter(pk=prereq.pk).update(
-                    required_percentage=new_percentage
-                ):
-                    raise CourseLessonPrerequisite.DoesNotExist
-
-                # Mark course for lazy recalculation for all enrolled users
-                from judge.utils.course_prerequisites import (
-                    mark_course_for_recalculation,
-                )
-
-                mark_course_for_recalculation(self.course)
+                with transaction.atomic():
+                    # Same lock as reorder_lessons(), which reads the rows and
+                    # then replaces them: a change in between would be undone.
+                    Course.objects.select_for_update().get(pk=self.course.pk)
+                    prereq = CourseLessonPrerequisite.objects.get(
+                        id=prereq_id, course=self.course
+                    )
+                    prereq.required_percentage = new_percentage
+                    # save() marks the course for recalculation.
+                    prereq.save(update_fields=["required_percentage"])
 
                 return JsonResponse({"success": True})
             except CourseLessonPrerequisite.DoesNotExist:
@@ -2117,17 +2047,15 @@ class EditCourseLessonsView(CourseEditableMixin, FormView):
         elif action == "remove_prereq":
             prereq_id = request.POST.get("prerequisite_id")
             try:
-                prereq = CourseLessonPrerequisite.objects.get(
-                    id=prereq_id, course=self.course
-                )
-                prereq.delete()
-
-                # Mark course for lazy recalculation for all enrolled users
-                from judge.utils.course_prerequisites import (
-                    mark_course_for_recalculation,
-                )
-
-                mark_course_for_recalculation(self.course)
+                with transaction.atomic():
+                    # Read under the lock: once a reorder has replaced the row,
+                    # this ID is gone and deleting it would do nothing.
+                    Course.objects.select_for_update().get(pk=self.course.pk)
+                    prereq = CourseLessonPrerequisite.objects.get(
+                        id=prereq_id, course=self.course
+                    )
+                    # delete() marks the course for recalculation.
+                    prereq.delete()
 
                 return JsonResponse({"success": True})
             except CourseLessonPrerequisite.DoesNotExist:
@@ -2152,7 +2080,9 @@ class EditCourseLessonsView(CourseEditableMixin, FormView):
                 return JsonResponse({"success": True, "count": count})
             except PrerequisiteError as e:
                 return JsonResponse({"success": False, "error": str(e)})
-            except json.JSONDecodeError as e:
+            except (ValueError, RecursionError) as e:
+                # json.loads() raises more than JSONDecodeError, e.g. for a huge
+                # number or very deep nesting.
                 return JsonResponse(
                     {
                         "success": False,

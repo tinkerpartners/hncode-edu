@@ -239,9 +239,10 @@ def add_prerequisites(course, data):
 
     # Same lock as reorder_lessons(): the orders read here stay true until commit.
     Course.objects.select_for_update().get(pk=course.pk)
+    lessons = {lesson.id: lesson for lesson in course.lessons.only("title", "order")}
     rows = _read_prerequisites(
         data,
-        dict(course.lessons.values_list("id", "order")),
+        {pk: lesson.order for pk, lesson in lessons.items()},
         _("The lesson list has changed. Reload the page and try again."),
     )
     existing = set(
@@ -251,12 +252,18 @@ def add_prerequisites(course, data):
     )
     for num, (source, target, _percentage) in enumerate(rows, start=1):
         if (source, target) in existing:
+            source_id, target_id = (int(pk) for pk in data[num - 1][:2])
             raise PrerequisiteError(
                 _(
-                    "The prerequisite in item %(num)s already exists. Reload the page "
-                    "and change its percentage in the table."
+                    'Not saved: "%(target)s" already requires "%(source)s" (item '
+                    "%(num)s). Remove that row and save again. To change the "
+                    "percentage, reload the page and edit it in the table."
                 )
-                % {"num": num}
+                % {
+                    "num": num,
+                    "source": lessons[source_id].title,
+                    "target": lessons[target_id].title,
+                }
             )
     _create_prerequisites(course, rows)
     return len(rows)
