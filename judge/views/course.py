@@ -1849,9 +1849,12 @@ class EditCourseLessonsViewNewWindow(CourseEditableMixin, FormView):
                     # refer to the order, so only the lesson list changes it.
                     form.instance.order = (
                         CourseLesson.objects.select_for_update()
+                        .filter(pk=self.lesson.pk)
                         .values_list("order", flat=True)
-                        .get(pk=self.lesson.pk)
+                        .first()
                     )
+                    if form.instance.order is None:
+                        raise Http404("The lesson was deleted meanwhile")
                     lesson = form.save()
 
                     # Add revision tracking details for lesson editing
